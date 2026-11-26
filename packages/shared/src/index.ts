@@ -1,4 +1,22 @@
 export { worldviewSchema, type Worldview } from "./worldview";
+export {
+  workflowKindSchema,
+  workflowStatusSchema,
+  workflowFailureReasonSchema,
+  workflowInstanceSummarySchema,
+  WORKFLOW_STAGES,
+  WORKFLOW_CHILD_KINDS,
+  ROOT_WORKFLOW_KINDS,
+  isRootWorkflowKind,
+  canHaveChildKind,
+  stagesForKind,
+  isStageOfKind,
+  type WorkflowKind,
+  type RootWorkflowKind,
+  type WorkflowStatus,
+  type WorkflowFailureReason,
+  type WorkflowInstanceSummary,
+} from "./workflow-instance";
 export { workflowRunSummarySchema, type WorkflowRunSummary } from "./workflow-run";
 export { activitySchema, type Activity } from "./activity";
 export { characterSchema, type Character } from "./character";
