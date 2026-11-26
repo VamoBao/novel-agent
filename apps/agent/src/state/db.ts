@@ -14,9 +14,70 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
-/** 工作流执行、完成步骤与原生 SDK 消息日志：业务写入和步骤标记共用同一连接。 */
+/**
+ * 分层运行实例表（v26）：一次逻辑调用一行，父子按 parent_id 组织。
+ *
+ * 与旧 workflow_runs / workflow_steps / agent_message_traces 的区别是「实例即节点」——
+ * 子 Agent 拥有独立行与自身阶段、checkpoint 和消息，恢复沿 parent_id 逐层递归。
+ *
+ * - 根实例的 novels 行与根实例同事务创建，恢复标识始终是根 ID；
+ * - 子实例只能挂到同小说、kind 合规的父实例（UNIQUE(id, novel_id) + 复合自引用外键）；
+ * - (parent_id, parent_stage, call_key) 唯一：同一调用位置只有一个子节点；
+ * - status 三态与 reason 两值由 CHECK 联合约束；
+ * - 执行权只在根（owner_pid / owner_token），后代写入在事务内校验根 token。
+ */
+const CREATE_WORKFLOW_INSTANCES_SQL = `
+  CREATE TABLE IF NOT EXISTS workflow_instances (
+    id TEXT PRIMARY KEY,
+    novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    parent_id TEXT,
+    kind TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    parent_stage TEXT,
+    call_key TEXT,
+    target_id TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'complete', 'failure')),
+    reason TEXT CHECK (reason IN ('workflow error', 'llm error')),
+    system TEXT,
+    messages TEXT NOT NULL DEFAULT '[]',
+    input TEXT,
+    checkpoint TEXT,
+    result TEXT,
+    attempt INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    owner_pid INTEGER,
+    owner_token TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (id, novel_id),
+    FOREIGN KEY (parent_id, novel_id) REFERENCES workflow_instances(id, novel_id),
+    -- 根无父级字段、子必须有父级与调用位置；reason 仅在 failure 时非空
+    CHECK (
+      (parent_id IS NULL AND parent_stage IS NULL AND call_key IS NULL)
+      OR (parent_id IS NOT NULL AND parent_stage IS NOT NULL AND call_key IS NOT NULL)
+    ),
+    CHECK ((status = 'failure' AND reason IS NOT NULL) OR (status != 'failure' AND reason IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS idx_workflow_instances_novel_root
+    ON workflow_instances(novel_id, status) WHERE parent_id IS NULL;
+  CREATE INDEX IF NOT EXISTS idx_workflow_instances_parent
+    ON workflow_instances(parent_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_call_slot
+    ON workflow_instances(parent_id, parent_stage, call_key) WHERE parent_id IS NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_root_target
+    ON workflow_instances(novel_id, kind, COALESCE(target_id, ''))
+    WHERE parent_id IS NULL AND status != 'complete';
+`;
+
+/**
+ * 历史运行缓存表（v22 引入，v26 已退役）。
+ *
+ * 仅 21→22 历史迁移段仍需要它——低版本库链式直升到 v26 时，先按 v22 形态建出
+ * 旧表再由 25→26 段删除，保持迁移链完整。新库与升级后库不再创建这些表，
+ * 基线 DDL 只建 workflow_instances。
+ */
 const CREATE_WORKFLOW_CACHE_SQL = `
   CREATE TABLE IF NOT EXISTS workflow_runs (
     id TEXT PRIMARY KEY,
@@ -572,7 +633,8 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         }
         db.exec("PRAGMA user_version = 21;");
       }).immediate();
-      // 21→22：只新增缓存表，DDL 与版本标记同事务、锁内复查防并发。
+      // 21→22：只新增缓存表（v26 起这三张表在同一次升级的末段被删除；
+      // 此段保留仅为历史迁移链完整），DDL 与版本标记同事务、锁内复查防并发。
       db.transaction(() => {
         const lockedVersion = db.query("PRAGMA user_version").get() as { user_version: number };
         if (lockedVersion.user_version >= 22) return;
@@ -630,8 +692,16 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         }
         db.exec("PRAGMA user_version = 25;");
       }).immediate();
+      // 25→26：新增分层运行实例表（与旧三表并存，供新机制先行落地）。
+      db.transaction(() => {
+        const lockedVersion = db.query("PRAGMA user_version").get() as { user_version: number };
+        if (lockedVersion.user_version >= 26) return;
+        db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
+        db.exec("PRAGMA user_version = 26;");
+      }).immediate();
     } else {
-      // 开发期旧库（<4，无客户端投产数据）或异常版本（>25 的库被旧代码打开）：重建兜底
+      // 开发期旧库（<4，无客户端投产数据）或异常版本（>26 的库被旧代码打开）：重建兜底
+      db.exec("DROP TABLE IF EXISTS workflow_instances;");
       db.exec("DROP TABLE IF EXISTS agent_message_traces;");
       db.exec("DROP TABLE IF EXISTS workflow_steps;");
       db.exec("DROP TABLE IF EXISTS workflow_runs;");
@@ -835,7 +905,7 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_character_migration_versions_migration_id ON character_migration_versions(migration_id);",
   );
-  db.exec(CREATE_WORKFLOW_CACHE_SQL);
+  db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
   return db;
 }
 
