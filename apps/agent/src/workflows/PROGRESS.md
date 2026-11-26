@@ -4,9 +4,11 @@
 
 ## 进行中
 
-- （当前无进行中需求。）
+（当前无）
 
 ## 已完成
+
+- 2026-11-26 [feat] Workflow 与 Agent 循环分层恢复（复杂需求，设计 [`docs/superpowers/specs/2026-11-26-workflow-recovery-design.md`](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) + 计划 [`.../plans/2026-11-26-workflow-recovery.md`](../../../../docs/superpowers/plans/2026-11-26-workflow-recovery.md)，7 任务逐一实施）：schema 26 以 `workflow_instances`（一次逻辑调用一行，根四类 / 子七类，`(parent_id,parent_stage,call_key)` 唯一、复合自引用外键禁跨小说、执行权只在根且校验 token、三态 + 两值 reason 由 CHECK 约束）替代三张旧运行表；新增 `agents/workflow-context.ts`（`runStage` 命中即复用、`commit` 让副作用与阶段推进同事务、`runChild` 递归驱动子实例并按 `delivery` 交付、`acceptResult` 终态接纳凭据）与 `agents/workflow-runner.ts`（查找/创建/领取同事务、已完成返回 `final`、失败根 `retryRoot` 显式重试、取消保持 pending 不写 failure、`failChain` 标记异常链、`classifyFailure` 分派 llm/workflow error）+ `agents/cancellation.ts`（CLI/stdio/Electron 统一取消信号）；四条主流程全部迁入（create 八阶段 + worldview/character/outline 子实例、regen-outline 两阶段 + outline 子实例、plan-chapters 八阶段 + chapter-plan/auto-characters/refine-recoveries 子实例、polish-character 三阶段）；`runReactAgent` 按 SDK step 把已发送消息写入所属实例、写入失败主动中断；query `pendingRuns` 与 `list-runs` 改读 `listPendingRoots`；headless EOF 与 SIGTERM 接同一取消路径。删除 `workflow-run-store.ts` / `workflow-cache.ts` / `session-context.ts` 及其 3 个测试；25→26 迁移在同一事务内建新表、删三张旧表，旧运行记录舍弃而业务数据与正文文件完整保留。AC：typecheck 3 工程 / lint / 全量 768 项（75 文件）通过——净增 45（实例契约 21 + 调度与取消 23 + 中断矩阵 10，另有旧机制测试随删除退役）；中断矩阵按「关闭原连接另起连接」覆盖阶段边界、父子断点、重复调用位置、优雅停止、SIGKILL 接管、过期 token、确定性写入回滚与根列表隔离。
 
 - 2026-11-26 [feat] 正文联合审校与段落修订接入首次生成与重生成。校审报告按段带证据，程序限制补丁范围，对新稿复核并保护修前稿。三维文风采用宽松评分，合格线照常生效。旧版 100 项定向测试建立基础，新版 typecheck、lint、全量 731 项、客户端 build、React/IPC 通过。四份虚构初稿对照预期均命中，审校请求 9 → 4。已知矛盾稿由真实模型补丁修复，第 2 轮通过，两个未授权段字面一致。生产质量与费用待观测，Electron 组件截图受系统权限限制。[验收记录](../../../../docs/superpowers/plans/2026-11-26-chapter-review-repair.md)。
 
@@ -60,7 +62,7 @@
 ## 已知 Bug
 
 - （非阻塞）deepseek-flash 在主角归一化时可能小幅补全用户未提及字段——本模块角色 Agent 的「确认门」兜底，用户答 n 可重新描述；换更强模型可进一步降低漂移
-- （恢复边界）主流程按已持久化步骤恢复；失败子 Agent 的内部问答从已保存输入重新开始，SDK 消息暂只留作追溯。正文生成与角色润色未接入恢复。
+- （恢复边界）四条主流程按分层运行实例恢复：已完成子节点直接交付，未接纳的阶段从自身入口重跑（草稿类问答可重问）。正文生成（`write-chapter`）的模型生成/审校/补丁/落盘恢复仍在 chapter-writing-agent 待办中。
 
 ## 待办与后续接入点
 

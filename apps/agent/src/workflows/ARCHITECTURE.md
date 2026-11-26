@@ -5,6 +5,10 @@
 
 ## 文件职责
 
+### Workflow 与 Agent 循环分层恢复（拟实施）
+
+根流程、业务子流程和 ReAct 循环各持有运行 ID，父节点按当前阶段及调用位置查回子节点。每个阶段定义可重复进入的输入、已接纳的结果和业务写入边界。现行代码仍使用主流程缓存；目标阶段枚举、状态机及中断示例见[架构提案](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md)，执行状态见[模块进度](PROGRESS.md)。
+
 ### 正文联合审校与段落修订
 
 2026-11-26 接入章节正文生成与重生成。
@@ -30,7 +34,7 @@ apps/agent/src/workflows/
 ├── plan-act-chapters.ts             # 单幕规划编排：读库、缓存、建章与确认产物入库
 ├── regen-outline.ts                 # 大纲重生成、版本切换与收尾
 ├── resume-workflow.ts               # 按运行记录分发以上三类可恢复工作流
-├── workflow-cache.ts                # 以上工作流共用的步骤缓存与事务执行器
+├── resume-workflow.ts               # 按根运行 ID 分发到对应编排（不做缓存，缓存由实例表承载）
 ├── foreshadow-intake.ts             # 大纲/章节规划共用：伏笔入库、角色解析、登场/回收绑定
 ├── foreshadow-plan.ts               # 伏笔入库/正文上下文共用：幕序、计划解析与安全恢复判断
 ├── location-intake.ts               # 新建/重生成/章节规划共用：地点去重与确定性入库
@@ -86,7 +90,7 @@ apps/agent/src/workflows/
 | `foreshadow-intake.ts` | 新建小说、大纲重生成、章节规划共用，章节登场角色绑定也复用其名字解析 | 顶层公共模块 |
 | `foreshadow-plan.ts` | 伏笔入库和正文伏笔上下文共用，支持跨幕计划与安全恢复 | 顶层公共模块 |
 | `location-intake.ts` | 新建小说、大纲重生成、章节规划共用地点去重/入库 | 顶层公共模块 |
-| `workflow-cache.ts` / `resume-workflow.ts` | 三类主流程共用缓存执行器、运行恢复分发 | 顶层基础编排 |
+| `resume-workflow.ts` | 按根运行 ID 分发到四类编排；不接受调用方另指定目标 | 顶层基础编排 |
 | `create-novel.ts` / `plan-act-chapters.ts` / `regen-outline.ts` | 组合 Agent、状态库及公共入库步骤，负责跨组件业务事务 | 顶层业务编排 |
 
 迁移同时移动原测试、修正子进程 eval 内导入和基于 import.meta.url 的 cwd，`workflows/index.ts` 对外导出名及 headless 模式保持。公共伏笔/地点模块不归入某一个 Agent，避免其他流程依赖无关 Agent 的内部实现。
@@ -97,8 +101,8 @@ apps/agent/src/workflows/
 - `plan-act-chapters.ts` → `ui/`（UiChannel 注入）、`state/`（novel-store——theme / narrativePov 自 novels 行读取 / outline-store / worldview-store / character-store / foreshadow-store——`listUnboundByAct` 回传本幕未绑伏笔——location-store——list_locations 工具与地点入库）、`@novel/shared`（Outline 类型——自动创建的伪 Outline 上下文）、本模块 `agents/`（planChapters + auto-character-agent 的 autoCreateCharacters / filterNewCharacters / collectChapterCharacters）、`agents/chapter-agent/chapter-cast-intake.ts`（bindChapterCasts 各章登场名单名字→ID 回填绑定）、`foreshadow-intake.ts`（plantChapterForeshadows 新伏笔入库与既有未绑伏笔绑定登场章）与 `location-intake.ts`（章节规划新增地点确定性入库）——不直接触碰 `ai` / `providers/`（模型调用都在章节 Agent 内）；store 可注入（缺省默认 SQLite store，测试替换）
 - `regen-outline.ts` → `ui/`（UiChannel 注入）、`state/`（novel-store / worldview-store / character-store / outline-store / foreshadow-store / location-store）、本模块 `agents/`（createOutline + auto-character-agent 的 autoCreateCharacters / filterNewCharacters）、`foreshadow-intake.ts`（plantOutlineForeshadows 新版大纲伏笔挂接新版幕入库）与 `location-intake.ts`（新版大纲新增地点确定性入库，地点只增不改）——不直接触碰 `ai` / `providers/`；store 可注入（缺省默认 SQLite store，测试替换）
 - `agents/character-polish-agent/index.ts` → `providers/`（model——单轮 generateObject，无 ReAct Agent）、`ui/`（UiChannel 注入）、`state/`（novel-store / worldview-store / character-store）；store 可注入（缺省默认 SQLite store，测试替换）
-- `agents/chapter-writing-agent/index.ts` → `ai`（generateText）、`providers/`（writing-model getWritingModel——写作模型，非 Agent 会话模型；review-model getReviewModel——校审模型缺省实例，REVIEW_MODEL_* 三项齐全启用独立校审、未配齐回落 agent-model model；writing-prefs resolveSystemWritingPrefs——系统级写作偏好环境变量读取，Options.systemWritingPrefs 可注入替身）、`@novel/shared`（resolveChapterLength / resolveStylePassScore 生效值解析纯函数）、`ui/`（UiChannel 注入）、`state/`（novel-store / outline-store / worldview-store / character-store / document-store / style-reference-store / foreshadow-store / migration-store）、`output/`（document-writer 正文落盘与登场章/上一章正文读取 + outline-writer OUTPUT_DIR）、本模块 `agents/chapter-writing-agent/foreshadow-context.ts`（本章伏笔 prompt 块）、`agents/chapter-writing-agent/chapter-context.ts`（角色状态与迁移阶段 + 跨幕前后章）与 `agents/chapter-writing-agent/chapter-review.ts`（三段校验 + 判定 + 修订块）；model / reviewModel / onProgress / outputDir / systemWritingPrefs 与各 store 可注入（缺省 getWritingModel() + review-model getReviewModel() + 不回调 + NOVEL_OUTPUT_DIR + resolveSystemWritingPrefs() + 默认 SQLite store，测试替换）
-- `agents/chapter-writing-agent/chapter-review.ts` → `ai`（generateObject / ModelMessage）、`zod`、`@novel/shared`（问题字段与对外 ReviewReport）；三阶段复用固定 stageReviewSchema（styleRating 可空整数、issues 含类别/依据/建议、rationale）与公共 system/资料消息，仅阶段任务不同。Claude 内容块显式 cacheControl；各阶段评分/类别经代码守卫再转换为既有报告。小说/部/幕、角色/迁移与写作同源，LanguageModelV4 / onProgress 注入，无 channel / store 依赖。
+- `agents/chapter-writing-agent/index.ts` → `ai`（generateText）、`providers/`（writing-model getWritingModel——写作模型，非 Agent 会话模型；review-model getReviewModel——校审模型缺省实例，REVIEW_MODEL_* 三项齐全启用独立校审、未配齐回落 agent-model model；writing-prefs resolveSystemWritingPrefs——系统级写作偏好环境变量读取，Options.systemWritingPrefs 可注入替身）、`@novel/shared`（resolveChapterLength / resolveStylePassScore 生效值解析纯函数）、`ui/`（UiChannel 注入）、`state/`（novel-store / outline-store / worldview-store / character-store / document-store / style-reference-store / foreshadow-store / migration-store）、`output/`（document-writer 正文落盘与登场章/上一章正文读取 + outline-writer OUTPUT_DIR）、本模块 `agents/chapter-writing-agent/foreshadow-context.ts`（本章伏笔 prompt 块）、`agents/chapter-writing-agent/chapter-context.ts`（角色状态与迁移阶段 + 跨幕前后章）与 `agents/chapter-writing-agent/chapter-review.ts`（联合审校 + 判定 + 修订块）；model / reviewModel / onProgress / outputDir / systemWritingPrefs 与各 store 可注入（缺省 getWritingModel() + review-model getReviewModel() + 不回调 + NOVEL_OUTPUT_DIR + resolveSystemWritingPrefs() + 默认 SQLite store，测试替换）
+- `agents/chapter-writing-agent/chapter-review.ts` → `ai`（generateObject / ModelMessage）、`zod`、`@novel/shared`（问题字段与对外 ReviewReport）；一次 `generateObject`（`reviewSchema`，schemaName `chapter_joint_review`）同时返回 content / consistency 问题列表与 style 段，不再有分阶段 schema 或多次请求。Claude 资料块显式 cacheControl；评分/类别经代码守卫再转换为既有报告。小说/部/幕、角色/迁移与写作同源，LanguageModelV4 / onProgress 注入，无 channel / store 依赖。
 - `agents/chapter-writing-agent/chapter-context.ts` → `@novel/shared`（character-migration 的字段读写与 applyCharacterField、CHARACTER_FIELD_SPECS、outline-order 的 buildChapterOrder）、`state/`（character-store / migration-store / outline-store / document-store——类型导入）、`output/`（document-writer readDocumentArtifact 读上一章正文）；纯函数、零 LLM、不经 UiChannel，不入 index.ts 出口
 - `agents/chapter-writing-agent/foreshadow-context.ts` → `state/`（outline-store / character-store / document-store / foreshadow-store——类型导入）、`output/`（document-writer readDocumentArtifact 读登场章正文）、公共 `foreshadow-plan.ts`（recoveryActIds 兼容读取回收幕）、同目录 `chapter-context.ts`（resolveChapterTreePosition 目标章所属树版本与全局章序——最终回收判定、回收组排序与既往回收章筛选）；纯函数、零 LLM、不经 UiChannel
 - `agents/{worldview,character,outline,chapter,auto-character}-agent/index.ts` → `ai`（tool）、`zod`、`src/agents/`（runReactAgent）、`tools/`（ask-user 工厂，经注入的 channel 提问）、`ui/`（UiChannel 注入：确认门携带结构化视图）、`@novel/shared`（schemas）、`state/types`（仅 outline-agent 需要 NovelParams 类型）、`state/character-store`（outline-agent 与 chapter-agent 的 list_characters 角色库查询、auto-character-agent 的 save_character 入库依赖，可注入、缺省默认 SQLite store）
@@ -134,7 +138,7 @@ apps/agent/src/workflows/
 
 ## 章节正文生成数据流（writeChapter）
 
-客户端章节点卡「✍️ 生成本章正文」/「🔄 重新生成」入口（headless `write-chapter <novelId> <chapterNodeId>` 模式）触发的独立会话，不走 ReAct Agent——无确认门（确认在客户端：重生成经 ChapterRegenDialog 弹框确认覆盖；流程两者完全一致——生成 → 三段校验-修订循环 → 落盘入库）：
+客户端章节点卡「✍️ 生成本章正文」/「🔄 重新生成」入口（headless `write-chapter <novelId> <chapterNodeId>` 模式）触发的独立会话，不走 ReAct Agent——无确认门（确认在客户端：重生成经 ChapterRegenDialog 弹框确认覆盖；流程两者完全一致——生成 → 联合审校-修订循环 → 落盘入库）：
 
 1. **前置校验**（可读错误，协议入口转 fatal error）：小说存在 → 章节点存在 / 同小说 / 类型 chapter → summary 非空（旧数据缺概述拒绝）→ 所属幕与部节点存在 → worldviews 有记录（世界观已确认）；已有正文不再拒绝——getDocumentByChapter 有行即 isRegen（notify「🔄 重新生成中（将覆盖现有正文）」）
 2. **上下文组装（全取自库）**：书名 / logline + 世界观 JSON + 登场角色摘要行（名/定位/外貌/性格/渴望/恐惧——按章节点 character_ids 绑定过滤注入本章阵容；未绑定（null，17 版前旧章）或绑定角色全不在库时回退全库注入并 notify「🎭 本章未绑定登场角色（旧数据）」）+ 部名与部梗概 + 幕名与幕梗概及关键情节点 + 本章名与概述 + 同幕前后章名与概述（衔接上文、给下文留空间）+ **本章绑定伏笔**（可选增强——`buildChapterForeshadowContext`：登场注入卡片；回收组按登场章全局章序升序注入卡片 + 登场章上下文（正文优先、FORESHADOW_PROSE_BUDGET=8000 预算内整条注入，未生成/文件缺失/超预算降级该章概述）+ 多步回收既往回收章概述；同章种收只归回收组标「登场于本章」；【本章伏笔】块插【下一章】块后【参考文风】前，写作要求条件附加编号顺延，生成前 notify「🔮 本章伏笔：登场 N 条、回收 M 条（X 条降级）」；无绑定伏笔零注入零通知）+ 参考文风（可选增强，不新增校验分支——style-reference-store 按启用过滤，非空在 prompt 尾部【下一章】块后插【参考文风】段（每条「（名字）\n内容」）并在写作要求附模仿条（模仿叙事语言 / 句式节奏 / 描写风格，不抄袭具体情节与专有名词），生成前 notify「🖋️ 本次参考文风：名单」；无启用文风零注入零通知）
@@ -190,16 +194,17 @@ createNovel 在类型选择、叙事视角选择、受众多选与补充、核�
 
 writeChapter 在会话开始解析一次 stylePassScore，所有 WriteProgressEvent（初稿/修订、联合审校开始/结束、保存）携带同一数值。headless 将其透传为 shared write-progress 的可选字段，客户端沿用该会话值判定文风阶段警告与建议，避免实时配置变化或固定分数导致与审核结果不一致；旧消息缺字段时使用 shared 内置默认 80。工作流测试同时检查默认阈值与小说级覆盖阈值在各阶段及修订轮次的传递。
 
-## 主流程缓存与恢复（2026-10-15）
+## 分层运行实例与恢复（2026-11-26）
 
-- `workflow-cache.ts` 定义 `WorkflowCacheOptions`（resumeRunId / runStore / onRun）与 `runCachedWorkflow`：领取运行、检查缓存格式、记录完成结果，异常标 failed 并释放占用。`step` 同连接同步事务保证副作用和结果标记同时提交；`asyncStep` 保存已完成子任务的 JSON 结果，并注入消息缓存上下文。
-- `create-novel.ts` 保存命名、类型、视角、受众、世界观输入与确认结果、按角色序号区分的输入/整卡/入库结果、冲突、数量表单与确认大纲。小说行及运行在第一条问题前建立，失败后可从书库找回；恢复重建内存 state。已存在 outlined state 不等于收尾完成。
-- `plan-act-chapters.ts` 固定原上下文、伏笔清单的序号→ID 映射与确认产物。建章、地点、登场名单、伏笔分别有原子完成标记；已建章不再阻断同运行恢复。执行旧伏笔绑定时重读当前记录，暂停期间已编辑或删除的条目跳过并通知，不覆盖用户修改。
-- `regen-outline.ts` 保存原树及确认新纲；版本切换与步骤结果同事务，恢复不重复升版。三流程在使用缓存节点前检查当前树，版本漂移可读拒绝。
-- 三流程自动建卡重试时重新 diff 当前角色库，复用已保存的部分卡片；确认过的新增角色/地点/伏笔清单先缓存，再执行收尾。同步入库中途失败时整块回滚。文件产物允许按同一确认大纲重复覆盖，数据库节点不重复创建。
-- `resume-workflow.ts` 只接 runId，从持久化运行读取模式/小说/目标再分发；不接受调用方另指定目标。完成的运行读取最终结果，不重复提问或写库。
+按 `docs/superpowers/specs/2026-11-26-workflow-recovery-design.md` 实施，schema v26 起生效。
 
-恢复粒度为主步骤边界：失败子 Agent 从已保存输入重新运行；`agents/react.ts` 留存的 SDK 原生消息用于追溯，当前不重新注入以续接子 Agent 内部问答。运行完成与消息记录分离，不能凭工具消息认定业务已提交。正文生成及角色润色不接入本期缓存。根架构文档维护表结构、锁与客户端入口的主说明。
+- `state/workflow-instance-store.ts`：`workflow_instances` 一次逻辑调用一行，父子按 `parent_id` 组织。根四类（create / plan-chapters / regen-outline / polish-character），子七类（worldview / character / outline / chapter-plan / auto-characters / refine-recoveries / react-loop）。`kind` 决定阶段枚举与合法子类型；`status` 三态（pending / complete / failure）与 `reason` 两值由 DB CHECK 联合约束。`(parent_id, parent_stage, call_key)` 唯一保证同一调用位置只有一个子节点；`UNIQUE(id, novel_id)` + 复合自引用外键禁止跨小说挂接。执行权只在根（`owner_pid` / `owner_token`），后代写入校验根 token；死进程可接管，活进程拒绝第二执行者。同步业务写入可经 update commit 完成，`record` 记录各阶段产物、`readCheckpoint`/`writeCheckpoint` 承载跨阶段业务数据。
+- `agents/workflow-context.ts`：`WorkflowContext` 是节点运行原语。`runStage(stage, input, action, commit?)` 命中已提交结果直接复用并回退阶段指针；未命中则记录阶段入口（换阶段重置 messages）、执行、写阶段产物。提供 `commit` 时，副作用与阶段结果同事务原子提交（确定性入库与阶段推进一起成功或一起回滚）。`runChild` 按「父 ID + 父当前阶段 + 调用位置」查找或创建子实例：已 complete 返回其交付值（模型调用为零），pending 递归执行，failure 抛错交显式重试。`acceptedResult`/`acceptResult` 是终态接纳凭据——终态工具用户确认成功即落库，断电恢复不必重新确认。
+- `agents/workflow-runner.ts`：`runWorkflow` 是根调度器。查找/创建/领取同事务；已完成根返回 `final` 交付值；失败根走 `retryRoot`（只翻失败节点、清 reason、递增 attempt、重置消息）后重新领取。收尾规则：正常完成标记 complete；用户主动取消保持 pending、reason 为空、释放锁；程序或模型故障由 `failChain` 标记异常节点与待定祖先并释放锁。`classifyFailure` 在模型调用边界识别 llm error（SDK API/结构化输出错误），其余归 workflow error。
+- `agents/cancellation.ts`：`SessionCancellation` 统一取消信号（CLI Ctrl+C/Ctrl+D、协议 stdin EOF、Electron stop / SIGTERM 同一路径）。取消经 AbortSignal 打断模型调用；活动链保持 pending 供下次继续，不写 failure——避免把主动停止误报成错误。
+- `agents/react.ts`：`runReactAgent` 把每个 SDK step 的已发送消息写入当前实例（`saveMessages`）；回调内的写入失败记入运行并主动中断本次请求（SDK 的 notify 会吞掉回调异常，不中断会让模型在无断点的情况下推进）。
+- `resume-workflow.ts` 只接 runId，从根行读类型/小说/目标再分发，不接受调用方另指定目标；润色的种子表单存于运行 input。
+- 升级策略：25→26 在同一 immediate 事务内建新表并删除 `agent_message_traces` / `workflow_steps` / `workflow_runs`，旧运行记录全部舍弃、已提交业务数据完整保留。v22 历史建表段保留仅为迁移链完整（低版本库先建旧表再由 25→26 删）。
 
 ## 伏笔多幕回收规划（2026-10-16）
 
