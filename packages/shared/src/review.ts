@@ -1,15 +1,6 @@
 import { z } from "zod";
 
-/**
- * 章节正文校验报告 schema：write-chapter 校验-修订闭环（chapter-review.ts 三段校验）
- * 的结构化产出，随 write-progress 协议消息透传客户端展示（仅会话内传递，不入库落盘）。
- *
- * 三段校验各自独立单轮 LLM 调用，共享资料/正文前缀与统一模型输出 schema，
- * 不继承其他阶段报告；模型结果在 agent 内转换为本展示契约：
- * - content 内容约束：正文与世界观 / 章节概述 / 本章伏笔的符合性（issue 列表）
- * - style 文风对比：正文与启用参考文风的相似度评分（0-100，按会话生效阈值判定；无启用文风 skipped）
- * - consistency 前后自洽：正文内部的描述矛盾（issue 列表）
- */
+/** 审校报告通过 write-progress 展示，仅在本次会话内使用。 */
 
 /**
  * 问题类别：worldview 违背世界观 / foreshadow 伏笔未体现或误点破 / summary 偏离章节概述 /
@@ -24,26 +15,38 @@ export const reviewIssueKindSchema = z.enum([
 ]);
 export type ReviewIssueKind = z.infer<typeof reviewIssueKindSchema>;
 
+export const reviewEvidenceSchema = z.object({
+  paragraph: z.number().int().positive(),
+  quote: z.string().trim().min(1).max(160),
+});
+
 /** 单条问题：描述（引用正文依据）+ 改进建议 */
 export const reviewIssueSchema = z.object({
   kind: reviewIssueKindSchema,
   description: z.string().min(1).describe("问题描述，引用正文依据"),
   suggestion: z.string().min(1).describe("改进建议"),
+  acceptance: z.string().min(1).optional(),
+  evidence: z.array(reviewEvidenceSchema).optional(),
 });
 export type ReviewIssue = z.infer<typeof reviewIssueSchema>;
 
-/**
- * 文风段结果：无启用文风时整段跳过（skipped: true，不发 LLM 调用，与生成侧
- * 「零注入」对称）；有文风时输出相似度评分（0-100 整数，按会话生效阈值判定）+ 评分依据
- * + 改进建议（达标可为空数组）。
- */
+/** 未启用样本时跳过，启用但各维都缺乏依据时 score 为 null。 */
 export const styleReviewSchema = z.discriminatedUnion("skipped", [
   z.object({ skipped: z.literal(true) }),
   z.object({
     skipped: z.literal(false),
-    score: z.number().int().min(0).max(100).describe("与参考文风的相似度评分（0-100）"),
+    score: z.number().int().min(0).max(100).nullable().describe("文风评分（0–100），null 表示依据不足"),
     rationale: z.string().describe("评分依据"),
     suggestions: z.array(z.string()).describe("未达标时的具体改进建议，达标可为空"),
+    issues: z.array(reviewIssueSchema.omit({ kind: true })).optional(),
+    dimensions: z.array(z.object({
+      label: z.string(),
+      score: z.number().int().min(0).max(100).nullable(),
+      rationale: z.string(),
+      evidence: reviewEvidenceSchema.nullable(),
+      sampleName: z.string().nullable(),
+      sampleQuote: z.string().nullable(),
+    })).optional(),
   }),
 ]);
 export type StyleReview = z.infer<typeof styleReviewSchema>;
@@ -52,6 +55,7 @@ export type StyleReview = z.infer<typeof styleReviewSchema>;
 export const reviewReportSchema = z.object({
   round: z.number().int().min(1),
   passed: z.boolean(),
+  rejected: z.boolean().optional(),
   content: z.object({ issues: z.array(reviewIssueSchema) }),
   style: styleReviewSchema,
   consistency: z.object({ issues: z.array(reviewIssueSchema) }),

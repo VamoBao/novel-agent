@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { agentMessageSchema } from "@novel/shared";
 
 // 独立进程避免其他测试的 mock.module("ai") 污染。跑真实工作流、SDK、SQLite，
-// 只替换 HTTP 边界；删掉历史追加、缓存选项或诊断接线都会破坏这些契约。
+// 只替换 HTTP 边界；验证段落补丁、缓存选项、审校输入和诊断。
 const bootstrap = `
   import { openDatabase } from './src/state/db';
   import { NovelStore } from './src/state/novel-store';
@@ -31,16 +31,24 @@ const bootstrap = `
   let writingRound = 0;
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
-    const input = JSON.stringify(body.messages);
-    const contentReview = input.includes('你是一位严格的小说设定审校编辑');
-    const styleReview = input.includes('你是一位文风比对评审');
-    const consistencyReview = input.includes('你是一位细致的小说内部自洽审校');
-    const review = contentReview || styleReview || consistencyReview;
+    const input = JSON.stringify({ messages: body.messages, system: body.system });
+    const review = input.includes('一次返回内容约束');
+    const patch = input.includes('只返回段落补丁');
     if (!review) writingRound++;
-    requests.push({ review, url: String(url), body });
-    const content = review ? JSON.stringify({ styleRating: styleReview ? 95 : null, rationale: '检查完成',
-      issues: contentReview && writingRound < 3 ? [{ kind: 'summary', description: '第' + writingRound + '稿缺少拾遗', suggestion: '补全拾遗' }] : [] })
-      : '  第' + writingRound + '稿写作内容。 \\n';
+    requests.push({ review, patch, url: String(url), body });
+    const current = '第' + writingRound + '稿写作内容。';
+    const evidence = { paragraph: 1, quote: current };
+    const dimension = { score: 90, rationale: '整体贴合', evidence, sample: 1, sampleQuote: '长街落雪' };
+    const issue = { kind: 'summary', origin: 'existing', description: '缺少拾遗', suggestion: '补全拾遗',
+      acceptance: '角色拾起碎片', scope: 'local', requirement: null, evidence: [evidence],
+      targets: [{ paragraph: 1, operation: 'replace' }] };
+    const content = review ? JSON.stringify({
+      content: writingRound < 3 ? [issue] : [], consistency: [],
+      style: { language: dimension, rhythm: dimension, description: dimension, issues: [] },
+      checks: writingRound === 1 ? [] : [{ id: 1, evidence, issueIndex: writingRound < 3 ? 1 : null }],
+    }) : patch ? JSON.stringify({ draftVersion: writingRound - 1, edits: [{
+      paragraph: 1, operation: 'replace', original: '第' + (writingRound - 1) + '稿写作内容。', text: current,
+    }] }) : '  ' + current + '\\n\\n长街落雪。';
     await Bun.sleep(5);
     if (String(url).endsWith('/messages')) return Response.json({
       id: 'msg-' + requests.length, type: 'message', role: 'assistant', model: body.model, stop_sequence: null,
@@ -120,25 +128,25 @@ async function runProbe(provider: string, options: { fallback?: boolean; noUsage
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：三轮前缀、独立审校、缓存配置与写作指标", async (provider) => {
+test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：局部补丁、独立审校、缓存配置与模型指标", async (provider) => {
   const { stdout, stderr } = await runProbe(provider);
   expect(stderr).toBe("");
   const result = JSON.parse(stdout);
   const writes = result.requests.filter((request: { review: boolean }) => !request.review);
   expect(writes).toHaveLength(3);
-  expect(result.requests.filter((request: { review: boolean }) => request.review)).toHaveLength(9);
-  expect(writes[1].body.messages.slice(0, 1)).toEqual(writes[0].body.messages);
-  expect(writes[2].body.messages.slice(0, 3)).toEqual(writes[1].body.messages);
-  expect(writes[2].body.messages.map((message: { role: string }) => message.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
-  expect(JSON.stringify(writes[1].body.messages[1])).toContain("  第1稿写作内容。 ");
+  expect(result.requests.filter((request: { review: boolean }) => request.review)).toHaveLength(3);
+  expect(writes.map((request: { patch: boolean }) => request.patch)).toEqual([false, true, true]);
+  expect(JSON.stringify(writes[1].body.messages)).toContain("第1稿写作内容。");
+  expect(JSON.stringify(writes[2].body.messages)).not.toContain("第1稿写作内容。");
   for (const request of writes) {
     expect(request.url).toBe(provider === "claude" ? "https://writer.invalid/v1/messages" : "https://writer.invalid/v1/chat/completions");
-    expect(request.body.cache_control).toEqual(provider === "claude" ? { type: "ephemeral" } : undefined);
+    expect(request.body.cache_control).toEqual(provider === "claude" && !request.patch ? { type: "ephemeral" } : undefined);
   }
-  expect(result.content).toBe("第3稿写作内容。");
-  expect(result.metrics).toHaveLength(3);
-  expect(result.metrics.map((event: { phase: string }) => event.phase)).toEqual(["drafting", "revising", "revising"]);
-  for (const [index, event] of result.metrics.entries()) {
+  expect(result.content).toBe("第3稿写作内容。\n\n长街落雪。");
+  expect(result.metrics).toHaveLength(6);
+  expect(result.metrics.map((event: { phase: string }) => event.phase)).toEqual(["drafting", "reviewing", "revising", "reviewing", "revising", "reviewing"]);
+  const writingMetrics = result.metrics.filter((event: { phase: string }) => event.phase !== "reviewing");
+  for (const [index, event] of writingMetrics.entries()) {
     expect(event).toMatchObject({ novelId: "sdk-novel", chapterNodeId: result.chapterNodeId, round: index + 1,
       inputTokens: provider === "claude" ? 2400 : 2100, outputTokens: 20, cacheReadTokens: 2000,
       cacheWriteTokens: provider === "claude" ? 300 : null });
@@ -147,7 +155,7 @@ test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：三轮前缀、独�
   }
 });
 
-test("未配置独立写作模型时回落 Claude，仍启用缓存和追加历史", async () => {
+test("未配置独立写作模型时回落 Claude，初稿启用缓存且可返回结构化补丁", async () => {
   const { stdout, stderr } = await runProbe("claude", { fallback: true });
   expect(stderr).toBe("");
   const result = JSON.parse(stdout);
@@ -155,14 +163,14 @@ test("未配置独立写作模型时回落 Claude，仍启用缓存和追加历�
   expect(writes).toHaveLength(3);
   expect(writes[0].url).toBe("https://review.invalid/v1/messages");
   expect(writes[0].body.cache_control).toEqual({ type: "ephemeral" });
-  expect(writes[2].body.messages.slice(0, 3)).toEqual(writes[1].body.messages);
-  expect(result.content).toBe("第3稿写作内容。");
+  expect(writes[2].patch).toBeTrue();
+  expect(result.content).toBe("第3稿写作内容。\n\n长街落雪。");
 });
 
 test("供应商未返回 usage：写作指标保留 null，不编造零命中", async () => {
   const { stdout } = await runProbe("openai", { noUsage: true });
   const { metrics } = JSON.parse(stdout);
-  expect(metrics).toHaveLength(3);
+  expect(metrics).toHaveLength(6);
   expect(metrics[0]).toMatchObject({ inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null });
 });
 
@@ -190,7 +198,7 @@ test("headless 写作指标只进 stderr JSON，stdout 保持协议且不泄露�
   const messages = stdout.trim().split("\n").map(line => agentMessageSchema.parse(JSON.parse(line)));
   expect(messages.at(-1)).toEqual({ type: "run_finished", novelId: "sdk-novel" });
   const diagnostics = stderr.trim().split("\n").map(line => JSON.parse(line));
-  expect(diagnostics).toHaveLength(3);
+  expect(diagnostics).toHaveLength(6);
   expect(diagnostics[0]).toMatchObject({ type: "chapter-writing-usage", phase: "drafting", round: 1, cacheReadTokens: 2000 });
   expect(stderr).not.toContain("test-writer-secret");
   expect(stderr).not.toContain("test-agent-secret");
@@ -218,7 +226,7 @@ test("独立校审模型三项配置齐：审校请求走校审端点与模型�
   const { requests } = JSON.parse(stdout);
   const reviews = requests.filter((request: { review: boolean }) => request.review);
   const writes = requests.filter((request: { review: boolean }) => !request.review);
-  expect(reviews).toHaveLength(9);
+  expect(reviews).toHaveLength(3);
   expect(writes).toHaveLength(3);
   expect(reviews.every((request: { url: string; body: { model?: string } }) =>
     request.url === "https://independent-review.invalid/v1/chat/completions"
@@ -232,29 +240,24 @@ test.each(["openai", "deepseek", "claude"])("%s 审校真实 HTTP：固定 schem
   expect(stderr).toBe("");
   const { requests } = JSON.parse(stdout);
   const reviews = requests.filter((request: { review: boolean }) => request.review);
-  expect(reviews).toHaveLength(9);
-  for (let round = 0; round < 3; round++) {
-    const stages = reviews.slice(round * 3, round * 3 + 3);
-    const prefix = sharedReviewRequest(stages[0].body);
-    for (const stage of stages) {
-      expect(sharedReviewRequest(stage.body)).toEqual(prefix);
-      const text = JSON.stringify(stage.body);
-      expect(text).toContain("第" + (round + 1) + "稿写作内容。");
-      expect(text).toContain("部梗概");
-      expect(text).toContain("幕梗概");
-      expect(text).not.toContain("稿缺少拾遗");
-      for (let other = 1; other <= 3; other++) {
-        if (other !== round + 1) expect(text).not.toContain("第" + other + "稿写作内容。");
-      }
-      if (provider === "claude") {
-        const blocks = stage.body.messages.flatMap((message: { content: unknown }) =>
-          Array.isArray(message.content) ? message.content : []);
-        const cached = blocks.filter((block: { cache_control?: unknown }) => block.cache_control);
-        expect(cached).toHaveLength(1);
-        expect(cached[0].text).toContain("第" + (round + 1) + "稿写作内容。");
-        expect(cached[0].text).not.toContain("你是一位文风比对评审");
-        expect(stage.body.cache_control).toBeUndefined();
-      }
+  expect(reviews).toHaveLength(3);
+  const prefix = sharedReviewRequest(reviews[0].body);
+  for (const [round, review] of reviews.entries()) {
+    expect(sharedReviewRequest(review.body)).toEqual(prefix);
+    const text = JSON.stringify(review.body);
+    const current = "第" + (round + 1) + "稿写作内容。";
+    expect(text.split(current)).toHaveLength(2);
+    expect(text).toContain("部梗概");
+    expect(text).toContain("幕梗概");
+    if (round > 0) expect(text).toContain("复核清单及修改前文本");
+    if (provider === "claude") {
+      const blocks = review.body.messages.flatMap((message: { content: unknown }) =>
+        Array.isArray(message.content) ? message.content : []);
+      const cached = blocks.filter((block: { cache_control?: unknown }) => block.cache_control);
+      expect(cached).toHaveLength(1);
+      expect(cached[0].text).toContain("样本文风");
+      expect(cached[0].text).not.toContain(current);
+      expect(review.body.cache_control).toBeUndefined();
     }
   }
 });

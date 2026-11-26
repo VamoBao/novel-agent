@@ -23,8 +23,8 @@ import type { Character, Worldview } from "@novel/shared";
 import type { WriteProgressEvent } from "./index";
 
 /**
- * writeChapter 集成测试：mock 掉 'ai' 模块（generateText 按脚本返回正文；
- * generateObject 按 prompt 段落标识脚本化返回三段校验结果——默认全绿一次通过，
+ * writeChapter 集成测试：mock 掉 'ai' 模块（generateText 按脚本返回初稿；
+ * generateObject 按 schema 返回联合报告或段落补丁——默认全绿一次通过，
  * 用例可覆盖分段结果或注入多轮脚本），交互经 FakeChannel 记录；持久化落在
  * 临时目录 SQLite 与临时 output 目录上——正文按「小说名/部名/章名.md」层级
  * 落文件、库内只登记元数据；前置校验路径（小说 / 章节点 / 世界观 /
@@ -37,51 +37,39 @@ function reviewPrompt(args: { prompt?: string; messages?: ModelMessage[] }): str
   return args.prompt ?? (args.messages ?? []).map((message) => typeof message.content === "string"
     ? message.content : message.content.map((part) => part.type === "text" ? part.text : "").join("\n")).join("\n");
 }
-// 既有场景脚本描述对外 ReviewReport；HTTP/SDK 边界统一提供新的模型输出格式。
-function stageObject(key: "content" | "style" | "consistency", value: unknown) {
-  const entry = value as { score?: number; rationale?: string; suggestions?: string[];
-    issues?: { kind?: string; description: string; suggestion: string }[] };
-  return { styleRating: key === "style" ? entry.score ?? null : null,
-    rationale: entry.rationale ?? "检查完成",
-    issues: key === "style"
-      ? (entry.suggestions ?? []).map((suggestion) => ({ kind: "style", description: "文风需调整", suggestion }))
-      : (entry.issues ?? []).map((issue) => ({ ...issue, kind: issue.kind ?? key })),
+type TestIssue = { kind?: string; description: string; suggestion: string; origin?: string };
+type TestStage = { score?: number; rationale?: string; suggestions?: string[]; issues?: TestIssue[] };
+type TestParagraph = { paragraph: number; text: string };
+function reviewIssue(issue: TestIssue, paragraphs: TestParagraph[], kind: string) {
+  const first = paragraphs[0]!;
+  const evidence = (paragraph: TestParagraph) => ({ paragraph: paragraph.paragraph, quote: paragraph.text.slice(0, 30) });
+  return {
+    ...issue, kind: issue.kind ?? kind, origin: issue.origin ?? "existing",
+    acceptance: issue.suggestion, scope: "local", requirement: null,
+    evidence: kind === "consistency" ? [evidence(first), evidence(paragraphs[1]!)] : [evidence(first)],
+    targets: [{ paragraph: 1, operation: "replace" }],
   };
 }
 let generateTextCalls: GenerateTextArgs[] = [];
 let generateTextResult = "";
-/** 多轮正文脚本：非空时逐轮 shift，耗尽后回落 generateTextResult */
 let generateTextQueue: string[] = [];
-/** 返回 SDK 原生消息，检测修订时丢失空白/推理签名等元信息的回归。 */
-const responseMessages = (text: string): ModelMessage[] => [{
-  role: "assistant",
-  content: [
-    { type: "reasoning", text: "本轮构思", providerOptions: { anthropic: { signature: "signed-reasoning" } } },
-    { type: "text", text },
-  ],
-}];
+let patchCalls: string[] = [];
+let invalidPatch = false;
 
-function writingMessage(index: number, latest = false): string {
+function writingMessage(index: number): string {
   const call = generateTextCalls[index]!;
-  const message = latest ? call.messages?.at(-1) : call.messages?.[0];
+  const message = call.messages[0];
   if (typeof message?.content !== "string") throw new Error("写作请求缺少文本 user 消息");
   return message.content;
 }
 let generateObjectCalls: GenerateObjectArgs[] = [];
-/** 校验三段脚本（键 = prompt 段落标识；值可为单结果或逐次 shift 的数组；缺省全绿一次通过） */
+/** 校验分项脚本（值可为单结果或逐次 shift 的数组；缺省全绿一次通过） */
 let reviewScript: {
   content?: unknown;
   style?: unknown;
   consistency?: unknown;
   error?: Error;
 } = {};
-
-/** 校验段落标识 → 脚本键（与 chapter-review.ts 的 prompt 开场文案对应） */
-function reviewScriptKey(prompt: string): "content" | "style" | "consistency" {
-  if (prompt.includes("设定审校编辑")) return "content";
-  if (prompt.includes("文风比对评审")) return "style";
-  return "consistency";
-}
 
 /** 脚本值解析：数组逐次 shift（多轮），单值恒定复用；缺省全绿 */
 const DEFAULT_REVIEW: Record<string, unknown> = {
@@ -90,31 +78,60 @@ const DEFAULT_REVIEW: Record<string, unknown> = {
   consistency: { issues: [] },
 };
 
-function nextReviewObject(key: "content" | "style" | "consistency"): unknown {
+function nextReviewObject(key: "content" | "style" | "consistency"): TestStage {
   const scripted = reviewScript[key];
   if (Array.isArray(scripted)) {
-    if (scripted.length > 1) return scripted.shift();
-    return scripted[0];
+    if (scripted.length > 1) return scripted.shift() as TestStage;
+    return scripted[0] as TestStage;
   }
-  if (scripted !== undefined) return scripted;
-  return DEFAULT_REVIEW[key];
+  if (scripted !== undefined) return scripted as TestStage;
+  return DEFAULT_REVIEW[key] as TestStage;
 }
 
 const sdkModelMessageSchema = modelMessageSchema;
 mock.module("ai", () => ({
   modelMessageSchema: sdkModelMessageSchema,
   tool: (spec: unknown) => spec,
-  generateObject: async (args: GenerateObjectArgs) => {
-    if (reviewScript.error) throw reviewScript.error;
+  generateObject: async (args: GenerateObjectArgs & { schemaName: string }) => {
     const prompt = reviewPrompt(args);
+    if (args.schemaName === "chapter_paragraph_patch") {
+      patchCalls.push(prompt);
+      const data = JSON.parse(prompt.split("\n").at(-1)!);
+      const paragraph = data.authorizedTargets[0].paragraph;
+      const original = data.paragraphs.find((item: TestParagraph) => item.paragraph === paragraph).text;
+      return { object: { draftVersion: invalidPatch ? data.draftVersion + 1 : data.draftVersion, edits: [{
+        paragraph, operation: "replace", original,
+        text: generateTextQueue.shift()?.trim() ?? original + " 新细节。",
+      }] } };
+    }
+    if (reviewScript.error) throw reviewScript.error;
     generateObjectCalls.push({ ...args, prompt });
-    const key = reviewScriptKey(prompt);
-    return { object: stageObject(key, nextReviewObject(key)) };
+    const [current, previous] = prompt.split("【待审正文（当前稿）】\n")[1]!.split("\n【复核清单及修改前文本】\n");
+    const paragraphs = JSON.parse(current!) as TestParagraph[];
+    const content = (nextReviewObject("content").issues ?? []).map(issue => reviewIssue(issue, paragraphs, "summary"));
+    const consistency = (nextReviewObject("consistency").issues ?? []).map(issue => reviewIssue(issue, paragraphs, "consistency"));
+    const sampleQuote = prompt.match(/【参考文风样本】\n\n样本 1（[^\n]+）\n([^\n]+)/)?.[1];
+    const styleStage = nextReviewObject("style");
+    const scores = styleStage.score === 82 ? [90, 80, 80] : [90, 90, 90];
+    const dimensions = scores.map(score => ({ score, rationale: styleStage.rationale,
+      evidence: { paragraph: 1, quote: paragraphs[0]!.text.slice(0, 10) }, sample: 1, sampleQuote }));
+    const style = sampleQuote ? {
+      language: dimensions[0], rhythm: dimensions[1], description: dimensions[2],
+      issues: (styleStage.suggestions ?? []).map(suggestion => reviewIssue({
+        description: "文风需调整", suggestion,
+      }, paragraphs, "style")),
+    } : null;
+    const items = [...content, ...consistency, ...(style?.issues ?? [])];
+    const checks = previous ? JSON.parse(previous).issues.map(({ id, kind }: { id: number; kind: string }) => {
+      const index = items.findIndex(issue => issue.kind === kind);
+      return { id, issueIndex: index < 0 ? null : index + 1, evidence: { paragraph: 1, quote: paragraphs[0]!.text.slice(0, 10) } };
+    }) : [];
+    return { object: { content, consistency, style, checks } };
   },
   generateText: async (args: GenerateTextArgs) => {
     generateTextCalls.push({ ...args, ...(args.messages ? { messages: structuredClone(args.messages) } : {}) });
     const text = generateTextQueue.length > 0 ? (generateTextQueue.shift() ?? "") : generateTextResult;
-    return { text, response: { messages: responseMessages(text) } };
+    return { text };
   },
 }));
 
@@ -160,6 +177,8 @@ beforeEach(() => {
   }
   // 校验循环脚本状态复位（缺省 = 一次通过；用例内按需覆盖）
   generateTextQueue = [];
+  patchCalls = [];
+  invalidPatch = false;
   generateObjectCalls = [];
   reviewScript = {};
 });
@@ -428,7 +447,7 @@ describe("writeChapter", () => {
     generateTextCalls = [];
     generateObjectCalls = [];
     generateTextQueue = [PROSE, "　　按 85 分合格线修订后的第二版正文。"];
-    // 文风首轮 82（高于系统 60、低于小说级 85 → 不通过），修订轮 90（达标）
+    // 文风首轮 83（高于系统 60、低于小说级 85 → 不通过），修订轮 90（达标）
     reviewScript = {
       style: [
         { score: 82, rationale: "句式偏短促", suggestions: ["增加环境描写"] },
@@ -451,19 +470,20 @@ describe("writeChapter", () => {
     const prompt = writingMessage(0);
     expect(prompt).toContain("篇幅约 3000~4500 字");
     expect(prompt).not.toContain("1500~2500");
-    // 合格线：文风校验 prompt 使用小说级 85；82 分判不通过 → 进入第 2 轮修订
+    // 合格线：文风校验 prompt 使用小说级 85；83 分判不通过 → 进入第 2 轮修订
     const stylePrompt = generateObjectCalls.find((call) => call.prompt.includes("文风比对评审"))!.prompt;
     expect(stylePrompt).toContain("85 分及以上为合格");
-    expect(generateTextCalls).toHaveLength(2);
+    expect(generateTextCalls).toHaveLength(1);
+    expect(patchCalls).toHaveLength(1);
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((event) => event.stylePassScore === 85)).toBeTrue();
-    // 修订块的合格线同源（85）
-    const revisionPrompt = writingMessage(1, true);
-    expect(revisionPrompt).toContain("文风相似度 82 分（合格线 85）");
+    // 低于 85 分时，修订输入包含可执行建议
+    const revisionPrompt = patchCalls[0]!;
+    expect(revisionPrompt).toContain("增加环境描写");
     // 覆盖生效通报（篇幅与合格线各一条）
     expect(channel.notifies.some((n) => n.includes("📏 本小说篇幅偏好：约 3000~4500 字（覆盖系统设置）"))).toBeTrue();
     expect(channel.notifies.some((n) => n.includes("📏 本小说文风合格线：85 分（覆盖系统设置）"))).toBeTrue();
-    expect(channel.notifies.some((n) => n.includes("♻️ 第 2 轮：上一版未达标准（内容 0 处、文风 82 分、自洽 0 处）"))).toBeTrue();
+    expect(channel.notifies.some((n) => n.includes("♻️ 第 2 轮：按审校报告修订问题段落（内容 0 处、文风 83 分、自洽 0 处）"))).toBeTrue();
   });
 
   test("写作偏好系统级回落：小说未设置时用系统值，无覆盖通报；小说级半设篇幅防御性忽略", async () => {
@@ -957,10 +977,11 @@ describe("writeChapter", () => {
     const events: WriteProgressEvent[] = [];
     await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL,
       ...ctx, chapterNodeId: ctx.thirdChapterNodeId, onProgress: event => events.push(event) });
-    expect(generateTextCalls).toHaveLength(2);
+    expect(generateTextCalls).toHaveLength(1);
+    expect(patchCalls).toHaveLength(1);
     const reviews = generateObjectCalls.filter(call => call.prompt.includes("设定审校编辑"));
     expect(reviews).toHaveLength(2);
-    for (const prompt of [writingMessage(0), writingMessage(1), ...reviews.map(call => call.prompt)]) {
+    for (const prompt of [writingMessage(0), patchCalls[0]!, ...reviews.map(call => call.prompt)]) {
       expect(prompt).toContain("回收阶段：最终回收");
       expect(prompt).toContain("最终回收章：《第三章》（全书第 3 章）");
       expect(prompt).toContain("本章必须完整揭露隐藏真相");
@@ -968,10 +989,10 @@ describe("writeChapter", () => {
       expect(prompt).toContain("最终收尾要求优先于概述中推迟揭露或继续悬置的描述");
     }
     expect(writingMessage(0)).toContain("最终回收必须在本章揭露完整真相并收尾");
-    expect(writingMessage(1, true)).toContain("（伏笔）：最终章仍将密钥真相留待日后");
+    expect(patchCalls[0]).toContain("最终章仍将密钥真相留待日后");
     expect(reviews[0]!.prompt).toContain("未完整揭露真相");
     expect(reviews[0]!.prompt).toContain("不得仅因落实最终收尾而报告 summary 问题");
-    expect(events.find(event => event.phase === "revising")?.report).toMatchObject({
+    expect(events.find(event => event.phase === "reviewing" && event.report)?.report).toMatchObject({
       passed: false, content: { issues: [{ kind: "foreshadow" }] },
     });
     expect(events.find(event => event.phase === "saving")?.report).toMatchObject({ passed: true, round: 2 });
@@ -981,7 +1002,7 @@ describe("writeChapter", () => {
     expect(saved).not.toContain(draft);
   });
 
-  test("三项审校共用小说、部幕大纲与正文资料，修订链路保持原报告格式", async () => {
+  test("联合审校共用小说、部幕大纲与正文资料", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);
     generateTextCalls = [];
@@ -989,7 +1010,7 @@ describe("writeChapter", () => {
     ctx.novelStore.updateNovel(NOVEL_ID, { narrativePov: "第三人称限知", description: "争夺灵脉" });
     ctx.styleReferenceStore.addStyleReference(NOVEL_ID, { name: "样本", content: "文风文本。" });
     await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
-    expect(generateObjectCalls).toHaveLength(3);
+    expect(generateObjectCalls).toHaveLength(1);
     for (const call of generateObjectCalls) {
       const prefix = JSON.stringify(call.messages?.[0]);
       expect(prefix).toContain("书名：灵脉拾遗");
@@ -1001,11 +1022,12 @@ describe("writeChapter", () => {
       expect(prefix).toContain("少年在市集拾得碎片");
       expect(prefix).toContain("林恒");
       expect(prefix).toContain("文风文本。");
-      expect(prefix).toContain(PROSE.split("\n")[0]!.trim());
+      expect(call.messages?.[1]?.content).toContain(PROSE.split("\n")[0]!.trim());
+      expect(prefix).not.toContain(PROSE.split("\n")[0]!.trim());
     }
   });
 
-  test("校验一次通过：三段校验调用注入模型，进度事件按序触发，saving 事件携带通过报告", async () => {
+  test("校验一次通过：联合审校调用注入模型，进度事件按序触发，saving 事件携带通过报告", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);
     generateTextCalls = [];
@@ -1024,31 +1046,17 @@ describe("writeChapter", () => {
       ...ctx,
     });
 
-    // 生成 1 次 + 校验 3 次（有启用文风），校验调用全部用注入的校验模型
+    // 一次生成与一次联合审校，审校使用注入的模型
     expect(generateTextCalls).toHaveLength(1);
-    expect(generateObjectCalls).toHaveLength(3);
+    expect(generateObjectCalls).toHaveLength(1);
     expect(generateObjectCalls.every((call) => call.model === REVIEW_MODEL)).toBeTrue();
 
-    // 进度事件序列：drafting → 三段校验 → saving；chapterNodeId / totalRounds 随行
-    expect(events.map((event) => event.phase)).toEqual([
-      "drafting",
-      "review-content",
-      "review-content",
-      "review-style",
-      "review-style",
-      "review-consistency",
-      "review-consistency",
-      "saving",
-    ]);
-    expect(events.every((event) => event.chapterNodeId === ctx.chapterNodeId)).toBeTrue();
-    expect(events.every((event) => event.totalRounds === 3)).toBeTrue();
-    expect(events.every((event) => event.stylePassScore === 80)).toBeTrue();
-    // 段开始事件不带报告，段结束带单项结果；saving 携带完整报告
+    // 一次联合审校提交三个分项
+    expect(events.map(event => event.phase)).toEqual(["drafting", "reviewing", "reviewing", "saving"]);
+    expect(events.every(event => event.chapterNodeId === ctx.chapterNodeId && event.totalRounds === 3 && event.stylePassScore === 80)).toBeTrue();
     expect(events[1]!.report).toBeUndefined();
-    expect(events[2]!.stageResult).toMatchObject({ phase: "review-content", result: { issues: [] } });
-    expect(events[4]!.stageResult).toMatchObject({ phase: "review-style", result: { skipped: false } });
-    expect(events[6]!.stageResult).toMatchObject({ phase: "review-consistency", result: { issues: [] } });
-    expect(events[7]!.report).toMatchObject({ passed: true, round: 1 });
+    expect(events[2]!.report).toMatchObject({ round: 1, content: { issues: [] }, consistency: { issues: [] }, style: { skipped: false } });
+    expect(events[3]!.report).toMatchObject({ passed: true, round: 1 });
 
     // 通知：通过轮次与摘要
     expect(channel.notifies.some((n) => n.includes("✅ 校验通过（第 1 轮）"))).toBeTrue();
@@ -1068,7 +1076,7 @@ describe("writeChapter", () => {
       for (const [key] of savedKeys) delete process.env[key];
       generateObjectCalls = [];
       await writeChapter({ channel, novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
-      expect(generateObjectCalls).toHaveLength(3);
+      expect(generateObjectCalls).toHaveLength(1);
       expect(generateObjectCalls.every((call) => call.model === agentSessionModel)).toBeTrue();
 
       process.env.REVIEW_MODEL_PROVIDER = "openai";
@@ -1078,7 +1086,7 @@ describe("writeChapter", () => {
       generateObjectCalls = [];
       // 同章第二次生成为重生成路径，流程一致；此处聚焦校验模型实例来源
       await writeChapter({ channel, novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
-      expect(generateObjectCalls).toHaveLength(3);
+      expect(generateObjectCalls).toHaveLength(1);
       expect(generateObjectCalls.every((call) => call.model !== agentSessionModel)).toBeTrue();
       expect(generateObjectCalls.every((call) =>
         (call.model as { modelId?: string }).modelId === "independent-reviewer")).toBeTrue();
@@ -1090,88 +1098,48 @@ describe("writeChapter", () => {
     }
   });
 
-  test("首轮不达标：第 2 轮保留原生正文消息并追加整改报告，修订稿通过后入库", async () => {
+  test("局部修订只替换授权段，远端正文保持原样，合并稿复核通过", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);
-    generateTextCalls = [];
-    generateTextResult = "";
-    generateTextQueue = [PROSE, "　　修订后的正文，矛盾已统一为五个字。"];
-    // 首轮自洽校验报 1 处问题，修订轮转绿；文风未启用（跳过段）
-    reviewScript = {
-      consistency: [
-        { issues: [{ kind: "consistency", description: "五个字写成四个字", suggestion: "统一为五个字" }] },
-        { issues: [] },
-      ],
-    };
-
+    const draft = "她交出钥匙。\r\n\r\n　　他从门边拿起钥匙。\r\n\r\n接着雨下了起来。\r\n\r\n城外鸦声不断。";
+    generateTextQueue = [draft, "她把钥匙交给了他。"];
+    reviewScript = { consistency: [
+      { issues: [{ description: "钥匙交接不清", suggestion: "写明持有人" }] },
+      { issues: [] },
+    ] };
     const events: WriteProgressEvent[] = [];
-    const channel = new FakeChannel([]);
-    await writeChapter({
-      channel,
-      novelId: NOVEL_ID,
-      model: DUMMY_MODEL,
-      onProgress: (event) => events.push(event),
-      ...ctx,
-    });
-
-    // 两轮生成；上一版正文保留在原生响应，当前 user 仅追加整改报告和指令
-    expect(generateTextCalls).toHaveLength(2);
-    expect(writingMessage(0)).not.toContain("【上一版正文");
-    const revisionPrompt = writingMessage(1, true);
-    expect(generateTextCalls[1]!.messages?.[1]).toEqual(responseMessages(PROSE)[0]);
-    expect(revisionPrompt).not.toContain(PROSE.trim());
-    expect(revisionPrompt).toContain("【整改报告（请逐条修订）】");
-    expect(revisionPrompt).toContain("五个字写成四个字");
-    expect(revisionPrompt).toContain("→ 建议：统一为五个字");
-    expect(revisionPrompt).toContain("只修正报告指出的问题");
-
-    // 修订轮进度事件携带首轮报告；saving 事件报告转绿且轮次 2
-    const revising = events.find((event) => event.phase === "revising")!;
-    expect(revising.round).toBe(2);
-    expect(revising.report).toMatchObject({ passed: false, round: 1 });
-    const saving = events.find((event) => event.phase === "saving")!;
-    expect(saving.report).toMatchObject({ passed: true, round: 2 });
-
-    // 入库的是修订稿；通知含修订轮次与通过轮次
-    const artifact = join(ctx.outputDir, "eeeeeeee-4444-7444-8555-666677778888", "第一部", "第一章.md");
-    expect(readFileSync(artifact, "utf8")).toContain("矛盾已统一为五个字");
-    expect(channel.notifies.some((n) => n.includes("♻️ 第 2 轮：上一版未达标准"))).toBeTrue();
-    expect(channel.notifies.some((n) => n.includes("✅ 校验通过（第 2 轮）"))).toBeTrue();
+    await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx, onProgress: event => events.push(event) });
+    expect(patchCalls).toHaveLength(1);
+    expect(patchCalls[0]).toContain("钥匙交接不清");
+    expect(patchCalls[0]).not.toContain("城外鸦声不断");
+    expect(generateObjectCalls[1]?.prompt).toContain("城外鸦声不断");
+    expect(events.at(-1)?.report).toMatchObject({ passed: true, round: 2 });
+    const doc = ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!;
+    expect(readFileSync(doc.filePath, "utf8")).toBe(draft.replace("她交出钥匙。", "她把钥匙交给了他。"));
   });
 
-  test("三轮写作保持完整请求前缀及原生响应，报告只追加且审校仅看到最新正文", async () => {
-    const ctx = await setupDb();
-    cleanupAll.push(ctx.cleanup);
-    generateTextCalls = [];
-    const drafts = ["  第一稿原文。\n", "\n 第二稿原文。  ", " 第三稿原文。\n"];
-    generateTextQueue = [...drafts];
-    reviewScript = {
-      content: [
-        { issues: [{ kind: "summary", description: "第一稿缺少拾遗", suggestion: "补全拾遗" }] },
-        { issues: [{ kind: "summary", description: "第二稿缺少追查", suggestion: "补全追查" }] },
-        { issues: [] },
-      ],
-    };
-    await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
-    const [first, second, third] = generateTextCalls;
-    expect(first!.messages?.map(m => m.role)).toEqual(["user"]);
-    expect(second!.messages?.map(m => m.role)).toEqual(["user", "assistant", "user"]);
-    expect(third!.messages?.map(m => m.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
-    expect(second!.messages?.slice(0, 1)).toEqual(first!.messages);
-    expect(third!.messages?.slice(0, 3)).toEqual(second!.messages);
-    expect(second!.messages?.[1]).toEqual(responseMessages(drafts[0]!)[0]);
-    expect(third!.messages?.[3]).toEqual(responseMessages(drafts[1]!)[0]);
-    expect(writingMessage(1, true)).toContain("第一稿缺少拾遗");
-    expect(writingMessage(2, true)).toContain("第二稿缺少追查");
-    expect(writingMessage(2, true)).toContain("最新一版");
-    expect(writingMessage(2, true)).not.toContain("第一稿缺少拾遗");
-    expect(writingMessage(2, true)).not.toContain("九州大陆");
-    const reviews = generateObjectCalls.filter(call => call.prompt.includes("设定审校编辑"));
-    expect(reviews[1]!.prompt).toContain(drafts[1]!.trim());
-    expect(reviews[1]!.prompt).not.toContain(drafts[0]!.trim());
-    expect(reviews[1]!.prompt).not.toContain("第一稿缺少拾遗");
-    const doc = ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!;
-    expect(readFileSync(doc.filePath, "utf8")).toBe(drafts[2]!.trim());
+  test("引入新硬错或补丁无效时，保存原稿与原稿报告", async () => {
+    for (const invalid of [false, true]) {
+      const ctx = await setupDb();
+      cleanupAll.push(ctx.cleanup);
+      const draft = "她把钥匙留在桌上。\n\n他找了一夜。";
+      generateTextQueue = [draft, "她烧掉钥匙。", "她折断钥匙。"];
+      invalidPatch = invalid;
+      generateObjectCalls = [];
+      patchCalls = [];
+      reviewScript = {
+        content: [{ issues: [{ description: "未完成交接", suggestion: "让他接过钥匙" }] }, { issues: [] }],
+        consistency: [{ issues: [] }, { issues: [{ description: "钥匙已毁仍被拿走", suggestion: "保留钥匙", origin: "introduced" }] }],
+      };
+      const events: WriteProgressEvent[] = [];
+      await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx, onProgress: event => events.push(event) });
+      expect(patchCalls).toHaveLength(2);
+      expect(generateObjectCalls).toHaveLength(invalid ? 1 : 3);
+      expect(events.filter(event => event.report?.rejected)).toHaveLength(invalid ? 0 : 2);
+      expect(events.at(-1)).toMatchObject({ phase: "saving", round: 3, report: { passed: false, round: 1 } });
+      const doc = ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!;
+      expect(readFileSync(doc.filePath, "utf8")).toBe(draft);
+    }
   });
 
   test("3 轮仍未达标：保底保存最后一版并警告（含文风分与问题计数）", async () => {
@@ -1197,9 +1165,10 @@ describe("writeChapter", () => {
       ...ctx,
     });
 
-    // 3 生成 + 9 校验（每轮 3 段），轮次事件 3 轮齐全
-    expect(generateTextCalls).toHaveLength(3);
-    expect(generateObjectCalls).toHaveLength(9);
+    // 初稿与两个有效补丁各审校一次
+    expect(generateTextCalls).toHaveLength(1);
+    expect(patchCalls).toHaveLength(2);
+    expect(generateObjectCalls).toHaveLength(3);
     expect(events.filter((event) => event.phase === "revising")).toHaveLength(2);
 
     // 照常落盘入库（最后一版）
@@ -1210,7 +1179,7 @@ describe("writeChapter", () => {
     // 警告通知含摘要（文风分 + 问题计数）；saving 事件报告 passed=false round=3
     expect(
       channel.notifies.some((n) =>
-        n.includes("⚠️ 3 轮未全部达标，保存最后一版（内容 1 处、文风 82 分、自洽 0 处）"),
+        n.includes("⚠️ 保存第 3 轮稿件供复核（内容 1 处、文风 83 分、自洽 0 处）"),
       ),
     ).toBeTrue();
     expect(events.find((event) => event.phase === "saving")!.report).toMatchObject({
@@ -1234,20 +1203,8 @@ describe("writeChapter", () => {
       ...ctx,
     });
 
-    // 只调内容约束与自洽两段
-    expect(generateObjectCalls).toHaveLength(2);
-    expect(events.map((event) => event.phase)).toEqual([
-      "drafting",
-      "review-content",
-      "review-content",
-      "review-style",
-      "review-consistency",
-      "review-consistency",
-      "saving",
-    ]);
-    expect(events.find((event) => event.phase === "review-style")!.stageResult).toEqual({
-      phase: "review-style", result: { skipped: true },
-    });
+    expect(generateObjectCalls).toHaveLength(1);
+    expect(events.map(event => event.phase)).toEqual(["drafting", "reviewing", "reviewing", "saving"]);
     expect(events.find((event) => event.phase === "saving")!.report).toMatchObject({
       passed: true,
       style: { skipped: true },
@@ -1307,7 +1264,7 @@ describe("writeChapter", () => {
 
     // 生成与校验流程与新生成一致（1 生成 + 2 校验，无文风），notify 区分重生成
     expect(generateTextCalls).toHaveLength(1);
-    expect(generateObjectCalls).toHaveLength(2);
+    expect(generateObjectCalls).toHaveLength(1);
     expect(channel.notifies.some((n) => n.includes("🔄 重新生成中（将覆盖现有正文）"))).toBeTrue();
     expect(channel.notifies.some((n) => n.includes("✅ 校验通过（第 1 轮）"))).toBeTrue();
     expect(channel.notifies.some((n) => n.includes("正文已保存"))).toBeTrue();

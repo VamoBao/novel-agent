@@ -6,6 +6,7 @@ export interface ChapterWriteProgress {
   phase: WriteProgressPhase;
   stylePassScore?: number;
   report?: ReviewReport;
+  note?: string;
   stageResults: ReviewStageResult[];
 }
 
@@ -19,6 +20,7 @@ export interface ChapterWriteSession {
   error?: string;
   progress: ChapterWriteProgress | null;
   reports: ReviewReport[];
+  jointReview?: boolean;
 }
 
 export function isWriting(session: ChapterWriteSession | null | undefined): boolean {
@@ -32,10 +34,12 @@ export function advanceWriteSession(session: ChapterWriteSession, message: Extra
   const stageResults = previous?.round === message.round ? previous.stageResults : [];
   return {
     ...session, status: "running",
+    ...(message.phase === "reviewing" ? { jointReview: true } : {}),
     progress: {
       round: message.round, totalRounds: message.totalRounds, phase: message.phase,
       stylePassScore: message.stylePassScore ?? previous?.stylePassScore,
       report: message.report ?? previous?.report,
+      note: message.note,
       stageResults: message.stageResult
         ? [...stageResults.filter((item) => item.phase !== message.stageResult?.phase), message.stageResult]
         : stageResults,

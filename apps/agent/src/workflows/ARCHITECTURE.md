@@ -5,6 +5,22 @@
 
 ## 文件职责
 
+### 正文联合审校与段落修订
+
+2026-11-26 接入章节正文生成与重生成。
+
+| 责任位置 | 职责 |
+| --- | --- |
+| chapter-patch.ts | 从原文建立带版本的段落视图，核对短引、授权目标与修改前原文，生成候选正文及段号映射 |
+| chapter-review.ts | 每稿调用一次校审模型，区分三类证据来源，验证结构与原文，计算分项和总判定，复核前一稿的验收条件 |
+| chapter-writing-agent/index.ts | 持有已接纳稿/报告与待复核候选；写作模型负责初稿与定点修订；处理两次尝试预算、回退、进度与最终保存 |
+| shared/review.ts、protocol.ts 与 headless | 报告携带稿号、问题、短引与通过依据；内部偏移和补丁留在 agent。协议 v4 增加联合审校阶段和处理说明，应用与 agent 同步握手 |
+| client 的 chapter-writing 过程卡 | 联合审校期间只显示一次运行状态，返回后展开三项。每条证据展示当轮段号与短引；尝试序号、被退回候选、最终保存的稿号分别标识 |
+
+数据流为初稿 → 带段号的全文联合审校 → 问题证据与可写段 → 局部补丁 → 内存合并 → 整章复核 → 接纳或回退。仅最终选定正文进入现有文件/SQLite 保存路径，候选、引用和段号仅在本次会话使用。缓存断点位于稳定资料末尾，程序控制未修改区字面一致。[设计规格](../../../../docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md) · [任务与验收](../../../../docs/superpowers/plans/2026-11-26-chapter-review-repair.md)
+
+### 现有文件布局
+
 `agents/` 每个 Agent 独占同名目录，入口为 `index.ts`，专属辅助模块与对应测试放在该目录。章节规划（chapter-agent）和正文写作（chapter-writing-agent）职责分开；角色收集（character-agent）和表单润色（character-polish-agent）也分别组织。顶层只保留跨 Agent 的流程编排和公共模块。
 
 ```text
@@ -42,7 +58,8 @@ apps/agent/src/workflows/
     │   ├── index.ts                 # writeChapter：上下文→写作→审校/修订→落盘入库/覆盖
     │   ├── chapter-context.ts       # 本章角色基准/迁移计划、树版本与跨幕前后章上下文
     │   ├── foreshadow-context.ts    # 正文伏笔卡片、登场章正文预算与阶段/最终回收提示
-    │   ├── chapter-review.ts        # 独立三段审校、通过判定与整改报告格式化
+    │   ├── chapter-review.ts        # 一次联合审校、证据验证和通过判定
+    │   ├── chapter-patch.ts         # 无损段落索引、结构化补丁和变更映射
     │   ├── index.test.ts
     │   ├── sdk.test.ts              # 独立进程真实 SDK/SQLite，替换 HTTP 边界
     │   ├── chapter-context.test.ts
@@ -61,10 +78,10 @@ apps/agent/src/workflows/
 | --- | --- | --- |
 | `chapter-cast-intake.ts` | 仅由 planActChapters 在章节规划确认、角色建卡后回填各章登场角色 | `agents/chapter-agent/` |
 | `foreshadow-refinement.ts` | 仅用于章节规划恢复，依赖同一 Agent 的规划类型与伏笔校验，补齐原回收幕的真实章选择 | `agents/chapter-agent/` |
-| 原 `write-chapter.ts` | 独立正文模型调用，生成→三段审校→最多三轮修订→写文件与入库/覆盖 | `agents/chapter-writing-agent/index.ts` |
+| 原 `write-chapter.ts` | 独立正文模型调用，初稿→联合审校→最多两次局部修订→写文件与入库/覆盖 | `agents/chapter-writing-agent/index.ts` |
 | `chapter-context.ts` | 仅供正文写作链路：角色基准与迁移阶段、版本/章序解析、前后章预算回退 | `agents/chapter-writing-agent/` |
 | `foreshadow-context.ts` | 仅供正文写作和其内容审校：伏笔登场/回收卡片、历史正文与回收阶段提示 | `agents/chapter-writing-agent/` |
-| `chapter-review.ts` | 仅供正文写作循环：内容/文风/自洽三段独立审校、阈值判定与修订块 | `agents/chapter-writing-agent/` |
+| `chapter-review.ts` | 仅供正文写作循环：内容、文风与自洽联合审校、阈值判定与复核 | `agents/chapter-writing-agent/` |
 | 原 `polish-character.ts` | 独立角色表单润色入口；不调用角色逐字段收集 Agent，不直接改基准卡 | `agents/character-polish-agent/index.ts` |
 | `foreshadow-intake.ts` | 新建小说、大纲重生成、章节规划共用，章节登场角色绑定也复用其名字解析 | 顶层公共模块 |
 | `foreshadow-plan.ts` | 伏笔入库和正文伏笔上下文共用，支持跨幕计划与安全恢复 | 顶层公共模块 |
@@ -121,7 +138,7 @@ apps/agent/src/workflows/
 
 1. **前置校验**（可读错误，协议入口转 fatal error）：小说存在 → 章节点存在 / 同小说 / 类型 chapter → summary 非空（旧数据缺概述拒绝）→ 所属幕与部节点存在 → worldviews 有记录（世界观已确认）；已有正文不再拒绝——getDocumentByChapter 有行即 isRegen（notify「🔄 重新生成中（将覆盖现有正文）」）
 2. **上下文组装（全取自库）**：书名 / logline + 世界观 JSON + 登场角色摘要行（名/定位/外貌/性格/渴望/恐惧——按章节点 character_ids 绑定过滤注入本章阵容；未绑定（null，17 版前旧章）或绑定角色全不在库时回退全库注入并 notify「🎭 本章未绑定登场角色（旧数据）」）+ 部名与部梗概 + 幕名与幕梗概及关键情节点 + 本章名与概述 + 同幕前后章名与概述（衔接上文、给下文留空间）+ **本章绑定伏笔**（可选增强——`buildChapterForeshadowContext`：登场注入卡片；回收组按登场章全局章序升序注入卡片 + 登场章上下文（正文优先、FORESHADOW_PROSE_BUDGET=8000 预算内整条注入，未生成/文件缺失/超预算降级该章概述）+ 多步回收既往回收章概述；同章种收只归回收组标「登场于本章」；【本章伏笔】块插【下一章】块后【参考文风】前，写作要求条件附加编号顺延，生成前 notify「🔮 本章伏笔：登场 N 条、回收 M 条（X 条降级）」；无绑定伏笔零注入零通知）+ 参考文风（可选增强，不新增校验分支——style-reference-store 按启用过滤，非空在 prompt 尾部【下一章】块后插【参考文风】段（每条「（名字）\n内容」）并在写作要求附模仿条（模仿叙事语言 / 句式节奏 / 描写风格，不抄袭具体情节与专有名词），生成前 notify「🖋️ 本次参考文风：名单」；无启用文风零注入零通知）
-3. **生成-校验-修订循环**：初稿 notify（✍️ 正文生成中 / 📏 小说级偏好覆盖 / 🔮 本章伏笔 / 🖋️ 参考文风）后进入 `for round in 1..MAX_REVIEW_ROUNDS`——onProgress(drafting|revising，revising 附上一轮报告) → `getWritingModel()`（按 WRITING_MODEL_PROVIDER 所选接口类型调用对应官方 SDK，环境变量 WRITING_MODEL_* 配置，任一未配置回落 Agent 会话模型）`generateText({ messages })`（首条 user 资料与要求内容保留既有形态；每次原样追加 SDK 原生响应，修订轮再追加当前【整改报告】和仅修订最新稿的 user 指令，严格保留完整旧请求前缀），写作要求篇幅条用**写作偏好生效值**（`resolveSystemWritingPrefs`（providers/writing-prefs）读系统级环境变量 + shared resolveChapterLength / resolveStylePassScore 按「小说级 novels 行 > 系统级 > 内置默认 2000~3000 / 80」解析——篇幅 min/max 整体覆盖、半设乱序防御性跳过）、只输出正文文本；空结果拒绝。→ `reviewChapter`（chapter-review，reviewModel 缺省 getReviewModel()——REVIEW_MODEL_* 三项齐全用独立校审模型、任一未配置整体回落 Agent 会话模型——三段独立单轮 generateObject：①内容约束（世界观/章节概述/本章伏笔 lines 同源）②文风评分（合格线 = 生效阈值；无启用样本 skipped 零调用）③前后自洽（仅正文）；段开始 onProgress(review-*)，每段结束再回传 stageResult；无文风样本回传 skipped 且零模型调用）→ 报告 passed 判定：通过 notify「✅ 校验通过（第 N 轮）」跳出；未达标且 round<3 notify「♻️ 第 N+1 轮：上一版未达标准（内容 X 处、文风 Y 分、自洽 Z 处），按整改报告修订重写…」进入下一轮；round=3 仍未达标 notify「⚠️ 3 轮未全部达标，保存最后一版（…）——建议人工复核或重新发起生成」保底
+3. **联合审校与修订**：初稿由 `generateText` 生成。 `chapter-review` 向校审模型提交静态资料和当前完整稿件，核对结构、原文短引和目标位置。文风看措辞、节奏和描写三维，按宽松档位取可评分项平均。若有局部修法，写作模型最多两次返回 `chapter_paragraph_patch`。每份合并稿整章复核，并附待验收条件和原段与新段的映射。新增或疑似新增硬错时回到修前稿；重复、未授权、陈旧或无差异补丁不产生新稿。结束时保存最后已接纳的稿件与该稿报告。
 4. **元数据入库绑定**：onProgress(saving，附最终报告) → 正文落盘（<小说ID>/部名/章名层级，同名章冲突 -N 后缀不覆盖；写失败包「输出目录不可写」上下文直达 fatal error），文件先落、库后入，库失败回滚删文件 → 元数据单事务入库（file_path 绝对路径 + 字数，内容不进库）+ 章节点回写 document_id 并置 status=completed——首次生成走 `saveChapterDocument`，isRegen 走 `replaceChapterDocument` 覆盖替换（删旧行插新行），事务提交后清理旧正文文件（新旧路径相同跳过防误删、幂等容忍缺失）→ notify 保存路径与字数；run_finished 携带小说 ID 供客户端刷新详情（headless 把 onProgress 映射为 write-progress 协议消息；审校优先独立校审模型、未配齐回落 Agent 会话模型，会话始终要求 AGENT_MODEL_API_KEY）；大纲重生成只降级归档章节点，documents 行与正文文件保留（旧正文与归档章的关联留存）
 
 ## 大纲重新生成数据流（regenerateOutline）
@@ -171,7 +188,7 @@ createNovel 在类型选择、叙事视角选择、受众多选与补充、核�
 
 ## 正文进度的文风阈值（2026-10-15）
 
-writeChapter 在会话开始解析一次 stylePassScore，所有 WriteProgressEvent（初稿/修订、各校验段开始/结束、保存）携带同一数值。headless 将其透传为 shared write-progress 的可选字段，客户端沿用该会话值判定文风阶段警告与建议，避免实时配置变化或固定分数导致与审核结果不一致；旧消息缺字段时使用 shared 内置默认 80。工作流测试同时检查默认阈值与小说级覆盖阈值在各阶段及修订轮次的传递。
+writeChapter 在会话开始解析一次 stylePassScore，所有 WriteProgressEvent（初稿/修订、联合审校开始/结束、保存）携带同一数值。headless 将其透传为 shared write-progress 的可选字段，客户端沿用该会话值判定文风阶段警告与建议，避免实时配置变化或固定分数导致与审核结果不一致；旧消息缺字段时使用 shared 内置默认 80。工作流测试同时检查默认阈值与小说级覆盖阈值在各阶段及修订轮次的传递。
 
 ## 主流程缓存与恢复（2026-10-15）
 
@@ -199,22 +216,8 @@ writeChapter 在会话开始解析一次 stylePassScore，所有 WriteProgressEv
 
 agents/character-polish-agent/index.ts 的 polishedCharacterSchema 在 characterSchema 基础上将顶层与 basicInfo 全部字段设为必填，与现有全字段补全要求一致，兼容 OpenAI 严格结构化输出；角色输入、存储与固定基准的 schema 保持可选字段不变。agents/character-polish-agent/index.test.ts 另经独立子进程加载真实 AI SDK / 工作流 / 内存 SQLite，模拟 OpenAI 对 strict required 的递归检查，并验证 DeepSeek / Claude 正常润色与基准零改动。跨模块修复与验收见根 PROGRESS.md。
 
-## 正文写作对话、缓存与用量（2026-10-18）
+## 正文审校缓存与用量（2026-11-26）
 
-写作者的 `ModelMessage[]` 在 `writeChapter` 单次调用内持续追加；初稿 user 只构建一次，所有原生 assistant 响应及既有报告保留，不 trim 历史或注入重复资料，修订指令明确以最新一稿为准。审校与最终落盘正文继续 trim，`chapter-review` 三段调用不接收写作者的历史或旧报告。最多三轮与所有失败/覆盖保护保持原有语义。
+联合审校每稿提交一次完整带段号正文。Claude 资料块断点在固定任务和创作资料末尾，当前稿与复核清单放在后续块。复核清单只含尚待检查的条件、本次改动前的段落及新稿段号映射。补丁请求组装本轮观察到的问题、目标段、邻段及只读证据；写作历史无需延续。
 
-写作请求统一带 canonical Anthropic 命名空间的 `{ cacheControl: { type: "ephemeral" } }`，由官方 Claude 适配器映射到 HTTP 顶层 cache_control；其他适配器忽略，不依赖模型名或自定义 provider 名推断协议。默认 5 分钟 TTL，长期生成/审校可能失效，不提高收费 TTL，不保证命中。
-
-`WriteChapterUsage` / `onUsage` 是工作流到入口的诊断接口：每次成功写作 API 调用上报输入、输出、缓存读写 token 与单次调用耗时及小说/章/轮次/模型。以 raw 的允许字段识别缺失，再使用 SDK 归一化值；null 表示未知、0 表示已报告的零，不透传 raw。headless 用 stderr JSON `chapter-writing-usage` 记录（宿主继承 stderr），不新增协议消息、UI 提示或数据库记录，不输出正文、报告、Key 或地址。失败请求无用量事件，耗时不含审校/落盘。完整说明见根 ARCHITECTURE 同名章节。
-
-`agents/chapter-writing-agent/sdk.test.ts` 独立进程使用真实 SDK 和临时 SQLite，只替换 HTTP；覆盖三种协议的三轮历史前缀、Claude 缓存配置/回落、缺失或部分 usage、显式零计数及 headless stdout/stderr 隔离。字面合成响应不是实际缓存或文学质量验收。
-
-## 正文审校共享前缀（2026-11-13）
-
-每轮 `reviewChapter` 仅组装一次固定 system 和资料 user 消息，三次独立 `generateObject` 各追加单一阶段任务，不继承写作者对话或其他审校报告。资料包括小说名/简介/叙事视角、世界观、本章所属部/幕梗概与幕关键情节点、章节概述、登场角色基准与迁移、绑定伏笔、启用文风和当前稿正文。仅相关部/幕大纲用于理解走向，不要求本章完成未来情节；自洽任务仍只判断本章内部，文风任务仅对比样本。未引入跨章审校或全书资料查询。
-
-三阶段使用同一个严格必填输出 schema：`{ styleRating: number | null, issues: { kind, description, suggestion }[], rationale: string }`。文风评分为 0–100 整数，其他阶段为 null；阶段类别在代码中校验。文风问题转为旧报告的 suggestions，round/passed 由代码补全。阈值只进末尾任务，不进 schema/system。无文风仍跳过该调用，三轮修订/保底保存、分项进度、报告与失败零落盘/覆盖保护保持。
-
-Claude 的显式断点设在资料内容块末尾，任务尾部没有断点；不设置请求级 automatic caching。其他 provider 沿用服务端前缀缓存。新稿重新构造资料消息，仅包含该稿；schema/system 与固定资料保持稳定。缓存是供应商能力，受长度/TTL/模型/路由等条件影响，不保证命中或节费。写作 onUsage 仍只统计写作调用，没有新增审校用量诊断。
-
-`chapter-review.test.ts` 检查请求/报告契约，`index.test.ts` 在临时库验证写作同源小说及部/幕资料、修订/进度/保存保护，`sdk.test.ts` 在独立进程经真实 OpenAI/DeepSeek/Claude SDK 和 HTTP 替身验证：同稿三请求去除任务尾部后完全相同（含 provider 序列化的 schema）、Claude 显式断点位置、三稿隔离，及独立校审模型三项配置齐时审校请求改走校审端点与模型名（写作端点不变、校审 Key 不进日志）。该验证不证明线上 KV 命中或文学质量。
+`onUsage` 通过 stderr 分别记录 drafting、revising 和 reviewing 的时间、模型与计数。对应原始字段缺失时记 null。三种 SDK 的 HTTP 替身覆盖断点、每稿一次请求、独立校审端点、正常及缺失用量。对照报告见模块进度。

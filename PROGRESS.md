@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-11-26 [feat] 正文接入每稿一次联合审校、定点补丁与整章复核，文风按宽松档位使用既有合格线。协议 v4 在章卡展示分项、原文证据与保存稿号。真实模型合成样本对照及验收边界见[模块进度](apps/agent/src/workflows/PROGRESS.md)与[实施记录](docs/superpowers/plans/2026-11-26-chapter-review-repair.md)。
+
 - 2026-11-20 [feat] electron-builder 打包接入——agent 二进制随 extraResources 分发（打包分发第二步，任务包经用户确认；图标按用户指示跳过、沿用 Electron 默认）：①约定对齐——编译暂存目录改 electron-builder 宏命名 `resources/bin/<os>-<arch>/`（win/mac，shared `agentBinOsDir`），打包后**扁平**落安装包 `resources/bin/`，客户端解析路径同步简化（Bun target 映射不变）；②electron-builder 26.18.0 接入 apps/client（`electron-builder.yml`：files 只带 `out/**`（三段进程均 bundle、无运行时 node_modules）、extraResources `from: resources/bin/${os}-${arch}` → `to: bin` 一份配置按平台自动选目录；Linux=AppImage+executableName、Windows=zip+`signAndEditExecutable:false`、macOS=dmg 配置先行；package.json 补 productName/description/author、版本 1.0.0 对齐根——**打包冒烟连带发现 userData 目录名回退 `@novel/client` 问题并修复**）；根 `bun run dist` / `dist:dir` 一条命令（build:agent → electron-vite build → electron-builder），产物 `apps/client/release/`（gitignore）；③GPU/sandbox 禁用开关 WSL 条件化（`/proc/version` 含 microsoft 才禁用——真实用户恢复正常渲染与沙箱）。AC：Linux `--dir` 打包产物真机冒烟（隔离 XDG_CONFIG_HOME：spawn 日志命中 `resources/bin/novel-headless`、query 二进制建库 user_version=25、headless 二进制写会话、截图有效、原配置零污染）；`bun run dist` 出 AppImage 188MB；win zip 205MB 内容结构断言过（NSIS 在 Linux 需 wine 故降级 zip，正式安装包留待 win/mac 机器——如实记录）；全量 typecheck / lint / 740 项测试通过；WSL 条件化后 dev 与打包双冒烟复验通过。决策见 DECISIONS。
 
 - 2026-11-20 [feat] agent 二进制化 + 客户端 spawn 双态（打包分发第一步，任务包经用户确认）：新增根 `scripts/build-agent.ts`（`bun run build:agent`）——`bun build --compile` 把 headless / query 两入口编译为 4 目标（linux/windows x64、darwin x64/arm64）独立二进制（Bun runtime 与 bun:sqlite 内嵌，目标机零依赖，59.8~83.8MB），产物暂存 `apps/client/resources/bin/<os>-<arch>/`（gitignore，electron-builder extraResources 消费位），当前平台产物构建后自动冒烟（headless hello 握手 protoVersion 校验 + query 读同一临时库，不调真实模型）；平台映射与文件名收敛 shared `agent-bin.ts`（win32 → .exe、platform-arch → bun target）；客户端新增 `electron/agent-bin.ts` 纯函数双态解析（dev = `bun run <ts>` + cwd 仓库根，与历史逐字段一致；打包态 = extraResources 二进制 + 存在性预检，未映射平台/缺失给可读错误），main.ts 两处 spawn（agent 会话 + library 查询 CLI）改经解析器；根 package.json 增 build:agent 脚本与 @types 依赖，scripts 纳入 typecheck 第 4 工程。AC：构建实跑 8 产物 + 冒烟通过；agent-bin 单测（双态 × 三平台含 arm64 × 两入口 + 错误分支）；真实 Electron dev 隔离库 AUTOSTART 冒烟——spawn 形态与改前一致、原库无损恢复。win/darwin 产物真机运行验证在第二步 --dir 阶段对 linux 完成、win/darwin 留待真机。决策见 DECISIONS。
@@ -16,11 +18,9 @@
 
 - 2026-11-13 [feat] 正文三段审校接入独立校审模型（用户直接指令：审核流程优先用模型设置里的校审模型，未配置回落 Agent 会话模型）：writeChapter 缺省校审模型由 agent-model 单例改为 providers/review-model 的 `getReviewModel()`——REVIEW_MODEL_*（设置页「校审模型」组，childEnv 三级优先级注入）三项齐全时三段审校走独立校审模型，任一未配置整体回落 Agent 会话模型（半配置不拼凑请求）；Options.reviewModel 注入语义与 headless 的 AGENT_MODEL_API_KEY 启动检查（回落路径兜底）保持。设置页校审组提示、.env.example、README 与两级 ARCHITECTURE 同步去掉「配置先行」表述。AC：typecheck 3 工程 / lint / 全量 726 项（71 文件）通过（净增 2：writeChapter 缺省模型解析用例 + 真实 SDK/HTTP 替身独立校审端点用例——审校走校审端点与模型名、写作端点不变、校审 Key 不进日志）；2026-10-12「校验用 Agent 会话模型」决策随之退役，见 DECISIONS。
 
-- 2026-11-13 [perf] 正文三段审校共享固定 system、完整资料/当前稿前缀及统一输出 schema，各阶段仅追加专项任务；资料含小说、相关部/幕大纲、章概述、世界观、角色/迁移、伏笔和文风。Claude 显式资料断点，评分/类别校验后映射旧报告，进度/三轮修订/保底与覆盖保护保持。AC：typecheck/lint/全量724项（71文件）通过；真实三provider SDK/HTTP替身覆盖前缀/schema/断点与稿件隔离，独立审查无阻塞。主实现、边界与计划见 workflows/ARCHITECTURE.md 同名章节及 docs/superpowers/plans/2026-11-13-chapter-review-prefix.md；未调用线上模型，线上缓存/费用与文学质量未验证。
-
-- 2026-11-11 [feat] 章节规划改为双栏卡片工作台：左栏本幕梗概/关键情节点与会话定位，右栏保留问答、完整章节方案和真实 Agent/工具调用；960px 以下资料默认折叠、导航横排，逐章确认项分离章名/概述/登场。CreationFlow 与 ChapterPlanFlow 共用 SessionTimeline 与 use-timeline-scroll，保持调用展开、活动等待关联和历史阅读不强制跟随。App 复用已加载详情传幕资料，协议/确认/入库/恢复与完成选幕契约保持。AC：新增2项真React+IPC交互测试，覆盖确认/修改/排队/去重/输入法/历史滚动/定位/错误恢复；typecheck/lint/709项测试（70文件）/客户端build通过；真实Electron浅暗×1600/900/640px×准备/输入/方案/错误共24组无横向溢出，截图目测与独立审查无阻塞。使用合成协议事件，无线上模型调用、无用户数据库写入。规格/计划见 docs/superpowers 同日 chapter-plan-workbench 文档。
-
 ## 历史归档
+
+- 2026-11-11～2026-11-13 历史滚动摘要增补：2026-11-11 章节规划双栏工作台引入左侧本幕资料与导航、右侧卡片时间流及共享滚动。2026-11-13 独立三项审校曾共享固定资料和当前稿前缀，724 项测试通过。完整验收见 Git 历史。
 
 - 2026-11-11 [归档摘要] 正文生成升级章内过程卡：任务身份/真实状态/轮次/耗时、五步流程、三项审校详情与按轮保留的报告统一为卡片风格，完成后过程默认收起；PreviewPane 稳定订阅按目标章隔离会话，启动拒绝/fatal/异常退出留存进度并可重试，旧进程退出不误伤新启动；重生成保留旧正文、失败重试仍需覆盖确认。当时新增 6 项真实 React+IPC 用例，715 项测试与客户端 build、Electron 浅暗 × 4 宽度 × 10 状态共 80 组验证通过。完整记录见 Git 历史及 docs/superpowers 同日 chapter-writing-process 文档。
 

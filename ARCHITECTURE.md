@@ -4,6 +4,10 @@
 
 ## 分层结构
 
+### 正文联合审校与段落修订（2026-11-26）
+
+workflows 对每份完整稿件发起一次联合审校，用带段号和短引的报告限定修改范围。写作模型返回定点补丁，程序按原文偏移整批应用，再对合并稿复核整章。文风以宽松量表评分，保留会话生效合格线。协议 v4 传递整章审校进度、三项结果、候选回退和保存稿号。[模块架构](apps/agent/src/workflows/ARCHITECTURE.md#正文联合审校与段落修订) · [设计规格](docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md)
+
 ### macOS 原生窗口移动边界（2026-11-11）
 
 - 客户端使用 Electron 默认标题栏，拖动由 Chromium / AppKit 处理，应用未实现移动回调或手动定位。macOS 27.2 的 `Window move completed without beginning` 已在最小窗口和真实客户端隔离运行中复现，当前作为未解决的环境兼容问题跟踪；未改变窗口实现。证据、验证限制与恢复步骤见 [排查记录](docs/macos-window-move.md) 和 PROGRESS.md 已知 Bug。
@@ -178,7 +182,8 @@ apps/agent/src/
         │   ├── index.ts                 # writeChapter：上下文→写作→审校/修订→落盘入库/覆盖
         │   ├── chapter-context.ts       # 本章角色基准/迁移计划、树版本与跨幕前后章上下文
         │   ├── foreshadow-context.ts    # 正文伏笔卡片、登场章正文预算与阶段/最终回收提示
-        │   ├── chapter-review.ts        # 三段审校共享前缀/统一 schema、判定与整改报告格式化
+        │   ├── chapter-review.ts        # 整章联合审校、证据验证、宽松评分与通过判定
+        │   ├── chapter-patch.ts         # 原稿段落索引、局部补丁与变更位置映射
         │   ├── index.test.ts
         │   ├── sdk.test.ts              # 独立进程真实 SDK/SQLite，替换 HTTP 边界
         │   ├── chapter-context.test.ts
@@ -342,8 +347,8 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 1. **前置校验**（全部抛可读错误，由协议入口转 fatal error）：小说存在 → 章节点存在、同小说且类型为 chapter → 章剧情概述非空（旧数据缺内容拒绝）→ 所属幕与部节点存在 → 世界观已确认（worldviews 表有记录）；已有正文不再拒绝——检测到既有 document 即走重新生成路径（isRegen 分流 notify 与保存路径，流程与首次生成完全一致）
 2. **上下文组装（全取自库）**：书名 / logline + 叙事视角（novels.narrative_pov，未采集零注入——随【小说】块注入并要求正文叙述全程保持该视角、人称与信息范围不得中途漂移）+ 世界观 JSON + 本章角色完整参考（全部已设定字段；人物属性与作者指导分开，基准叠加已结束迁移）+ 同大纲版本已确认的已结束完整迁移历史与本章变化计划（角色/字段/旧值→目标/起止章/诱因/过渡/序号/修订；未来、草案、取消不注入；计划区间结束不证明正文已兑现）+ 部名与部梗概 + 幕名与幕梗概及关键情节点 + 本章名与剧情概述 + 全书跨幕前后章衔接（上一章正文在 8000 字符预算内优先、缺失或超预算回退概述，下一章只取概述）+ **本章绑定伏笔（可选增强）**：`buildChapterForeshadowContext`（workflows/agents/chapter-writing-agent/foreshadow-context）——登场注入卡片、回收组按登场章全局章序升序注入卡片 + 登场章上下文（正文优先、8000 字符预算内整条注入，未生成/文件缺失/超预算降级概述）+ 多步回收既往回收章概述，【本章伏笔】块插【下一章】块后【参考文风】段前、写作要求条件附加编号顺延、生成前 notify「🔮 本章伏笔」统计与降级计数；无绑定伏笔零注入零通知 + **参考文风（可选增强）**：style_references 表按启用过滤（enabled=1），非空在 prompt 尾部【下一章】块之后插【参考文风】段（每条「（名字）\n内容」，长样本置尾不推远核心上下文且紧邻风格指令）、写作要求附模仿条（模仿叙事语言 / 句式节奏 / 描写风格，不抄袭具体情节与专有名词）、生成前 notify「🖋️ 本次参考文风：名单」；无启用文风零注入零通知（行为与无此功能逐字节一致）
-3. **生成-校验-修订循环与落盘**：写作偏好生效值先行解析——`resolveSystemWritingPrefs`（providers/writing-prefs，环境变量读系统级）+ shared `resolveChapterLength` / `resolveStylePassScore`（小说级 novels 行 > 系统级 > 内置默认 2000~3000 字 / 80 分；篇幅 min/max 整体覆盖、半设乱序防御性跳过），小说级覆盖生效时 notify 通报。`getWritingModel()`（providers/writing-model，按 `WRITING_MODEL_PROVIDER` 所选接口类型调用对应官方 SDK，`WRITING_MODEL_*` 三环境变量齐才启用，任一未配置回落 Agent 会话模型）`generateText({ messages })`（非 ReAct——无工具无提问；初稿资料与要求只组装一次，历史原样保留），写作要求篇幅条用生效值（`篇幅约 X~Y 字`）、遵守世界观禁忌、只输出正文文本；空结果拒绝且零残留。每轮生成后经 `reviewChapter`（chapter-review，校审模型三段独立校验——`getReviewModel()`：REVIEW_MODEL_* 三项齐全用独立校审模型，任一未配置整体回落 Agent 会话模型——①内容约束（世界观/章节概述/本章伏笔/**本章角色状态与变化计划**，与写作者同源）②文风相似度（合格线 = 生效阈值，评分 prompt 与判定同一条线；无启用样本 skipped）③前后自洽）产出结构化整改报告：`isReportPassing` 通过（①③零问题且文风达标）→ 落盘；未达标在写作对话尾部追加【整改报告】及针对最新稿的修订指令（合格线随 formatRevisionBlock 同行），正文保留在原生 assistant 响应中，不重拼资料或重建历史，最多 3 轮；第 3 轮仍未达标 → ⚠️ 警告（含文风分与问题计数）后保底保存最后一版。进度全程经 onProgress 回调透传（drafting/review-*/revising/saving，报告附着在 revising/saving 事件）。正文经 document-writer 写 `<输出目录>/<小说ID>/<部名>/<章名>.md`（sanitize 段清理，同名冲突加 `-N` 后缀不覆盖既有文件；顶层文件夹在首次生成正文时创建），file_path 以**绝对路径**落库（用户中途更换输出目录后旧正文仍指向真实位置；写失败包「输出目录不可写」上下文直达 fatal error），文件先落、库后入，库失败回滚删除文件
-   三项校验各在开始与结束时发送 `write-progress`，结束事件附 `stageResult`；客户端按轮累积阶段结果，有问题即在对应阶段显示警告与建议，新轮清空阶段结果。完整 `report` 随修订 / 保存事件供按轮审校记录展示，任务结束后仍可查看。
+3. **审校与段落修订**：写作偏好按小说级 > 系统级 > 内置默认取生效值。写作模型生成初稿，校审模型每稿一次返回内容、自洽、文风三项。通过要求内容和自洽零硬错，文风跳过或达到合格线。未达标时写作模型最多两次提交结构化段落补丁，程序核对稿号、授权范围和原文后整批合并。有效候选稿做整章复核，可能引入硬错时回到修前稿。预算用尽或没有可执行的局部修法时保存最后已接纳的稿件，显示待复核。
+   `write-progress` 以 `reviewing` 表示审校活动，结束时附当轮完整报告。保存时附实际选中稿的报告，轮次按实际尝试显示。正文写至 `<输出目录>/<小说ID>/<部名>/<章名>.md`，章名冲突时加后缀。
 4. **元数据入库绑定**：首次生成走 `saveChapterDocument`、重新生成走 `replaceChapterDocument`（单事务删旧行插新行）插 documents 行（file_path 绝对路径 + 字数，内容不进库）+ 章节点回写 `document_id` 并置 `status=completed`；重生成在事务提交后清理旧正文文件（新旧路径相同——旧文件本就缺失——时跳过防误删新文件；幂等容忍缺失）；任一环节失败回滚删新文件，旧正文行与文件零影响；notify 保存路径与字数；run_finished 携带小说 ID 供客户端刷新详情（章节点 ID 稳定，选中与正文展示保持）；大纲重生成只降级归档章节点，documents 行与正文文件保留（旧正文与归档章的关联留存）
 
 > 伏笔回收按目标章所属树的全书章序区分阶段回收与最终回收；最终章要求完整揭露真相并收尾，内容审校按同源材料检查并产出伏笔整改项。缺失/跨版回收点不猜测最终章，保留既有三轮修订与保底警告策略。详细职责与边界见 [workflows 架构：伏笔最终回收与审校](apps/agent/src/workflows/ARCHITECTURE.md#伏笔最终回收与审校2026-10-14)。
@@ -414,7 +419,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 ## 写作偏好两级配置（2026-10-14）
 
-章节篇幅与文风合格线按「小说级 > 系统级 > 内置默认」解析，正文生成（writeChapter）在组上下文前解析一次生效值：篇幅条直接进写作 prompt（`篇幅约 X~Y 字`），合格线贯穿 chapter-review 的评分 prompt、`isReportPassing` 通过判定与 `formatRevisionBlock` 修订块文案。各阶段进度事件携带同一 `stylePassScore`，经 headless → shared `write-progress` 协议 → PreviewPane → OutlineNodeCard → ChapterWritingProgress 传递，阶段警告与整改建议使用该会话阈值（含 0 分）；旧消息缺字段时使用内置默认 80。
+章节篇幅与文风合格线按「小说级 > 系统级 > 内置默认」解析，正文生成（writeChapter）在组上下文前解析一次生效值：篇幅条直接进写作 prompt（`篇幅约 X~Y 字`），合格线用于 chapter-review 的评分提示和通过判定 修订块文案。各阶段进度事件携带同一 `stylePassScore`，经 headless → shared `write-progress` 协议 → PreviewPane → OutlineNodeCard → ChapterWritingProgress 传递，阶段警告与整改建议使用该会话阈值（含 0 分）；旧消息缺字段时使用内置默认 80。
 
 - **小说级**：novels 表三可空列（chapter_length_min / chapter_length_max / style_pass_score，19→20 迁移、NULL=跟随系统设置），客户端书库管理弹层「写作偏好」经 WritingPrefsDialog → set-writing-prefs 直写库（全量替换、schema 成对校验）；小说级覆盖生效时生成前 notify 通报。
 - **系统级**：settings.json `writing` 组（normalizeSettings 逐字段校验、非法归 null），childEnv 经 resolveWritingEnv 三级优先级（设置 > .env > 继承环境变量）注入 NOVEL_CHAPTER_LENGTH_MIN/MAX + NOVEL_STYLE_PASS_SCORE；agent 侧 `providers/writing-prefs.ts` 读取（非法值静默归 null），协议宿主 / CLI 亦可直设。
@@ -448,18 +453,8 @@ React/CLI 确认门展示全部回收计划，预览逐幕列已绑定章或待�
 
 角色润色使用本地 polishedCharacterSchema 输出契约：顶层与 basicInfo 的全部字段必填，满足 OpenAI strict json_schema 的 required 要求；输入与持久化仍使用原 characterSchema，可选字段语义保留，不关闭严格输出、不改写角色基准。协议回归经真实工作流、三家 SDK 和内存 SQLite 执行，仅替换网络边界。SettingsPage 的 modelTouched 按模型组跟踪四个连接字段，编辑时固化当前显示的 provider；主题与写作偏好不触碰模型组。
 
-## 正文写作对话与诊断（2026-10-18）
+## 正文模型诊断与缓存（2026-11-26）
 
-`agents/chapter-writing-agent/index.ts` 在一次会话内维护 SDK `ModelMessage[]`：首条 user 含原有完整资料和写作要求；每次生成后原样追加 `result.response.messages`（含正文空白、推理及 provider 元信息），未通过时再追加当前审校报告和仅修订最新稿的 user 指令。三段审校继续独立调用，仅审当前稿；三轮上限、保底保存、覆盖替换与失败保护不变。历史只在内存保留，不接入持久化恢复。
+初稿在 Claude 请求上沿用默认缓存设置。联合审校的静态资料和当前稿分成两个消息块，Claude 显式断点在静态资料末尾。其他 provider 依其前缀缓存机制处理。补丁请求只带本轮问题、授权段及相关证据、邻段和必要创作资料。
 
-写作调用使用 canonical `providerOptions.anthropic.cacheControl: { type: "ephemeral" }` 开启 Claude 默认 5 分钟自动缓存，兼容独立写作模型与回落 Agent 模型；OpenAI/DeepSeek 忽略该厂商命名空间，沿用服务侧自动缓存。保留完整历史增加逻辑输入与网络载荷，不保证实际命中、节费或提速，默认 TTL 也可能在长时间生成和审校后过期。
-
-`onUsage(WriteChapterUsage)` 返回每次成功写作调用的小说/章、轮次、阶段、provider/modelId、durationMs 和输入/输出/缓存读写计数。根据 `usage.raw` 白名单判断供应商是否提供相应字段，再使用 SDK 标准计数；缺失记 null、显式零记 0，raw 不输出。headless 写入 stderr 单行 JSON（type=`chapter-writing-usage`），Electron 继承该流；stdout 协议及客户端内容提示不变，诊断不包含 API Key、Base URL、正文、报告或请求载荷。调用抛错时不生成用量事件；durationMs 仅覆盖该次写作调用，包含 SDK 自动重试时间，不包含审校或落盘，不是整个会话耗时。
-
-真实 SDK/SQLite/HTTP 边界替身回归见 `workflows/agents/chapter-writing-agent/sdk.test.ts`；该验证不模拟服务端 KV 缓存，也不证明线上命中率、账单或文学质量。
-
-## 正文审校共享前缀（2026-11-13）
-
-正文三段审校保留独立调用，各阶段共用固定 system、资料消息和统一模型输出 schema，仅末尾任务变化。资料含小说、相关部/幕大纲与情节点、章概述、世界观、角色/迁移、伏笔、文风及当前稿；部/幕资料与写作共用组装结果。统一输出 `{ styleRating: number | null, issues: { kind, description, suggestion }[], rationale: string }` 经阶段评分/类别校验转换为既有 shared ReviewReport，客户端协议和三轮修订/失败保护保持。
-
-Claude 显式缓存断点位于共享资料末尾，其他 provider 使用自身前缀缓存机制；阈值只进任务，schema/system 保持稳定。各阶段不带其他报告，每稿仅审最新正文。真实三 provider SDK/HTTP 边界测试覆盖请求前缀、schema、断点和稿件隔离；线上命中率/费用及文学质量未验证。主说明见 workflows/ARCHITECTURE.md 同名章节，写作 onUsage 的统计范围保持。
+`onUsage` 上报初稿、段落补丁和联合审校的模型、轮次、输入输出 token、缓存读写计数和 API 耗时。缺失计数记 null。headless 通过 stderr 记录 `chapter-writing-usage`；日志仅含诊断元数据。线上缓存、费用及文学质量以实际回放为准。

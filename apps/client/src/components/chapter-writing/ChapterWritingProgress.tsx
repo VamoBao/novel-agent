@@ -13,7 +13,8 @@ const STEPS: { phase: WriteProgressPhase; label: string; short: string }[] = [
 ];
 const PHASE_COPY: Record<WriteProgressPhase, { label: string; description: string }> = {
   drafting: { label: "正在创作正文", description: "依据章节概述、人物与世界设定展开情节。" },
-  revising: { label: "正在修订正文", description: "根据上一轮审校意见，修订最新一版正文。" },
+  revising: { label: "正在修订问题段落", description: "按审校报告修改指定段落。" },
+  reviewing: { label: "正在审校整章", description: "一次检查内容约束、参考文风与章内自洽。" },
   "review-content": { label: "正在校验内容", description: "检查世界观、章节剧情、角色状态与伏笔安排。" },
   "review-style": { label: "正在校验文风", description: "对照启用的参考文风，检查表达与叙述节奏。" },
   "review-consistency": { label: "正在校验自洽性", description: "检查前后衔接与正文中的逻辑矛盾。" },
@@ -23,10 +24,34 @@ const ISSUE_LABELS: Record<ReviewReport["content"]["issues"][number]["kind"], st
   worldview: "世界观", foreshadow: "伏笔", summary: "剧情概述", character: "角色变化", consistency: "前后矛盾",
 };
 function reportSummary(report: ReviewReport): string {
-  return `内容 ${report.content.issues.length} 处 · ${report.style.skipped ? "无文风要求" : `文风 ${report.style.score} 分`} · 自洽 ${report.consistency.issues.length} 处`;
+  const style = report.style.skipped ? "无文风要求" : report.style.score === null ? "文风依据不足" : `文风 ${report.style.score} 分`;
+  return `内容 ${report.content.issues.length} 处 · ${style} · 自洽 ${report.consistency.issues.length} 处`;
 }
-function Issues({ issues }: { issues: ReviewReport["content"]["issues"] }) {
-  return <ul className="writing-issues">{issues.map((issue, index) => <li key={index}>{`[${ISSUE_LABELS[issue.kind]}] ${issue.description} → ${issue.suggestion}`}</li>)}</ul>;
+type Issue = Omit<ReviewReport["content"]["issues"][number], "kind"> & {
+  kind?: ReviewReport["content"]["issues"][number]["kind"];
+};
+function Issues({ issues }: { issues: Issue[] }) {
+  if (!issues.length) return null;
+  return <ul className="writing-issues">{issues.map((issue, index) => <li key={index}>
+    {issue.kind ? `[${ISSUE_LABELS[issue.kind]}] ` : ""}{issue.description} → {issue.suggestion}
+    {issue.evidence?.map(({ paragraph, quote }, i) => <div key={i}>第 {paragraph} 段「{quote}」</div>)}
+    {issue.acceptance ? <div>复核条件 · {issue.acceptance}</div> : null}
+  </li>)}</ul>;
+}
+
+function StyleDetails({ style, showSuggestions }: { style: ReviewReport["style"]; showSuggestions: boolean }) {
+  if (style.skipped) return <p>未启用参考文风，本项已跳过。</p>;
+  const summary = style.score === null ? "参考文风依据不足" : `文风 ${style.score} 分`;
+  return <>
+    <p>{style.dimensions?.length ? summary : `${summary}：${style.rationale}`}</p>
+    {style.dimensions?.length ? <ul className="writing-issues">{style.dimensions.map(dimension => <li key={dimension.label}>
+      {dimension.label} · {dimension.score === null ? "依据不足" : `${dimension.score} 分`} · {dimension.rationale}
+      {dimension.evidence ? <div>第 {dimension.evidence.paragraph} 段「{dimension.evidence.quote}」</div> : null}
+      {dimension.sampleQuote ? <div>样本《{dimension.sampleName}》「{dimension.sampleQuote}」</div> : null}
+    </li>)}</ul> : null}
+    {showSuggestions && (style.issues ? <Issues issues={style.issues} /> : style.suggestions.length ?
+      <ul className="writing-issues">{style.suggestions.map((text, i) => <li key={i}>{text}</li>)}</ul> : null)}
+  </>;
 }
 
 /** 任务结果与审校结果分开呈现，保存阶段不提前宣称正文已保存。 */
@@ -47,19 +72,25 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
   }, [active]);
   const progress = session?.progress;
   const status = session?.status ?? "idle";
-  const lastReport = session?.reports.at(-1);
-  const needsReview = status === "completed" && lastReport?.passed === false;
+  const finalReport = progress?.phase === "saving" ? progress.report : session?.reports.at(-1);
+  const needsReview = status === "completed" && finalReport?.passed === false;
+  const reviewComplete = progress?.phase === "reviewing" && progress.report?.round === progress.round;
   const label = status === "idle" ? "准备开始" : status === "preparing" ? "正在准备"
     : status === "failed" ? "生成已中断" : status === "completed" ? needsReview ? "已保存 · 待复核" : "正文已保存"
+    : reviewComplete ? progress.report?.rejected ? "已退回候选稿" : "整章审校完成"
     : progress ? PHASE_COPY[progress.phase].label : "正在处理";
   const StatusIcon = status === "failed" ? CirclePause : status === "completed" ? needsReview ? TriangleAlert : CircleCheck : active ? LoaderCircle : Feather;
-  const currentIndex = progress ? STEPS.findIndex((step) => step.phase === (progress.phase === "revising" ? "drafting" : progress.phase)) : -1;
+  const currentPhase = progress?.phase === "revising" ? "drafting" : progress?.phase;
+  const jointSteps: typeof STEPS = [STEPS[0]!, { phase: "reviewing", label: "整章审校", short: "审校" }, STEPS[4]!];
+  const joint = session?.jointReview ?? progress?.phase === "reviewing";
+  const steps = joint ? jointSteps : STEPS;
+  const currentIndex = steps.findIndex(step => step.phase === currentPhase);
   const elapsed = session ? Math.max(0, Math.floor(((session.endedAt ?? now) - session.startedAt) / 1000)) : 0;
   const duration = elapsed < 60 ? `${elapsed} 秒` : `${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒`;
   const threshold = progress?.stylePassScore ?? DEFAULT_STYLE_PASS_SCORE;
   const results = [...(progress?.stageResults ?? [])];
   // 当前轮完整报告同样是实际结果，兼容未收到逐项结果的旧消息。
-  if (progress?.report && progress.report.round === progress.round) {
+  if (progress?.report && (progress.report.round === progress.round || progress.phase === "saving")) {
     const report = progress.report;
     for (const item of [
       { phase: "review-content", result: report.content }, { phase: "review-style", result: report.style }, { phase: "review-consistency", result: report.consistency },
@@ -67,9 +98,10 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
   }
   const stageState = (phase: WriteProgressPhase, index: number): string => {
     const stage = results.find((item) => item.phase === phase);
-    if (stage?.phase === "review-style") return stage.result.skipped ? "skipped" : stage.result.score < threshold ? "warning" : "done";
+    if (stage?.phase === "review-style") return stage.result.skipped ? "skipped" : (stage.result.score === null || stage.result.score < threshold) ? "warning" : "done";
     if (stage) return stage.result.issues.length > 0 ? "warning" : "done";
-    if (status === "completed") return index === 0 || index === 4 ? "done" : "pending";
+    if (phase === "reviewing" && results.length) return progress?.report?.passed ? "done" : "warning";
+    if (status === "completed") return phase === "drafting" || phase === "saving" ? "done" : "pending";
     if (index === currentIndex) return status === "failed" ? "failed" : "current";
     return index === 0 && currentIndex > 0 ? "done" : "pending";
   };
@@ -82,8 +114,8 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
     {session ? <details className="writing-process-details" open={status !== "completed"}>
       <summary><span>{needsReview ? "仍有未达标项，展开审校记录" : "查看本次生成过程与审校记录"}</span><span>{progress ? `第 ${progress.round} 轮 · ${duration}` : duration}</span><ChevronDown size={14} aria-hidden /></summary>
       <div className="writing-meta"><span><RefreshCw size={13} aria-hidden />{progress ? `第 ${progress.round} / ${progress.totalRounds} 轮` : "准备章节资料"}</span><span><Clock3 size={13} aria-hidden />{duration}</span></div>
-      <ol className="progress-steps writing-steps" aria-label="正文生成步骤">
-        {STEPS.map((step, index) => {
+      <ol className="progress-steps writing-steps" data-joint={joint || undefined} aria-label="正文生成步骤">
+        {steps.map((step, index) => {
           const state = stageState(step.phase, index);
           const skipped = state === "skipped";
           const Icon = state === "done" ? Check : skipped ? Minus : state === "warning" || state === "failed" ? TriangleAlert : state === "current" ? LoaderCircle : undefined;
@@ -97,8 +129,9 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
         <StatusIcon size={18} aria-hidden /><div><strong>{label}</strong>
           <p>{status === "preparing" ? "正在准备章节资料与写作模型，进度将在这里更新。"
             : status === "failed" ? session.error ?? "生成意外结束，未收到保存完成确认。"
-            : status === "completed" ? needsReview ? "最后一版正文已保存，仍有未达标项，建议人工复核或重新生成。" : "本章正文已完成并保存，可以继续阅读。"
+            : status === "completed" ? needsReview ? "已保存复核过的稿件，展开报告查看待复核项。" : "本章正文已完成并保存，可以继续阅读。"
             : progress ? PHASE_COPY[progress.phase].description : "正在等待生成进度。"}</p>
+          {progress?.note ? <p>{progress.note}</p> : null}
         </div>
       </div>
       {status === "failed" ? <div className="writing-recovery"><p>{session.replacing ? "原有正文仍保留，可继续阅读。重新尝试前仍需确认覆盖。" : "本次生成尚未确认保存。重新尝试将重新生成本章正文。"}</p>
@@ -106,28 +139,28 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
       {progress ? <div className="writing-reviews">
         {STEPS.slice(1, 4).map((step, index) => {
           const stage = results.find((item) => item.phase === step.phase);
-          const state = stageState(step.phase, index + 1);
+          const state = joint && !stage ? "pending" : stageState(step.phase, index + 1);
           const failed = state === "warning";
           const skipped = state === "skipped";
           const title = step.label + (skipped ? "（已跳过）" : "");
           return <details key={step.phase} className="writing-review" data-stage={step.phase} data-state={state}>
-            <summary><ShieldCheck size={16} aria-hidden /><span><strong>{title}</strong><span>{stage?.phase === "review-style" ? stage.result.skipped ? "未启用参考文风" : `${stage.result.score} 分 · 合格线 ${threshold} 分`
+            <summary><ShieldCheck size={16} aria-hidden /><span><strong>{title}</strong><span>{stage?.phase === "review-style" ? stage.result.skipped ? "未启用参考文风" : stage.result.score === null ? "依据不足 · 待复核" : `${stage.result.score} 分 · 合格线 ${threshold} 分`
               : stage ? stage.result.issues.length ? `${stage.result.issues.length} 处待调整` : "未发现问题" : state === "failed" ? "检查已中断" : state === "current" ? "正在检查" : "等待检查"}</span></span><ChevronDown size={14} aria-hidden /></summary>
             <div className="writing-review-body">
-              {stage?.phase === "review-style" ? stage.result.skipped ? <p>未启用参考文风，本项无需评分。</p> : <><p>{`文风 ${stage.result.score} 分：${stage.result.rationale}`}</p>{failed && stage.result.suggestions.length ? <ul className="writing-issues">{stage.result.suggestions.map((text, i) => <li key={i}>{text}</li>)}</ul> : null}</>
+              {stage?.phase === "review-style" ? <StyleDetails style={stage.result} showSuggestions={failed} />
                 : stage ? stage.result.issues.length ? <Issues issues={stage.result.issues} /> : <p>本项校验已完成，未发现需要调整的问题。</p> : <p>{state === "failed" ? "本项检查已中断，重新尝试后会重新生成并校验。" : "本项结果将在校验结束后显示。"}</p>}
             </div>
           </details>;
         })}
       </div> : null}
-      {session.reports.length ? <div className="writing-reports"><h4>审校记录</h4><p className="writing-report-hint">{status === "completed" ? "报告对应各轮稿件，最后一轮报告为本次保存版本的审校结果。"
+      {session.reports.length ? <div className="writing-reports"><h4>审校记录</h4><p className="writing-report-hint">{status === "completed" ? finalReport ? `本次保存第 ${finalReport.round} 轮稿件。` : "报告对应各轮稿件。"
         : status === "failed" ? "以下为已收到的审校记录，本次生成尚未确认保存。"
         : "每份报告对应当轮稿件；修订中的新稿尚未形成最终结论。"}</p>
         {session.reports.map((report) => <details className="writing-report" key={report.round}>
-          <summary><span>第 {report.round} 轮</span><span className={report.passed ? "pass" : "warning"}>{report.passed ? "已达标" : "需调整"}</span><ChevronDown size={14} aria-hidden /></summary>
+          <summary><span>第 {report.round} 轮</span><span className={report.passed ? "pass" : "warning"}>{report.rejected ? "已回退" : report.passed ? "已达标" : "需调整"}</span><ChevronDown size={14} aria-hidden /></summary>
           <div className="writing-review-body"><p className={report.passed ? "report-verdict pass" : "report-verdict fail"}>{`${report.passed ? "已达标" : "未达标"}（${reportSummary(report)}）`}</p>
             <Issues issues={[...report.content.issues, ...report.consistency.issues]} />
-            {!report.style.skipped && report.style.suggestions.length ? <ul className="writing-issues">{report.style.suggestions.map((text, i) => <li key={i}>{text}</li>)}</ul> : null}
+            {!report.style.skipped ? <StyleDetails style={report.style} showSuggestions={!report.passed} /> : null}
           </div>
         </details>)}
       </div> : null}

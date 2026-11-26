@@ -444,7 +444,7 @@ export function PreviewPane({
     const session: ChapterWriteSession = {
       novelId, chapterNodeId, status: "preparing", startedAt: Date.now(),
       replacing: detail?.documents.some((document) => document.chapterId === chapterNodeId) ?? false,
-      progress: null, reports: [],
+      progress: null, reports: [], jointReview: true,
     };
     startingRef.current = true;
     updateSession(session);

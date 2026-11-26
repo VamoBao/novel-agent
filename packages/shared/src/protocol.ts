@@ -6,7 +6,7 @@ import { viewSchema } from "./views";
 import { activitySchema } from "./activity";
 
 /** stdio JSON 行协议版本；hello 时不一致由 client 拒绝继续 */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** 创作流程阶段（client 侧 StageBar 进度展示用）；pov 为叙事视角步骤（类型之后），chapter 为单幕章节规划会话阶段，不进新建小说全流程 */
 export const stageSchema = z.enum([
@@ -21,15 +21,11 @@ export const stageSchema = z.enum([
 ]);
 export type Stage = z.infer<typeof stageSchema>;
 
-/**
- * 章节正文生成会话的流程阶段（write-progress 消息载荷）：drafting 初稿生成 /
- * revising 按整改报告修订重写 / review-content 内容约束校验 / review-style 文风
- * 校验 / review-consistency 前后自洽校验 / saving 落盘入库。round 随消息携带，
- * 客户端据此显示「第 N/3 轮」。
- */
+/** 正文进度。reviewing 承载联合审校，保留旧分项名称以解析已有报告。 */
 export const writeProgressPhaseSchema = z.enum([
   "drafting",
   "revising",
+  "reviewing",
   "review-content",
   "review-style",
   "review-consistency",
@@ -96,12 +92,7 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
   }),
   /** 角色润色结果：LLM 全字段润色后的完整角色卡（客户端回填表单，不自动入库） */
   z.object({ type: z.literal("polish-result"), character: characterSchema }),
-  /**
-   * 章节正文生成流程进度（write-chapter 会话专属）：round 当前轮次（1 起始）、
-   * totalRounds 循环上限（当前 3）、phase 流程阶段；stageResult 在单项校验结束时
-   * 携带该项结果，report 在修订/保存阶段携带完整报告。chapterNodeId 供客户端
-   * 路由到目标章卡。
-   */
+  /** round 为当前尝试，report.round 为实际审校或保存的稿件版本。 */
   z.object({
     type: z.literal("write-progress"),
     chapterNodeId: z.string(),
@@ -110,6 +101,7 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
     phase: writeProgressPhaseSchema,
     stylePassScore: stylePassScoreSchema.optional().describe("本次会话生效的文风合格线；旧消息缺省按内置默认"),
     report: reviewReportSchema.optional(),
+    note: z.string().optional(),
     stageResult: reviewStageResultSchema.optional(),
   }),
   z.object({ type: z.literal("error"), message: z.string(), fatal: z.boolean() }),

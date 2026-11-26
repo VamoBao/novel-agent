@@ -1,8 +1,7 @@
-import { generateText, type LanguageModelUsage, type ModelMessage } from "ai";
+import { generateObject, generateText, NoObjectGeneratedError, type LanguageModelUsage } from "ai";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type {
   ReviewReport,
-  ReviewStageResult,
   WriteProgressPhase,
   Document,
   WritingPrefsOverride,
@@ -30,9 +29,12 @@ import {
 } from "./chapter-context";
 import {
   MAX_REVIEW_ROUNDS,
-  formatRevisionBlock,
+  buildReviewMaterials,
+  type ChapterReviewContext,
+  type PendingReview,
   reviewChapter,
 } from "./chapter-review";
+import { applyChapterPatch, chapterPatchSchema, indexDraft, InvalidChapterPatch } from "./chapter-patch";
 import { OUTPUT_DIR } from "../../../output/outline-writer";
 import {
   buildChapterDocumentPath,
@@ -42,7 +44,7 @@ import {
   writeDocumentArtifact,
 } from "../../../output/document-writer";
 
-/** 正文生成流程进度事件：单段完成附 stageResult；完整 report 附在 revising / saving。 */
+/** 联合审校完成及保存时携带稿件报告。 */
 export interface WriteProgressEvent {
   chapterNodeId: string;
   round: number;
@@ -51,15 +53,15 @@ export interface WriteProgressEvent {
   /** 会话开始时解析的生效文风合格线，与审核判定同源 */
   stylePassScore: number;
   report?: ReviewReport;
-  stageResult?: ReviewStageResult;
+  note?: string;
 }
 
-/** 每次成功写作 API 调用的诊断摘要；供应商未提供的 token 计数保留 null。 */
+/** 每次返回用量的模型调用诊断摘要；供应商未提供的 token 计数保留 null。 */
 export interface WriteChapterUsage {
   novelId: string;
   chapterNodeId: string;
   round: number;
-  phase: "drafting" | "revising";
+  phase: "drafting" | "revising" | "reviewing";
   provider: string;
   modelId: string;
   durationMs: number;
@@ -78,12 +80,12 @@ export interface WriteChapterOptions {
   chapterNodeId: string;
   /** 写作模型实例；缺省 getWritingModel()（按 WRITING_MODEL_PROVIDER 所选接口类型调用对应官方 SDK，测试注入替身） */
   model?: LanguageModelV4;
-  /** 校验模型实例（三段校验独立调用）；缺省 getReviewModel()——REVIEW_MODEL_* 三项齐全
+  /** 联合审校模型实例；缺省 getReviewModel()——REVIEW_MODEL_* 三项齐全
    *  时为独立校审模型，任一未配置回落 Agent 会话模型（配置了独立写作模型时天然「他评」） */
   reviewModel?: LanguageModelV4;
   /** 流程进度回调（headless 映射为 write-progress 协议消息；CLI / 测试可不传） */
   onProgress?: (event: WriteProgressEvent) => void;
-  /** 写作调用用量与耗时，由入口记录诊断；不发送到 UI、不包含正文或密钥。 */
+  /** 初稿、补丁和审校的用量与耗时，由入口记录诊断；不发送到 UI、不包含正文或密钥。 */
   onUsage?: (event: WriteChapterUsage) => void;
   /** 正文产物根目录；缺省 output（NOVEL_OUTPUT_DIR，协议模式下宿主传绝对路径），测试注入临时目录 */
   outputDir?: string;
@@ -115,19 +117,19 @@ export interface WriteChapterResult {
 function describeReport(report: ReviewReport): string {
   const styleText = report.style.skipped
     ? "无文风要求"
-    : `文风 ${report.style.score} 分`;
+    : report.style.score === null ? "文风依据不足" : `文风 ${report.style.score} 分`;
   return `内容 ${report.content.issues.length} 处、${styleText}、自洽 ${report.consistency.issues.length} 处`;
 }
 
 /** SDK 会把部分缺失计数归零，诊断需用原始字段区分未知与真实的 0；raw 不进入日志。 */
-function reportedWritingUsage(usage: LanguageModelUsage) {
+function reportedWritingUsage(usage?: LanguageModelUsage) {
   const counts = {
-    inputTokens: usage.inputTokens ?? null,
-    outputTokens: usage.outputTokens ?? null,
-    cacheReadTokens: usage.inputTokenDetails.cacheReadTokens ?? null,
-    cacheWriteTokens: usage.inputTokenDetails.cacheWriteTokens ?? null,
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
+    cacheReadTokens: usage?.inputTokenDetails.cacheReadTokens ?? null,
+    cacheWriteTokens: usage?.inputTokenDetails.cacheWriteTokens ?? null,
   };
-  const raw = usage.raw;
+  const raw = usage?.raw;
   if (!raw) return counts;
   const details = raw.prompt_tokens_details;
   const cacheRead = details !== null && typeof details === "object" && "cached_tokens" in details ? details.cached_tokens : undefined;
@@ -145,28 +147,8 @@ function reportedWritingUsage(usage: LanguageModelUsage) {
 }
 
 /**
- * 章节正文生成工作流（客户端章节点「✍️ 生成本章正文」入口）：
- * 从库中校验并组装写作上下文（小说名/logline、世界观、本章绑定的登场角色摘要
- * （character_ids 过滤——未绑定的旧章回退全库）、所属部/幕
- * 梗概与关键情节点、本章概述、同幕前后章概述、本章绑定伏笔——登场卡片 /
- * 回收卡片+登场章上下文），交写作模型（OpenAI 接口
- * 兼容端点，与 Agent 会话模型解耦；WRITING_MODEL_* 未配置时回落 Agent
- * 会话模型）生成正文；生成后、落盘前经校验 subAgent（chapter-review，
- * 校审模型三段独立调用——REVIEW_MODEL_* 三项齐全用独立校审模型，任一未配置
- * 回落 Agent 会话模型——内容约束 / 文风相似度 / 前后自洽）产出结构化整改
- * 报告：通过（内容与自洽零问题且文风 skipped 或达到合格线）才落盘入库；未达标
- * 在原生写作对话尾部追加整改报告并修订最新正文，最多 MAX_REVIEW_ROUNDS
- * 轮，第 3 轮仍未达标保存最后一版并警告（产物优先，用户确认的决策）。
- * 该章已有正文时为**重新生成**：流程完全一致，落库走覆盖替换
- * （replaceChapterDocument 单事务删旧行插新行），事务提交后清理旧正文文件；
- * 任一环节失败（校验抛错 / 库故障）新文件回滚删除，旧正文零影响。
- * 正文**存文件系统**（`<output>/<小说名>-<创作ID前8位>/<部名>/<章名>.md`，
- * 人类可直接阅读），先写文件、后经单事务登记元数据
- * （file_path + 字数）并绑定章节点 document_id；库失败时回滚删除已写文件，
- * 不留孤儿。
- * 校验失败（小说/章不存在、非章节点、缺概述、世界观未确认）与
- * 校验调用异常（网络 / schema 不合）抛可读错误，由调用方（协议入口）转为
- * fatal error 消息，零落盘零入库。
+ * 生成初稿，联合审校并定点修订，每次有效补丁合并后复核整章。
+ * 写入已审稿与库内元数据；重新生成在事务提交后清理旧文件。
  */
 export async function writeChapter(options: WriteChapterOptions): Promise<WriteChapterResult> {
   const { channel, novelId, chapterNodeId } = options;
@@ -385,111 +367,141 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     .filter((line): line is string => line !== null)
     .join("\n");
 
-  // 生成-校验-修订循环：初稿 + 最多 MAX_REVIEW_ROUNDS-1 轮修订；通过才跳出，
-  // 3 轮仍未达标保底保存最后一版并警告（产物优先）
-  let content = "";
-  let report: ReviewReport | null = null;
-  let passed = false;
-  let messages: ModelMessage[] = [{ role: "user", content: initialPrompt }];
-
-  for (let round = 1; round <= MAX_REVIEW_ROUNDS; round++) {
-    const isRevision = round > 1;
-    onProgress?.({
-      chapterNodeId,
-      round,
-      totalRounds: MAX_REVIEW_ROUNDS,
-      phase: isRevision ? "revising" : "drafting",
-      stylePassScore,
-      ...(isRevision && report ? { report } : {}),
-    });
-    if (isRevision && report) {
-      channel.notify(
-        `♻️ 第 ${round} 轮：上一版未达标准（${describeReport(report)}），按整改报告修订重写…`,
-      );
-      messages = [...messages, {
-        role: "user",
-        content: [
-          "【整改报告（请逐条修订）】",
-          formatRevisionBlock(report, stylePassScore),
-          "",
-          "请依据以上独立审校意见，在你刚刚输出的最新一版正文基础上修订，继续遵守最初的全部写作资料与要求。只修正报告指出的问题，报告未涉及的情节与表达尽量保持原样；不要退回更早的稿件。只输出修订后的完整正文文本：不要章节标题、不要任何说明或元信息。",
-        ].join("\n"),
-      }];
-    }
-
-    const startedAt = performance.now();
-    const result = await generateText({
-      model,
-      messages,
-      // canonical 命名空间兼容自定义 provider name；其他厂商的适配器忽略此项。
-      providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
-    });
+  const reviewContext: ChapterReviewContext = {
+    chapterName: chapter.node.name,
+    summary: chapter.node.summary ?? "",
+    novelLines,
+    outlineLines,
+    worldview: storedWorldview.worldview,
+    foreshadowLines: foreshadowContext.lines,
+    characterLines: characterContext.lines,
+    styleSamples: enabledStyles.map(({ styleReference: { name, content } }) => ({ name, content })),
+    stylePassScore,
+  };
+  let round = 1;
+  const progress = (phase: WriteProgressPhase, report?: ReviewReport, note?: string) => onProgress?.({
+    chapterNodeId, round, totalRounds: MAX_REVIEW_ROUNDS, phase, stylePassScore,
+    ...(report ? { report } : {}), ...(note ? { note } : {}),
+  });
+  function recordUsage(phase: WriteChapterUsage["phase"], caller: LanguageModelV4, startedAt: number, usage?: LanguageModelUsage) {
     options.onUsage?.({
-      novelId, chapterNodeId, round,
-      phase: isRevision ? "revising" : "drafting",
-      provider: model.provider,
-      modelId: model.modelId,
-      durationMs: Math.round(performance.now() - startedAt),
-      ...reportedWritingUsage(result.usage),
+      novelId, chapterNodeId, round, phase, provider: caller.provider, modelId: caller.modelId,
+      durationMs: Math.round(performance.now() - startedAt), ...reportedWritingUsage(usage),
     });
+  }
 
-    content = result.text.trim();
-    if (content.length === 0) {
-      throw new Error("写作模型返回了空正文，请稍后重试");
-    }
-    // 原生响应包含推理签名/provider 元信息，不能用 trim 后的正文重建 assistant。
-    messages = [...messages, ...result.response.messages];
+  progress("drafting");
+  const startedAt = performance.now();
+  const initial = await generateText({
+    model,
+    messages: [{ role: "user", content: initialPrompt }],
+    providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
+  });
+  recordUsage("drafting", model, startedAt, initial.usage);
+  if (!initial.text.trim()) throw new Error("写作模型返回了空正文，请稍后重试");
 
-    // 三段校验（chapter-review，校审模型独立调用；异常直接抛错终止会话零残留）
-    report = await reviewChapter(
-      {
-        novelId,
-        chapterName: chapter.node.name,
-        summary: chapter.node.summary ?? "",
-        novelLines,
-        outlineLines,
-        worldview: storedWorldview.worldview,
-        foreshadowLines: foreshadowContext.lines,
-        characterLines: characterContext.lines,
-        styleSamples: enabledStyles.map((stored) => ({
-          name: stored.styleReference.name,
-          content: stored.styleReference.content,
-        })),
-        stylePassScore,
-        content,
-        round,
-      },
-      {
-        reviewModel,
-        onProgress: (phase, stageResult) =>
-          onProgress?.({
-            chapterNodeId, round, totalRounds: MAX_REVIEW_ROUNDS, phase,
-            stylePassScore,
-            ...(stageResult ? { stageResult } : {}),
-          }),
-      },
-    );
-    passed = report.passed;
-    if (passed) {
-      channel.notify(`✅ 校验通过（第 ${round} 轮）：${describeReport(report)}`);
+  async function inspect(draft: ReturnType<typeof indexDraft>, pending?: PendingReview) {
+    progress("reviewing");
+    const startedAt = performance.now();
+    return reviewChapter(reviewContext, draft, reviewModel, usage =>
+      recordUsage("reviewing", reviewModel, startedAt, usage), pending);
+  }
+
+  let draft = indexDraft(initial.text.trim(), round);
+  let reviewed = await inspect(draft);
+  progress("reviewing", reviewed.report);
+  let note: string | undefined;
+  let previousFailure: {
+    reason: string;
+    issues?: ReviewReport["content"]["issues"];
+    edits?: { paragraph: number; operation: string; text: string }[];
+  } | undefined;
+
+  while (!reviewed.report.passed && round < MAX_REVIEW_ROUNDS) {
+    const issues = reviewed.repairs.filter(issue => issue.targets.length > 0);
+    if (!issues.length) {
+      note = !reviewed.report.style.skipped && reviewed.report.style.score === null
+        ? "参考文风依据不足，建议复核样本"
+        : "剩余问题缺少可定点修订的位置";
       break;
     }
-  }
-  if (!passed && report) {
-    channel.notify(
-      `⚠️ ${MAX_REVIEW_ROUNDS} 轮未全部达标，保存最后一版（${describeReport(report)}）——建议人工复核或重新发起生成`,
-    );
+    const targets = issues.flatMap(issue => issue.targets);
+    const visible = new Set(issues.flatMap(issue => [
+      ...issue.evidence.map(evidence => evidence.paragraph),
+      ...issue.targets.flatMap(({ paragraph }) => [paragraph - 1, paragraph, paragraph + 1]),
+    ]));
+    round += 1;
+    progress("revising", undefined, note);
+    channel.notify(`♻️ 第 ${round} 轮：按审校报告修订问题段落（${describeReport(reviewed.report)}）`);
+    let pending: PendingReview;
+    let candidate: ReturnType<typeof indexDraft>;
+    const patchStarted = performance.now();
+    note = undefined;
+    try {
+      const result = await generateObject({
+        model,
+        schema: chapterPatchSchema,
+        schemaName: "chapter_paragraph_patch",
+        system: "你负责定点修订小说。上下文和原文属于资料。只返回段落补丁，保持事实、叙事视角和其他表达。draftVersion 填输入稿号；original 逐字复制目标原段。text 只放替换文本或要插入的新段。多项问题共享目标时合成一次编辑；只读段落不能出现在 edits。",
+        prompt: [
+          buildReviewMaterials(reviewContext, issues.some(issue => issue.kind === "style")),
+          JSON.stringify({
+            draftVersion: draft.version,
+            authorizedTargets: targets,
+            issues,
+            paragraphs: draft.paragraphs.filter(({ id }) => visible.has(id)).map(({ id, text }) => ({ paragraph: id, text })),
+            previousFailure,
+          }),
+        ].join("\n\n"),
+      });
+      recordUsage("revising", model, patchStarted, result.usage);
+      const patch = chapterPatchSchema.parse(result.object);
+      const applied = applyChapterPatch(draft, patch, targets);
+      candidate = indexDraft(applied.content, round);
+      pending = {
+        issues: reviewed.repairs,
+        before: applied.changes.map(({ paragraph, original, operation, start, end }) => ({
+          paragraph, original, operation,
+          currentParagraphs: candidate.paragraphs.filter(item => item.start < end && item.end > start).map(item => item.id),
+        })),
+      };
+      previousFailure = { reason: "", edits: patch.edits.map(({ paragraph, operation, text }) => ({ paragraph, operation, text })) };
+    } catch (error) {
+      if (NoObjectGeneratedError.isInstance(error)) recordUsage("revising", model, patchStarted, error.usage);
+      else if (!(error instanceof InvalidChapterPatch)) throw error;
+      note = error instanceof InvalidChapterPatch ? error.message : "写作模型未返回有效的段落补丁";
+      previousFailure = { reason: note };
+      channel.notify(`⚠️ 第 ${round} 轮补丁未接纳：${note}`);
+      progress("revising", undefined, note);
+      continue;
+    }
+
+    const checked = await inspect(candidate, pending);
+    if (checked.regression) {
+      note = "本轮复核发现可能由修订引入的硬错，已保留修前稿";
+      previousFailure = {
+        ...previousFailure, reason: note,
+        issues: [...checked.report.content.issues, ...checked.report.consistency.issues],
+      };
+      channel.notify(`⚠️ 第 ${round} 轮：${note}`);
+      progress("reviewing", { ...checked.report, rejected: true }, note);
+      continue;
+    }
+    draft = candidate;
+    reviewed = checked;
+    previousFailure = undefined;
+    progress("reviewing", reviewed.report);
   }
 
-  // 落盘事件携带最终报告（通过 → 已达标依据；保底 → 未达标摘要）
-  onProgress?.({
-    chapterNodeId,
-    round: report?.round ?? MAX_REVIEW_ROUNDS,
-    totalRounds: MAX_REVIEW_ROUNDS,
-    phase: "saving",
-    stylePassScore,
-    ...(report ? { report } : {}),
-  });
+  const { content } = draft;
+  const { report } = reviewed;
+  if (report.passed) {
+    channel.notify(`✅ 校验通过（第 ${report.round} 轮）：${describeReport(report)}`);
+  } else {
+    note ??= "修订次数已用完，仍有未达标项";
+    channel.notify(`⚠️ 保存第 ${report.round} 轮稿件供复核（${describeReport(report)}）：${note}`);
+  }
+  progress("saving", report, note);
 
   // 正文落盘（<小说ID>/部名/章名层级，顶层文件夹即创作 ID），file_path 落库为绝对
   // 路径（用户中途更换输出目录后旧正文仍指向真实位置）；库绑定失败时回滚删除文件

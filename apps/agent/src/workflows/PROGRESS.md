@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-11-26 [feat] 正文联合审校与段落修订接入首次生成与重生成。校审报告按段带证据，程序限制补丁范围，对新稿复核并保护修前稿。三维文风采用宽松评分，合格线照常生效。旧版 100 项定向测试建立基础，新版 typecheck、lint、全量 731 项、客户端 build、React/IPC 通过。四份虚构初稿对照预期均命中，审校请求 9 → 4。已知矛盾稿由真实模型补丁修复，第 2 轮通过，两个未授权段字面一致。生产质量与费用待观测，Electron 组件截图受系统权限限制。[验收记录](../../../../docs/superpowers/plans/2026-11-26-chapter-review-repair.md)。
+
 - 2026-11-13 [feat] 三段审校接入独立校审模型（用户直接指令，根档同名条目）：writeChapter 缺省校审模型由 agent-model 单例改为 providers/review-model 的 `getReviewModel()`——REVIEW_MODEL_* 三项齐全用独立校审模型，任一未配置整体回落 Agent 会话模型；Options.reviewModel 注入、审校共享前缀/守卫/进度契约与 headless AGENT_MODEL_API_KEY 启动检查（回落兜底）保持，两级架构文档「配置先行」表述同步退役。AC：typecheck 3 工程 / lint / 全量 726 项（71 文件）通过——净增 writeChapter 缺省模型解析用例（三项齐独立实例 / 未配置 Agent 单例）与 sdk.test 独立校审端点用例（真实 SDK/HTTP 替身：审校走校审端点与模型名、写作端点不变、Key 不进日志）。
 
 - 2026-11-13 [perf] 正文审校共享前缀：reviewChapter 每稿组装公共 system/资料消息，内容、文风、自洽三次独立 generateObject 共用固定 schema，仅末尾任务变化；统一 styleRating/结构化 issues/rationale 经阶段评分及类别守卫转换为既有 ReviewReport。小说及相关部/幕资料与写作同源，角色/迁移/伏笔/文风/正文随前缀注入，Claude 显式断点位于资料末尾。AC：模块98项、全量724项（71文件）、typecheck/lint通过；真实三provider SDK/HTTP验证最终请求前缀/schema/断点/稿件隔离，修订/进度/失败保护回归通过，独立审查无阻塞。线上KV命中/费用和文学质量未验证；方案与计划见 docs/superpowers/plans/2026-11-13-chapter-review-prefix.md。
@@ -16,9 +18,9 @@
 
 - 2026-11-09 [refactor] 按调用关系归拢 Agent 专属模块：章节规划的登场角色绑定与伏笔回收细化移入 chapter-agent；正文生成及角色/前后章上下文、伏笔上下文、三段审校移入新目录 chapter-writing-agent；独立角色润色移入 character-polish-agent。共迁移 7 个实现与 8 个测试，公共伏笔入库/回收解析、地点入库、缓存恢复与顶层编排保留；模块出口、测试子进程路径/cwd、定向测试脚本及文档同步。AC：typecheck 三工程 / lint / 全量 696 项（65 文件）通过；17 个变动代码/测试文件除路径与 cwd 外内容一致，定向测试脚本路径存在。
 
-- 2026-11-09 [refactor] Agent 目录归拢：worldview-agent / character-agent / outline-agent / chapter-agent / auto-character-agent 各占一个目录（`index.ts` + 已有 `index.test.ts`），`agents/` 根目录不再散放 TypeScript 文件；只调整相对导入，外部导入与业务逻辑保持，同步根入口与两级架构文档。AC：typecheck 三工程 / lint / 全量 696 项（65 文件）通过；逐一还原导入路径后，9 个文件与 HEAD 原文件内容完全一致。
-
 ## 历史归档
+
+- 2026-11-09 历史滚动摘要增补：Agent 各自归拢到同名目录，保持接口和业务逻辑，定向与全量检查通过。完整验收见 Git 历史。
 
 - 2026-10-18 [归档摘要] 正文修订复用原生写作对话与缓存：保留原生 ModelMessage 历史、Claude 默认 5 分钟缓存与写作用量 stderr 诊断，三段审校与保底保护保持；当时全量 684 项通过，真实 SDK/SQLite/HTTP 替身测试覆盖。完整记录见根文档同名条目及 Git 历史。
 
