@@ -692,11 +692,16 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         }
         db.exec("PRAGMA user_version = 25;");
       }).immediate();
-      // 25→26：新增分层运行实例表（与旧三表并存，供新机制先行落地）。
+      // 25→26：分层运行实例。按 2026-11-26 已确认的升级策略，旧运行记录全部舍弃
+      // （缓存中的问答、确认方案与未完成步骤随旧表删除），已提交的业务数据完整保留。
+      // 建新表与删三张旧表在同一 immediate 事务内完成：失败则版本与三张旧表都保留。
       db.transaction(() => {
         const lockedVersion = db.query("PRAGMA user_version").get() as { user_version: number };
         if (lockedVersion.user_version >= 26) return;
         db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
+        db.exec("DROP TABLE IF EXISTS agent_message_traces;");
+        db.exec("DROP TABLE IF EXISTS workflow_steps;");
+        db.exec("DROP TABLE IF EXISTS workflow_runs;");
         db.exec("PRAGMA user_version = 26;");
       }).immediate();
     } else {

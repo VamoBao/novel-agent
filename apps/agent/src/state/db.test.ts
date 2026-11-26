@@ -1346,8 +1346,8 @@ describe("openDatabase 迁移（SCHEMA_VERSION 26)", () => {
       try {
         expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 26 });
         expect(db.query("SELECT name FROM novels WHERE id = ?").get(NOVEL_ID)).toEqual({ name: "保留小说" });
-        // 本阶段新表与旧三表并存（旧表在下一步随旧机制退役删除）
-        expect(db.query("SELECT name FROM sqlite_master WHERE name IN ('workflow_runs','workflow_steps','agent_message_traces')").all()).toHaveLength(3);
+        // v26：三张旧运行表已退役，升级后不存在
+        expect(db.query("SELECT name FROM sqlite_master WHERE name IN ('workflow_runs','workflow_steps','agent_message_traces')").all()).toEqual([]);
         expect(tableColumns(db, "workflow_instances")).toContain("owner_token");
         expect(tableColumns(db, "workflow_instances")).toContain("stage");
         expect(tableColumns(db, "workflow_instances")).toContain("delivery" in {} ? "result" : "result");
@@ -1355,7 +1355,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 26)", () => {
     }
   });
 
-  test.skip("25→26 升级中断：新表与版本整体回滚，旧三表保持升级前形态", async () => {
+  test("25→26 升级中断：新表与版本整体回滚，旧三表保持升级前形态", async () => {
     const dir = await mkdtemp(join(tmpdir(), "novel-db-mig26-interrupt-"));
     tempDirs.push(dir);
     const path = join(dir, "v25.db");

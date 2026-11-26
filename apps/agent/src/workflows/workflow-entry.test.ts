@@ -5,20 +5,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDatabase } from "../state/db";
 import { NovelStore } from "../state/novel-store";
-import { WorkflowRunStore, type WorkflowKind } from "../state/workflow-run-store";
+import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 
-test.each(["create", "plan-chapters", "regen-outline"] satisfies WorkflowKind[])(
+test.each(["create", "plan-chapters", "regen-outline"] as const)(
   "headless resume 恢复原运行并返回结果，不新建小说或工作流：%s", async (kind) => {
     const dir = await mkdtemp(join(tmpdir(), "novel-resume-entry-"));
     const dbPath = join(dir, "test.db");
     const db = openDatabase(dbPath);
     const novel = new NovelStore(db).createNovel({ name: "恢复入口测试" });
-    const store = new WorkflowRunStore(db);
-    const run = store.create({ kind, novelId: novel.id, targetId: kind === "plan-chapters" ? "act1" : undefined });
-    store.record(run.id, "workflow-result", kind === "create"
+    const store = new WorkflowInstanceStore(db);
+    const run = store.createRoot({
+      kind, novelId: novel.id, targetId: kind === "plan-chapters" ? "act1" : undefined,
+    });
+    // 直接写入已完成根的最终交付值（等价于此前完成过一次真实运行）
+    const final = kind === "create"
       ? { id: novel.id, status: "outlined", createdAt: novel.createdAt, updatedAt: novel.updatedAt }
-      : { novelId: novel.id, actNodeId: "act1", actName: "幕", chapterCount: 1, version: 2, partCount: 1, actCount: 3 });
-    store.finish(run.id, "completed");
+      : { novelId: novel.id, actNodeId: "act1", actName: "幕", chapterCount: 1, version: 2, partCount: 1, actCount: 3 };
+    store.complete(store.acquireRoot(run.id), { final });
     db.close();
     try {
       const proc = Bun.spawn([process.execPath, fileURLToPath(new URL("../headless.ts", import.meta.url)), "resume", run.id], {
@@ -46,7 +49,7 @@ test.each(["create", "plan-chapters", "regen-outline"] satisfies WorkflowKind[])
       }
       const reopened = openDatabase(dbPath);
       expect(new NovelStore(reopened).listNovels()).toHaveLength(1);
-      expect(reopened.query("SELECT count(*) AS count FROM workflow_runs").get()).toEqual({ count: 1 });
+      expect(reopened.query("SELECT count(*) AS count FROM workflow_instances").get()).toEqual({ count: 1 });
       reopened.close();
     } finally { await rm(dir, { recursive: true, force: true }); }
   },

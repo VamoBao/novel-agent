@@ -6,8 +6,9 @@ import {
   type ToolSet,
 } from "ai";
 import { model } from "../providers/agent-model";
-import { getAgentMessageCache } from "./session-context";
+import { currentAbortSignal, currentCancellation } from "./cancellation";
 import { AgentActivity, type AgentActivityOptions } from "./activity";
+import { currentWorkflowContext } from "./workflow-context";
 
 export interface ReactAgentOptions {
   activity?: AgentActivityOptions;
@@ -28,6 +29,11 @@ export interface ReactAgentOptions {
   continuationMax?: number;
   /** 续跑时注入的提醒文本（默认按 stopTool 生成） */
   continuationHint?: string;
+  /**
+   * 上一次尝试已发送的消息（恢复用）。提供时从该历史继续，
+   * 不重新拼装初始 prompt——已完成的工具结果不会重复产生副作用。
+   */
+  resumeMessages?: ModelMessage[];
 }
 
 export interface ReactAgentResult {
@@ -37,6 +43,8 @@ export interface ReactAgentResult {
   finishReason: string;
   /** 实际发生的续跑次数 */
   continuations: number;
+  /** 本次结束时已发送的全部消息（供上层写入运行实例） */
+  messages: ModelMessage[];
 }
 
 /**
@@ -48,6 +56,11 @@ export interface ReactAgentResult {
  *
  * 续跑：弱模型偶发「宣告要调用工具却只输出文本」即结束轮次；传入 isDone 后，
  * 循环自然结束但终态未达成时会自动追加提醒并带着完整对话历史续跑。
+ *
+ * 消息持久化（分层恢复）：每次 SDK step 结束把「已发送消息」写入当前运行实例
+ * （workflow_instances.messages），供中断后从最后一次完整 step 继续。
+ * 回调里的写入失败会记入运行动作并主动中断本次请求——SDK 的 notify 会吞掉
+ * 回调异常，不主动中断会让模型继续在没有断点的情况下前进。
  */
 export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAgentResult> {
   const { system, tools, stopTool, maxSteps = 12, isDone, continuationHint } = options;
@@ -58,29 +71,52 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
       ? `请立即调用 ${stopTool} 工具完成任务，不要只输出文本。`
       : "请继续执行任务并调用相应工具，不要只输出文本。");
 
-  let messages: ModelMessage[] = [{ role: "user", content: options.prompt }];
+  let messages: ModelMessage[] = options.resumeMessages && options.resumeMessages.length > 0
+    ? [...options.resumeMessages]
+    : [{ role: "user", content: options.prompt }];
   let text: string | undefined;
   let stepCount = 0;
   let finishReason: string | undefined;
   let continuations = 0;
-  const cache = getAgentMessageCache();
-  const traceId = cache?.store.beginTrace(cache.runId, cache.agentName, system, messages);
+  const context = currentWorkflowContext();
   let persistedMessages = messages;
+  let persistenceError: unknown;
   const activity = options.activity ? new AgentActivity(options.activity) : undefined;
   const observedTools = activity?.observeTools(tools) ?? tools;
 
+  /** 写入当前运行实例；失败记首个异常并中断本次模型请求。 */
+  const persist = (toSave: ModelMessage[]): void => {
+    if (!context || persistenceError !== undefined) return;
+    persistedMessages = toSave;
+    try {
+      context.saveMessages(system, toSave);
+    } catch (error) {
+      persistenceError = error;
+      throw error;
+    }
+  };
+
+  /** 每次模型调用前检查：取消信号、持久化异常。 */
+  const assertHealthy = (): void => {
+    currentCancellation()?.throwIfCancelled();
+    if (persistenceError !== undefined) {
+      throw new Error("运行断点写入失败，已停止后续模型调用", { cause: persistenceError });
+    }
+  };
+
   try {
     for (;;) {
+      assertHealthy();
       const initialMessages = messages;
       const responseMessages: ModelMessage[] = [];
-      // 请求尚未完成也要保留已发送的上下文（含续跑提醒），便于追溯首步失败。
-      persistedMessages = [...initialMessages];
-      if (cache && traceId) cache.store.saveTrace(traceId, persistedMessages, "running");
+      // 进入本次请求就把已发送上下文落库（含续跑提醒），便于追溯首步失败
+      persist([...initialMessages]);
       const result = await generateText({
         model,
         system,
         messages,
         tools: observedTools,
+        abortSignal: currentAbortSignal(),
         onToolExecutionStart: ({ toolCall }) => activity?.startTool(toolCall),
         onToolExecutionEnd: ({ toolCall, toolOutput }) => {
           activity?.endTool(toolCall.toolCallId,
@@ -94,37 +130,43 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
         ],
         onStepEnd: (step) => {
           responseMessages.push(...step.response.messages);
-          persistedMessages = [...initialMessages, ...responseMessages];
-          if (cache && traceId) cache.store.saveTrace(traceId, persistedMessages, "running");
+          // SDK 的 notify 会捕获回调异常：这里主动中断，避免无断点继续推进
+          try {
+            persist([...initialMessages, ...responseMessages]);
+          } catch {
+            return;
+          }
         },
       });
       if (responseMessages.length === 0) {
         persistedMessages = [...initialMessages, ...(result.response?.messages ?? [])];
+        if (context && persistenceError === undefined) {
+          try { context.saveMessages(system, persistedMessages); } catch { /* 已记录 */ }
+        }
       }
 
       text = result.text;
       stepCount += result.steps.length;
       finishReason = result.finishReason;
 
+      if (persistenceError !== undefined) {
+        throw new Error("运行断点写入失败，已停止后续模型调用", { cause: persistenceError });
+      }
       if (isDone?.() ?? true) break;
       if (continuations >= continuationMax) break;
       continuations += 1;
       messages = [...persistedMessages, { role: "user", content: hint }];
     }
-    if (cache && traceId) cache.store.saveTrace(traceId, persistedMessages, "completed");
     activity?.finish(isDone?.() === false ? "尚未完成任务，请继续流程重试" : text || `已完成 ${stepCount} 步执行`, isDone?.() === false);
+    return {
+      text: text ?? "",
+      stepCount,
+      finishReason: finishReason ?? "",
+      continuations,
+      messages: persistedMessages,
+    };
   } catch (error) {
     activity?.finish(error, true);
-    if (cache && traceId) {
-      cache.store.saveTrace(traceId, persistedMessages, "failed", error instanceof Error ? error.message : String(error));
-    }
     throw error;
   }
-
-  return {
-    text: text ?? "",
-    stepCount,
-    finishReason: finishReason ?? "",
-    continuations,
-  };
 }
