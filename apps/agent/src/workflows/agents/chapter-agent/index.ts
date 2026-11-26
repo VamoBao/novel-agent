@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { runReactAgent } from "../../../agents/react";
+import { currentWorkflowContext } from "../../../agents/workflow-context";
 import type { UiChannel } from "../../../ui/channel";
 import { getDefaultCharacterStore, type CharacterStore } from "../../../state/character-store";
 import { getDefaultLocationStore, type LocationStore } from "../../../state/location-store";
@@ -227,6 +228,10 @@ export async function planChapters(
   const { novelId } = options;
   const characterStore = options.characterStore ?? getDefaultCharacterStore();
   const locationStore = options.locationStore ?? getDefaultLocationStore();
+  const context = currentWorkflowContext();
+  // 已接纳的规划先交付：恢复时不为已确认方案再问一遍
+  const accepted = context?.acceptedResult<ChapterPlanSubmission>();
+  if (accepted) return accepted;
   let saved: ChapterPlanSubmission | undefined;
 
   /** 角色库查询工具：返回库内全部角色名与叙事定位，供模型点名登场清单与区分新增角色 */
@@ -287,6 +292,8 @@ export async function planChapters(
       });
       if (confirmed) {
         saved = { plan, newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations };
+        // 接纳凭据立即落库：确认后断电也能直接建章，不重复确认
+        context?.acceptResult(saved);
         return { ok: true as const };
       }
       const feedback = await channel.askText("请说明章节规划需要调整的地方> ");
@@ -352,6 +359,8 @@ export async function planChapters(
     isDone: () => saved !== undefined,
     continuationHint:
       "请立即调用 save_chapters 工具保存章节规划（参数为完整规划——含每章登场角色清单——与 newForeshadows / foreshadowBindings / foreshadowRecoverBindings / newLocations 清单），不要只输出文本。",
+    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
+    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
   });
 
   if (!saved) {

@@ -2,6 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ChapterNewForeshadow } from "@novel/shared";
 import { runReactAgent } from "../../../agents/react";
+import { currentWorkflowContext } from "../../../agents/workflow-context";
 import type { UiChannel } from "../../../ui/channel";
 import { validateChapterForeshadowPlan, type ChapterPlanSubmission, type PlanChaptersInput } from "./index";
 
@@ -35,6 +36,10 @@ export async function refineForeshadowRecoveries(
 ): Promise<ChapterNewForeshadow[]> {
   const targets = pendingForeshadowRecoveries(submission.newForeshadows, input.fullOutline);
   if (targets.length === 0) return submission.newForeshadows;
+  const context = currentWorkflowContext();
+  // 已接纳的细化结果先交付：恢复不重复询问
+  const accepted = context?.acceptedResult<ChapterNewForeshadow[]>();
+  if (accepted) return accepted;
   let saved: ChapterNewForeshadow[] | undefined;
   const key = (index: number, actName: string) => JSON.stringify([index, actName]);
   const expected = new Set(targets.map((target) => key(target.foreshadowIndex, target.actName)));
@@ -69,6 +74,7 @@ export async function refineForeshadowRecoveries(
       });
       if (!confirmed) return { ok: false as const, feedback: await channel.askText("请说明回收章选择需要调整的地方> ") };
       saved = refined;
+      context?.acceptResult(refined);
       return { ok: true as const };
     },
   });
@@ -82,6 +88,8 @@ export async function refineForeshadowRecoveries(
     tools: { save_foreshadow_recoveries: saveRecoveries }, maxSteps: 8,
     isDone: () => saved !== undefined,
     continuationHint: "请调用 save_foreshadow_recoveries 完整提交固定清单的真实回收章选择，不得重写原规划。",
+    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
+    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
   });
   if (!saved) throw new Error(`伏笔回收细化未能完成，保留原确认产物等待恢复。最后输出：${result.text}`);
   return saved;

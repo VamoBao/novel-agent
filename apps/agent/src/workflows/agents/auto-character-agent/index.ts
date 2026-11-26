@@ -95,10 +95,22 @@ export async function autoCreateCharacters(
   const characterStore = options.characterStore ?? getDefaultCharacterStore();
   if (newCharacters.length === 0) return [];
 
+  // 已入库的卡以库为准重建：中断后重启只补剩余角色，已保存的卡不覆盖、不重复新增
   const pendingNames = new Set(newCharacters.map((c) => c.name.trim()));
-  const libraryNames = new Set(existingCharacters.map((c) => c.basicInfo.name.trim()));
   const created: StoredCharacter[] = [];
   const savedNames = new Set<string>();
+  for (const stored of characterStore.listCharacters(novelId)) {
+    const name = stored.character.basicInfo.name.trim();
+    if (!pendingNames.has(name)) continue;
+    savedNames.add(name);
+    created.push(stored);
+  }
+  if (savedNames.size >= pendingNames.size) {
+    // 全部已在库（恢复场景）：不花一次模型调用
+    const all = created.filter((c) => pendingNames.has(c.character.basicInfo.name.trim()));
+    if (all.length > 0) return all;
+  }
+  const libraryNames = new Set(existingCharacters.map((c) => c.basicInfo.name.trim()));
 
   const saveCharacter = tool({
     description:
@@ -142,6 +154,7 @@ export async function autoCreateCharacters(
     // 未过滤清单（同名共现）时，以 newCharacters.length 为基准会永不可达、必然耗尽抛错
     isDone: () => savedNames.size >= pendingNames.size,
     continuationHint: "还有清单角色未入库，请继续为它们填写角色卡并调用 save_character，不要只输出文本。",
+    // 未接纳的重跑使用新上下文：已入库的卡按库 diff 补齐，不重复创建
   });
 
   if (savedNames.size < pendingNames.size) {

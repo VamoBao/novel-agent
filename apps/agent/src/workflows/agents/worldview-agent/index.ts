@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { runReactAgent } from "../../../agents/react";
+import { currentWorkflowContext } from "../../../agents/workflow-context";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { worldviewSchema, type Worldview } from "@novel/shared";
@@ -29,11 +30,19 @@ const SYSTEM_PROMPT = `你是一名专业的小说世界观架构师。你的任
 /**
  * 世界观 Agent（ReAct）：接收用户初始世界观描述，
  * 多轮追问补全后，返回 schema 校验通过的世界观知识。
+ *
+ * 恢复语义：本函数作为 `worldview` 子实例的 `collect` 阶段运行。
+ * 未确认前重跑会重新追问（草稿不持久化，符合设计文档「草稿重跑可重问」）；
+ * 已接纳的提交经运行实例的结果直接交付，不重复确认。
  */
 export async function collectWorldview(
   initialDescription: string,
   channel: UiChannel,
 ): Promise<Worldview> {
+  const context = currentWorkflowContext();
+  const accepted = context?.acceptedResult<Worldview>();
+  if (accepted) return accepted;
+
   let submitted: Worldview | undefined;
 
   const submitWorldview = tool({
@@ -42,6 +51,8 @@ export async function collectWorldview(
     inputSchema: worldviewSchema,
     execute: async (worldview) => {
       submitted = worldview;
+      // 接纳凭据先于后续 SDK step 落库：断电后恢复可直接交付
+      context?.acceptResult(worldview);
       return "世界观已提交";
     },
   });
@@ -57,6 +68,8 @@ export async function collectWorldview(
     stopTool: SUBMIT_TOOL,
     maxSteps: 16,
     isDone: () => submitted !== undefined,
+    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
+    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
   });
 
   if (!submitted) {

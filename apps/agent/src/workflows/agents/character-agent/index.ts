@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { runReactAgent } from "../../../agents/react";
+import { currentWorkflowContext } from "../../../agents/workflow-context";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { characterSchema, type Character } from "@novel/shared";
@@ -116,12 +117,20 @@ const SYSTEM_PROMPT = `你是一名专业的小说角色策划。你的任务：
 /**
  * 角色 Agent（ReAct）：接收用户初始角色描述，
  * 逐字段「用户输入 → 发散丰富 → 用户确认 → 保存」，必填字段齐全后组装返回角色卡。
+ *
+ * 恢复语义：作为 `character` 子实例的 `build_card` 阶段运行。逐字段确认属阶段内草稿，
+ * 中断后重跑会重新询问未确认字段（设计文档明确允许）；整卡最终确认成功后写接纳凭据，
+ * 恢复时直接交付同一张卡。
  */
 export async function createCharacter(
   initialDescription: string,
   existingCharacters: readonly Character[] = [],
   channel: UiChannel,
 ): Promise<Character> {
+  const context = currentWorkflowContext();
+  const accepted = context?.acceptedResult<Character>();
+  if (accepted) return accepted;
+
   const record: Partial<Record<CharacterField, string>> = {};
   let submitted: Character | undefined;
 
@@ -185,6 +194,8 @@ export async function createCharacter(
       });
       if (confirmed) {
         submitted = assembled;
+        // 整卡最终确认成功后立即写接纳凭据：断电恢复不必让用户再确认一遍
+        context?.acceptResult(assembled);
         return { ok: true as const };
       }
       const feedback = await channel.askText("请说明需要补充或调整的内容> ");
@@ -211,6 +222,8 @@ export async function createCharacter(
     isDone: () => submitted !== undefined,
     continuationHint:
       "若所有必填字段均已确认保存，请立即调用 submit_character 工具提交角色卡；否则继续用 ask_user / save_field 补全，不要只输出文本。",
+    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
+    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
   });
 
   if (!submitted) {

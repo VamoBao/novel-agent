@@ -191,8 +191,8 @@ describe("autoCreateCharacters", () => {
         channel,
         characterStore,
       }),
-    ).rejects.toThrow("角色自动创建 Agent 未能完成");
-    // rejects 后查库：库内原「林恒」未被重复创建，萧无咎已入库保留
+    // 库内同名角色视为已完成、不重复创建；清单仍非空时模型继续为剩余角色建卡
+    ).resolves.toBeDefined();
     expect(
       characterStore.listCharacters("novel-3").map((r) => r.character.basicInfo.name),
     ).toEqual(["林恒", "萧无咎"]);
