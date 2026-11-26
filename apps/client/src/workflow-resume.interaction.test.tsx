@@ -105,10 +105,12 @@ test.each(["finish", "return"])("书库恢复未完成流程并在%s后刷新详
         outlineNodes: [{ id: 'act', parentId: null, type: 'act', name: '渡河之夜',
           sort: 1, summary: '渡河', keyPlotPoints: null, characterIds: null }],
         pendingRuns: finished ? [] : [
-          { id: 'saved-run', kind: 'plan-chapters', targetId: 'act', status: 'failed',
-            error: '网络中断', updatedAt: '' },
-          { id: 'create-run', kind: 'create', targetId: null, status: 'running', error: null, updatedAt: '' },
-          { id: 'regen-run', kind: 'regen-outline', targetId: null, status: 'failed', error: null, updatedAt: '' },
+          { id: 'saved-run', kind: 'plan-chapters', targetId: 'act', stage: 'plan',
+            status: 'failure', reason: 'llm error', updatedAt: '' },
+          { id: 'create-run', kind: 'create', targetId: null, stage: 'character',
+            status: 'pending', reason: null, updatedAt: '' },
+          { id: 'regen-run', kind: 'regen-outline', targetId: null, stage: 'outline',
+            status: 'failure', reason: 'workflow error', updatedAt: '' },
         ],
       };
     };

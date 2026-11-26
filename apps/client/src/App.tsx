@@ -430,11 +430,21 @@ export function App() {
                   ? "继续新建小说"
                   : run.kind === "plan-chapters"
                     ? `继续本幕章节规划${actName ? ` · ${actName}` : ""}`
-                    : "继续大纲重生成";
+                    : run.kind === "polish-character"
+                      ? "重试角色润色"
+                      : "继续大纲重生成";
+                // 失败运行给出可读原因，用户据此决定是否重试（主动停止不显示原因）
+                const failed = run.status === "failure";
                 return (
-                  <button key={run.id} className="tree-node resume-entry" onClick={() => setResumeRunId(run.id)}>
+                  <button
+                    key={run.id}
+                    className="tree-node resume-entry"
+                    onClick={() => setResumeRunId(run.id)}
+                    title={failed ? `上次运行失败：${run.reason ?? "未知原因"}（点击重试）` : label}
+                  >
                     <Play className="ic" aria-hidden />
                     {label}
+                    {failed ? <span className="creation-muted">（失败，可重试）</span> : null}
                   </button>
                 );
               })}
