@@ -1,10 +1,14 @@
 import { generateObject } from "ai";
 import { model } from "../../../providers/agent-model";
 import type { UiChannel } from "../../../ui/channel";
-import { characterSchema, type Character } from "@novel/shared";
+import { characterSchema, type Character, type Worldview } from "@novel/shared";
 import { getDefaultNovelStore, type NovelStore } from "../../../state/novel-store";
 import { getDefaultWorldviewStore, type WorldviewStore } from "../../../state/worldview-store";
 import { getDefaultCharacterStore, type CharacterStore } from "../../../state/character-store";
+import { WorkflowInstanceStore } from "../../../state/workflow-instance-store";
+import { SessionCancellation } from "../../../agents/cancellation";
+import { runWorkflow, type WorkflowRunNotice } from "../../../agents/workflow-runner";
+import type { WorkflowContext } from "../../../agents/workflow-context";
 
 /** 润色要求补齐全部字段；使用独立输出契约，兼容 OpenAI 严格 schema，
  * 角色卡的存储与输入仍允许省略可选字段。 */
@@ -24,6 +28,14 @@ export interface PolishCharacterOptions {
   novelStore?: NovelStore;
   worldviewStore?: WorldviewStore;
   characterStore?: CharacterStore;
+  /** 运行实例 store；缺省用默认连接（测试可替换） */
+  instanceStore?: WorkflowInstanceStore;
+  /** 恢复指定根运行 ID（润色重连可重发结果，不重新润色） */
+  resumeRunId?: string;
+  /** 根实例就绪回调 */
+  onRun?: WorkflowRunNotice;
+  /** 外部取消信号 */
+  cancellation?: SessionCancellation;
 }
 
 export interface PolishCharacterResult {
@@ -44,27 +56,96 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
   const novelStore = options.novelStore ?? getDefaultNovelStore();
   const worldviewStore = options.worldviewStore ?? getDefaultWorldviewStore();
   const characterStore = options.characterStore ?? getDefaultCharacterStore();
+  const instanceStore = options.instanceStore ?? new WorkflowInstanceStore(novelStore.database);
 
-  const novel = novelStore.getNovel(novelId);
-  if (!novel) {
+  // 运行实例引用 novels 外键：小说不存在时先给可读错误（不建无主运行行）
+  if (!novelStore.getNovel(novelId)) {
     throw new Error(`小说不存在，无法润色角色：${novelId}`);
   }
-  if (characterId !== undefined) {
-    const stored = characterStore.getCharacter(characterId);
-    if (!stored) {
-      throw new Error(`角色不存在，无法润色：${characterId}`);
-    }
-    if (stored.novelId !== novelId) {
-      throw new Error(`角色不属于该小说，无法润色：${characterId}`);
-    }
-  }
-  const storedWorldview = worldviewStore.getWorldview(novelId);
-  if (!storedWorldview) {
-    throw new Error("该小说世界观未确认（库中无记录），无法润色角色");
-  }
 
+  // 润色是单次表单请求：以「小说 + 表单种子」区分调用，重连沿用原请求
+  const resumeRun = options.resumeRunId
+    ? instanceStore.get(options.resumeRunId)
+    : instanceStore.findPendingRoot("polish-character", novelId, polyTargetKey(characterId))
+      ?? instanceStore.findLatestRoot("polish-character", novelId, polyTargetKey(characterId));
+  if (options.resumeRunId && !resumeRun) throw new Error("需要恢复的工作流不存在");
+
+  const run = await runWorkflow(
+    {
+      store: instanceStore,
+      novelId,
+      kind: "polish-character",
+      targetId: polyTargetKey(characterId),
+      channel,
+      ...(resumeRun === undefined ? {} : { resumeRunId: resumeRun.id, resumeCompleted: true }),
+      ...(options.onRun === undefined ? {} : { onRun: options.onRun }),
+      ...(options.cancellation === undefined ? {} : { cancellation: options.cancellation }),
+    },
+    (context) => runPolish(context, {
+      novelId, characterId, form, channel, novelStore, worldviewStore, characterStore,
+    }),
+  );
+  return run.result;
+}
+
+/** 润色请求的定位键：编辑流用角色 ID，新建流用固定占位（同小说同流复用）。 */
+function polyTargetKey(characterId: string | undefined): string | null {
+  return characterId === undefined ? null : characterId;
+}
+
+async function runPolish(
+  context: WorkflowContext,
+  options: {
+    novelId: string;
+    characterId: string | undefined;
+    form: Character;
+    channel: UiChannel;
+    novelStore: NovelStore;
+    worldviewStore: WorldviewStore;
+    characterStore: CharacterStore;
+  },
+): Promise<PolishCharacterResult> {
+  const { channel, novelId, characterId, form } = options;
+  const novelStore = options.novelStore;
+  const worldviewStore = options.worldviewStore;
+  const characterStore = options.characterStore;
+
+  // validate_form：前置校验与种子表单固定（校验失败不进入模型调用）
+  const { novel, worldview } = await context.runStage("validate_form", {}, () => {
+    const novel = novelStore.getNovel(novelId);
+    if (!novel) {
+      throw new Error(`小说不存在，无法润色角色：${novelId}`);
+    }
+    if (characterId !== undefined) {
+      const stored = characterStore.getCharacter(characterId);
+      if (!stored) {
+        throw new Error(`角色不存在，无法润色：${characterId}`);
+      }
+      if (stored.novelId !== novelId) {
+        throw new Error(`角色不属于该小说，无法润色：${characterId}`);
+      }
+    }
+    const storedWorldview = worldviewStore.getWorldview(novelId);
+    if (!storedWorldview) {
+      throw new Error("该小说世界观未确认（库中无记录），无法润色角色");
+    }
+    return { novel, worldview: storedWorldview.worldview };
+  });
+
+  // polish：单轮结构化润色（同一请求恢复时复用凭据，不重复花费模型调用）
+  const character = await context.runStage("polish", {}, () => doPolish(novel, worldview, form, channel));
+  return { novelId, character };
+}
+
+/** 单轮润色调用本体（供阶段执行；无副作用，结果由阶段缓存）。 */
+async function doPolish(
+  novel: { name: string | null },
+  worldview: Worldview,
+  form: Character,
+  channel: UiChannel,
+): Promise<Character> {
   channel.notify(
-    `🪄 角色 AI 润色中（《${novel.name ?? "未命名小说"}》· ${form.basicInfo.name || "未命名角色"}）…`,
+    `\u{1F9D9} 角色 AI 润色中（《${novel.name ?? "未命名小说"}》· ${form.basicInfo.name || "未命名角色"}）…`,
   );
   const { object: polished } = await generateObject({
     model,
@@ -73,7 +154,7 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
       "你是一名专业的小说角色设定编辑。请结合下面的小说世界观，对用户填写的角色卡做全字段润色。",
       "",
       "【小说世界观】",
-      JSON.stringify(storedWorldview.worldview, null, 2),
+      JSON.stringify(worldview, null, 2),
       "",
       "【用户填写的角色卡（润色种子，可能只填了部分字段）】",
       JSON.stringify(form, null, 2),
@@ -86,6 +167,6 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
       "5. 只输出润色后的角色卡，严格符合 schema。",
     ].join("\n"),
   });
-  channel.notify("🪄 润色完成，已回填表单（尚未入库，确认后请提交）");
-  return { novelId, character: polished };
+  channel.notify("\u{1F9D9} 润色完成，已回填表单（尚未入库，确认后请提交）");
+  return polished;
 }

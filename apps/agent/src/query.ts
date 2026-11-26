@@ -1,5 +1,5 @@
 import { unlinkSync } from "node:fs";
-import { WorkflowRunStore } from "./state/workflow-run-store";
+import { WorkflowInstanceStore } from "./state/workflow-instance-store";
 import {
   characterEntrySchema,
   characterMigrationEntrySchema,
@@ -147,10 +147,7 @@ export function buildNovelDetail(
     .listStyleReferences(novelId)
     .map(toStyleReferenceEntry);
   return novelDetailSchema.parse({
-    pendingRuns: new WorkflowRunStore(db).listPending(novelId).map((run) => ({
-      id: run.id, kind: run.kind, targetId: run.targetId, status: run.status,
-      error: run.error, updatedAt: run.updatedAt,
-    })),
+    pendingRuns: new WorkflowInstanceStore(db).listPendingRoots(novelId),
     novel: {
       ...toListItem(novel),
       genre: novel.genre,
@@ -496,7 +493,7 @@ function main(argv: string[]): number {
         process.stdout.write(`${JSON.stringify(buildNovelList(db))}\n`);
         return 0;
       case "list-runs":
-        process.stdout.write(`${JSON.stringify(new WorkflowRunStore(db).listPending(novelId))}\n`);
+        process.stdout.write(`${JSON.stringify(new WorkflowInstanceStore(db).listPendingRoots(novelId))}\n`);
         return 0;
       case "get":
         if (!novelId) break;

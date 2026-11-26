@@ -702,10 +702,13 @@ test("未确认的旧planning-context恢复时补齐最新全书幕章，已有�
   const options = { ...world, novelId: NOVEL_ID, actNodeId, onRun: (run: { id: string }) => { runId = run.id; } };
   textScript = [[[{ tool: "save_chapters", args: noNewCastFixture }]]];
   await expect(planActChapters({ ...options, channel: new FakeChannel([null]) })).rejects.toBeInstanceOf(UserAbortedError);
-  const { WorkflowRunStore } = await import("../state/workflow-run-store");
-  const cacheStore = new WorkflowRunStore(world.novelStore.database);
-  expect(cacheStore.getStep(runId, "planning-context")?.value).not.toHaveProperty("fullOutline");
-  expect(cacheStore.getStep(runId, "confirmed-plan")).toBeUndefined();
+  const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+  const instances = new WorkflowInstanceStore(world.novelStore.database);
+  // context 阶段只缓存稳定的规划上下文，不固化全书幕章（恢复时重新读取）
+  expect((instances.require(runId).result as Record<string, unknown>).context).not.toHaveProperty("fullOutline");
+  // 章节方案未确认：没有 chapter-plan 子实例的 propose 结果
+  const planChild = instances.listChildren(runId).find((child) => child.kind === "chapter-plan");
+  expect(planChild?.result ?? null).toBeNull();
   const futureChapter = world.outlineStore.saveChapters(NOVEL_ID, world.actNodes[1]!.id, [{ name: "后幕已规划章", summary: "新补入的后幕剧情概述" }])[0]!;
   agentPrompts = [];
   textScript = [[[{ tool: "save_chapters", args: { ...noNewCastFixture, newForeshadows: [{
@@ -777,10 +780,14 @@ test("A确认回收B留空后建卡失败，B先完成规划，恢复A自动细�
   const addForeshadow = world.foreshadowStore.addForeshadow.bind(world.foreshadowStore);
   world.foreshadowStore.addForeshadow = () => { throw new Error("细化确认后数据库失败"); };
   await expect(planActChapters({ ...options, resumeRunId: runId, channel })).rejects.toThrow("细化确认后数据库失败");
-  const { WorkflowRunStore } = await import("../state/workflow-run-store");
-  const cacheStore = new WorkflowRunStore(world.novelStore.database);
-  expect(cacheStore.getStep<{ newForeshadows: unknown[] }>(runId, "confirmed-plan")?.value.newForeshadows).toEqual([originalForeshadow]);
-  expect(cacheStore.getStep(runId, "refined-foreshadow-recoveries")?.value).toMatchObject([{
+  const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+  const instances = new WorkflowInstanceStore(world.novelStore.database);
+  const planChild = instances.listChildren(runId).find((child) => child.kind === "chapter-plan");
+  expect((planChild?.result as { delivery?: { newForeshadows: unknown[] } })?.delivery?.newForeshadows)
+    .toEqual([originalForeshadow]);
+  // 已接纳的细化结果保存在 refine-recoveries 子实例的 delivery 里
+  const refineChild = instances.listChildren(runId).find((child) => child.kind === "refine-recoveries");
+  expect((refineChild?.result as { delivery?: unknown })?.delivery).toMatchObject([{
     recoveryPlan: [{ actName: "第2幕", chapterNames: ["第二章·来客"] }],
   }]);
   world.foreshadowStore.addForeshadow = addForeshadow;

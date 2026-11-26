@@ -1,4 +1,3 @@
-import { runCachedWorkflow, type WorkflowCacheOptions } from "./workflow-cache";
 import type { UiChannel } from "../ui/channel";
 import { getDefaultNovelStore, type NovelStore } from "../state/novel-store";
 import { getDefaultWorldviewStore, type WorldviewStore } from "../state/worldview-store";
@@ -6,12 +5,16 @@ import { getDefaultCharacterStore, type CharacterStore } from "../state/characte
 import { getDefaultOutlineStore, type OutlineStore } from "../state/outline-store";
 import { getDefaultForeshadowStore, type ForeshadowStore } from "../state/foreshadow-store";
 import { getDefaultLocationStore, type LocationStore } from "../state/location-store";
+import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { createOutline } from "./agents/outline-agent";
 import { autoCreateCharacters, filterNewCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
 import { filterNewLocations, plantNewLocations } from "./location-intake";
+import { SessionCancellation } from "../agents/cancellation";
+import { runWorkflow, type WorkflowRunNotice } from "../agents/workflow-runner";
+import type { WorkflowContext } from "../agents/workflow-context";
 
-export interface RegenOutlineOptions extends WorkflowCacheOptions {
+export interface RegenOutlineOptions {
   /** 交互通道（终端 / 协议 / 测试替身），业务交互的唯一出口 */
   channel: UiChannel;
   /** 目标小说创作 ID */
@@ -24,27 +27,31 @@ export interface RegenOutlineOptions extends WorkflowCacheOptions {
   foreshadowStore?: ForeshadowStore;
   /** 地点持久化 store；缺省用默认 SQLite store（data/novel.db） */
   locationStore?: LocationStore;
+  /** 运行实例 store；缺省用默认连接（测试可替换） */
+  instanceStore?: WorkflowInstanceStore;
+  /** 恢复指定根运行 ID */
+  resumeRunId?: string;
+  /** 根实例就绪回调 */
+  onRun?: WorkflowRunNotice;
+  /** 外部取消信号 */
+  cancellation?: SessionCancellation;
 }
 
 export interface RegenOutlineResult {
   novelId: string;
   /** 新大纲树的版本号（旧版本 max+1） */
+  actNodeId?: undefined;
   version: number;
   partCount: number;
   actCount: number;
 }
 
 /**
- * 大纲重新生成工作流（客户端「📖 大纲」刷新入口）：
- * 从库读取小说基本信息、世界观与角色（不喂旧大纲，避免新版本被旧结构锚定），
- * 用户填幕数/部数表单后复用大纲 Agent 的确认门生成新大纲，
- * 确认后以新版本入库——旧大纲树与已生成章节整体降级为历史版本（行保留，
- * 版本迭代记录），并覆盖 output 产物、回填 novels.description（logline）。
- * 新版大纲 newCharacters 清单中的新增角色经兜底 diff 后自动填充角色卡入库
- * （空清单跳过，同 createNovel 收尾动作）；newForeshadows 伏笔清单在角色入库后
- * 确定性解析入库（幕名→新版幕节点、服务角色名→ID，未匹配跳过，同 createNovel）。
- * 校验失败（小说不存在 / 世界观未确认 / 无角色）抛可读错误，
- * 由调用方（协议入口）转为 fatal error 消息。
+ * 大纲重新生成工作流（客户端「大纲」刷新入口）。
+ *
+ * 分层恢复（v26）：`regen-outline` 根实例两个阶段 load_context → outline。
+ * outline 阶段挂一个 `outline` 子实例，其 save_tree 阶段在事务内核对原部 ID 集合
+ * 后换版：旧树与旧章整体归档、新树 max+1 成为当前版本。一次恢复只升一版。
  */
 export async function regenerateOutline(options: RegenOutlineOptions): Promise<RegenOutlineResult> {
   const { channel, novelId } = options;
@@ -54,141 +61,203 @@ export async function regenerateOutline(options: RegenOutlineOptions): Promise<R
   const outlineStore = options.outlineStore ?? getDefaultOutlineStore();
   const foreshadowStore = options.foreshadowStore ?? getDefaultForeshadowStore();
   const locationStore = options.locationStore ?? getDefaultLocationStore();
+  const instanceStore = options.instanceStore ?? new WorkflowInstanceStore(novelStore.database);
 
   if (!novelStore.getNovel(novelId)) throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
-  return runCachedWorkflow({ ...options, kind: "regen-outline", novelStore }, async (cache) => {
-    const { novel, storedWorldview, characters, initialPartIds } = cache.step("outline-context", () => {
-      const novel = novelStore.getNovel(novelId);
-      if (!novel) {
-        throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
-      }
-      const storedWorldview = worldviewStore.getWorldview(novelId);
-      if (!storedWorldview) {
-        throw new Error("该小说世界观未确认（库中无记录），无法重新生成大纲");
-      }
-      const characters = characterStore.listCharacters(novelId);
-      if (characters.length === 0) {
-        throw new Error("该小说没有已入库的角色，无法重新生成大纲");
-      }
 
-      const initialPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
-        .filter((n) => n.node.type === "part").map((n) => n.id).sort();
-      return { novel, storedWorldview, characters, initialPartIds };
-    });
-    channel.stage("outline");
-    channel.notify(`🛠 大纲重新生成 Agent 启动（《${novel.name ?? "未命名小说"}》）…`);
-
-    // 数量表单：幕数与部数（对齐新建小说流程），各部幕数由模型按剧情节奏分配
-    const actCount = await cache.asyncStep("act-count", () => channel.askInt("请输入整本剧情拆分的幕数", {
-      min: 3,
-      max: 20,
-      default: 5,
-    }));
-    const partCount = await cache.asyncStep("part-count", () => channel.askInt(`这 ${actCount} 幕拆分为几部`, {
-      min: 1,
-      max: actCount,
-      default: 1,
-    }));
-
-    const submission = await cache.asyncStep("confirmed-outline", () => createOutline(
-      // 创作条件逐项入库；历史小说未采集的字段省略，沿用 Agent 的缺省策略。
-      {
-        worldview: storedWorldview.worldview,
-        characters: characters.map((c) => c.character),
-        ...(novel.genre !== null ? { genre: novel.genre } : {}),
-        ...(novel.narrativePov !== null ? { narrativePov: novel.narrativePov } : {}),
-        ...(novel.audience !== null ? { audience: novel.audience } : {}),
-        ...(novel.coreConflict !== null ? { coreConflict: novel.coreConflict } : {}),
-      },
-      { novelTitle: novel.name ?? undefined, actCount, partCount, novelId, characterStore, locationStore },
+  const run = await runWorkflow(
+    {
+      store: instanceStore,
+      novelId,
+      kind: "regen-outline",
       channel,
-    ));
-    const outline = submission.outline;
+      ...(options.resumeRunId === undefined
+        ? {}
+        : { resumeRunId: options.resumeRunId, resumeCompleted: true }),
+      ...(options.onRun === undefined ? {} : { onRun: options.onRun }),
+      ...(options.cancellation === undefined ? {} : { cancellation: options.cancellation }),
+    },
+    (context) => runRegen(context, {
+      novelId, channel, novelStore, worldviewStore, characterStore,
+      outlineStore, foreshadowStore, locationStore,
+    }),
+  );
+  return run.result;
+}
 
-    const treeNodes = cache.step("save-outline-tree", () => {
-      const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
-        .filter((n) => n.node.type === "part").map((n) => n.id).sort();
-      if (JSON.stringify(currentPartIds) !== JSON.stringify(initialPartIds)) {
-        throw new Error("大纲版本已变更，无法将旧任务保存到新版大纲");
-      }
-      return outlineStore.saveOutlineTreeNewVersion(novelId, outline.parts);
-    });
-    const assertCurrentTree = () => {
-      if (treeNodes.some((n) => !outlineStore.getOutlineNode(n.id)?.node.isCurrentVersion)) {
-        throw new Error("大纲版本已变更，无法继续旧版本任务");
-      }
-    };
-    assertCurrentTree();
-    const version = treeNodes[0]?.node.version ?? 1;
-    const partTotal = treeNodes.filter((n) => n.node.type === "part").length;
-    const actTotal = treeNodes.filter((n) => n.node.type === "act").length;
-    channel.notify(
-      `🗂 新版大纲已入库（第 ${version} 版：${partTotal} 部 / ${actTotal} 幕）；旧大纲与已生成章节已归档为历史版本`,
-    );
-    // 大纲只入库不落 JSON 产物；theme 随 logline 一并回填 novels 行
-    cache.step("update-novel", () => novelStore.updateNovel(novelId, {
-      description: outline.logline,
-      theme: outline.theme ?? null,
-    }));
+async function runRegen(
+  context: WorkflowContext,
+  options: {
+    novelId: string;
+    channel: UiChannel;
+    novelStore: NovelStore;
+    worldviewStore: WorldviewStore;
+    characterStore: CharacterStore;
+    outlineStore: OutlineStore;
+    foreshadowStore: ForeshadowStore;
+    locationStore: LocationStore;
+  },
+): Promise<RegenOutlineResult> {
+  const {
+    novelId, channel, novelStore, worldviewStore, characterStore,
+    outlineStore, foreshadowStore, locationStore,
+  } = options;
 
-    // 新版大纲地点确定性入库（同 createNovel 收尾动作）：置于角色自动入库之前；地点只增
-    // 不改——兜底 diff 对全库地点名，旧版入库地点保留不动。空清单（过滤后）整块跳过。
-    cache.step("save-locations", () => {
-      const existingLocations = locationStore.listLocations(novelId).map((l) => l.location);
-      const pendingLocations = filterNewLocations(submission.newLocations, existingLocations);
-      if (pendingLocations.length > 0) {
-        channel.notify(`\n✨ 新版大纲引入了 ${pendingLocations.length} 个新地点，正在入库…`);
-        plantNewLocations({ novelId, newLocations: pendingLocations, channel, locationStore });
-        channel.notify(
-          `✨ 本次大纲新增 ${pendingLocations.length} 个地点已自动入库：${pendingLocations.map((l) => l.name).join("、")}`,
-        );
-      }
-    });
-
-    // 大纲新增角色自动入库（兜底 diff + 空清单跳过，同 createNovel 收尾动作）
-    await cache.asyncStep("auto-characters", async () => {
-      const freshCharacters = characterStore.listCharacters(novelId).map((c) => c.character);
-      const pendingNew = filterNewCharacters(submission.newCharacters, freshCharacters);
-      if (pendingNew.length > 0) {
-        channel.notify(`\n✨ 新版大纲引入了 ${pendingNew.length} 个新角色，正在自动填充角色卡并入库…`);
-        await autoCreateCharacters({
-          novelId,
-          worldview: storedWorldview.worldview,
-          outline,
-          newCharacters: pendingNew,
-          existingCharacters: freshCharacters,
-          channel,
-          characterStore,
-        });
-        channel.notify(
-          `✨ 本次大纲新增 ${pendingNew.length} 个角色已自动入库：${pendingNew.map((c) => c.name).join("、")}`,
-        );
-      }
-    });
-    assertCurrentTree();
-
-    // 大纲伏笔入库：确定性代码创建（角色已入库，服务角色名可解析）；幕名/角色名未匹配逐条跳过并警告。
-    // 置于角色自动入库块之后：伏笔清单可能引用本轮自动入库的新角色（服务角色 ID 需角色先入库）；
-    // actNodes 取当前版本树（saveOutlineTreeNewVersion 后即新版），伏笔随新版幕挂接。
-    cache.step("save-foreshadows", () => {
-      if (submission.newForeshadows.length > 0) {
-        channel.notify(`\n✨ 新版大纲安排了 ${submission.newForeshadows.length} 处伏笔，正在入库…`);
-        const actNodes = treeNodes
-          .filter((n) => n.node.type === "act")
-          .map((n) => ({ id: n.id, name: n.node.name }));
-        const { created, skipped } = plantOutlineForeshadows({
-          novelId,
-          newForeshadows: submission.newForeshadows,
-          characters: characterStore.listCharacters(novelId),
-          actNodes,
-          channel,
-          foreshadowStore,
-        });
-        channel.notify(
-          `✨ 本次大纲伏笔已入库 ${created} 处${skipped > 0 ? `（${skipped} 处因幕名/角色名未匹配跳过）` : ""}`,
-        );
-      }
-    });
-    return { novelId, version, partCount: partTotal, actCount: actTotal };
+  // 1. 载入上下文（校验前置条件 + 记录原部 ID 集合作为换版依据）
+  const loaded = await context.runStage("load_context", {}, () => {
+    const novel = novelStore.getNovel(novelId);
+    if (!novel) throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
+    const storedWorldview = worldviewStore.getWorldview(novelId);
+    if (!storedWorldview) {
+      throw new Error("该小说世界观未确认（库中无记录），无法重新生成大纲");
+    }
+    const characters = characterStore.listCharacters(novelId);
+    if (characters.length === 0) {
+      throw new Error("该小说没有已入库的角色，无法重新生成大纲");
+    }
+    const initialPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
+      .filter((n) => n.node.type === "part").map((n) => n.id).sort();
+    return { novel, storedWorldview, characters, initialPartIds };
   });
+  const { novel, storedWorldview, characters, initialPartIds } = loaded;
+
+  channel.stage("outline");
+  channel.notify(`🛠 大纲重新生成 Agent 启动（《${novel.name ?? "未命名小说"}》）…`);
+
+  // 2. 大纲子实例：数量表单 + 提案 + 换版建树 + 地点/角色/伏笔收尾
+  return context.runChild(
+    { callKey: "outline", kind: "outline" },
+    async (child) => {
+      const size = await child.runStage("size", {},
+        async (): Promise<{ actCount: number; partCount: number }> => {
+          const actCount = await channel.askInt("请输入整本剧情拆分的幕数", {
+            min: 3, max: 20, default: 5,
+          });
+          const partCount = await channel.askInt(`这 ${actCount} 幕拆分为几部`, {
+            min: 1, max: actCount, default: 1,
+          });
+          return { actCount, partCount };
+        });
+
+      const proposal = await child.runStage("propose", {}, () => createOutline(
+        // 创作条件逐项入库；历史小说未采集的字段省略，沿用 Agent 的缺省策略。
+        {
+          worldview: storedWorldview.worldview,
+          characters: characters.map((c) => c.character),
+          ...(novel.genre !== null ? { genre: novel.genre } : {}),
+          ...(novel.narrativePov !== null ? { narrativePov: novel.narrativePov } : {}),
+          ...(novel.audience !== null ? { audience: novel.audience } : {}),
+          ...(novel.coreConflict !== null ? { coreConflict: novel.coreConflict } : {}),
+        },
+        {
+          novelTitle: novel.name ?? undefined,
+          actCount: size.actCount,
+          partCount: size.partCount,
+          novelId,
+          characterStore,
+          locationStore,
+        },
+        channel,
+      ));
+      const outline = proposal.outline;
+
+      // 换版与「记录新版 ID」同事务：核对原部集合后一次提交，恢复不重复升版
+      const treeNodes = await child.runStage("save_tree", {}, () => {
+        const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
+          .filter((n) => n.node.type === "part").map((n) => n.id).sort();
+        if (JSON.stringify(currentPartIds) !== JSON.stringify(initialPartIds)) {
+          throw new Error("大纲版本已变更，无法将旧任务保存到新版大纲");
+        }
+        const nodes = outlineStore.saveOutlineTreeNewVersion(novelId, outline.parts);
+        const version = nodes[0]?.node.version ?? 1;
+        const partTotal = nodes.filter((n) => n.node.type === "part").length;
+        const actTotal = nodes.filter((n) => n.node.type === "act").length;
+        channel.notify(
+          `🗂 新版大纲已入库（第 ${version} 版：${partTotal} 部 / ${actTotal} 幕）；旧大纲与已生成章节已归档为历史版本`,
+        );
+        // 大纲只入库不落 JSON 产物；theme 随 logline 一并回填 novels 行
+        novelStore.updateNovel(novelId, {
+          description: outline.logline,
+          theme: outline.theme ?? null,
+        });
+        return {
+          nodes: nodes.map((n) => ({ id: n.id, type: n.node.type, name: n.node.name })),
+          version, partTotal, actTotal,
+        };
+      });
+
+      const assertCurrentTree = (): void => {
+        if (treeNodes.nodes.some((n) => !outlineStore.getOutlineNode(n.id)?.node.isCurrentVersion)) {
+          throw new Error("大纲版本已变更，无法继续旧版本任务");
+        }
+      };
+      assertCurrentTree();
+
+      // 新版地点确定性入库（置于角色自动入库之前；地点只增不改，兜底 diff 对全库地名）
+      await child.runStage("locations", {}, () => {
+        const existingLocations = locationStore.listLocations(novelId).map((l) => l.location);
+        const pendingLocations = filterNewLocations(proposal.newLocations, existingLocations);
+        if (pendingLocations.length > 0) {
+          channel.notify(`\n✨ 新版大纲引入了 ${pendingLocations.length} 个新地点，正在入库…`);
+          plantNewLocations({ novelId, newLocations: pendingLocations, channel, locationStore });
+          channel.notify(
+            `✨ 本次大纲新增 ${pendingLocations.length} 个地点已自动入库：${pendingLocations.map((l) => l.name).join("、")}`,
+          );
+        }
+        return pendingLocations.length;
+      });
+
+      // 新版新增角色自动入库（兜底 diff + 空清单跳过）
+      await child.runStage("auto_characters", {}, async () => {
+        const freshCharacters = characterStore.listCharacters(novelId).map((c) => c.character);
+        const pendingNew = filterNewCharacters(proposal.newCharacters, freshCharacters);
+        if (pendingNew.length > 0) {
+          channel.notify(`\n✨ 新版大纲引入了 ${pendingNew.length} 个新角色，正在自动填充角色卡并入库…`);
+          await autoCreateCharacters({
+            novelId,
+            worldview: storedWorldview.worldview,
+            outline,
+            newCharacters: pendingNew,
+            existingCharacters: freshCharacters,
+            channel,
+            characterStore,
+          });
+          channel.notify(
+            `✨ 本次大纲新增 ${pendingNew.length} 个角色已自动入库：${pendingNew.map((c) => c.name).join("、")}`,
+          );
+        }
+        return pendingNew.length;
+      });
+      assertCurrentTree();
+
+      // 新版伏笔挂接新版幕节点（角色已入库，服务角色名可解析）
+      await child.runStage("foreshadows", {}, () => {
+        if (proposal.newForeshadows.length > 0) {
+          channel.notify(`\n✨ 新版大纲安排了 ${proposal.newForeshadows.length} 处伏笔，正在入库…`);
+          const actNodes = treeNodes.nodes
+            .filter((n) => n.type === "act")
+            .map((n) => ({ id: n.id, name: n.name }));
+          const { created, skipped } = plantOutlineForeshadows({
+            novelId,
+            newForeshadows: proposal.newForeshadows,
+            characters: characterStore.listCharacters(novelId),
+            actNodes,
+            channel,
+            foreshadowStore,
+          });
+          channel.notify(
+            `✨ 本次大纲伏笔已入库 ${created} 处${skipped > 0 ? `（${skipped} 处因幕名/角色名未匹配跳过）` : ""}`,
+          );
+        }
+        return proposal.newForeshadows.length;
+      });
+
+      return {
+        novelId,
+        version: treeNodes.version,
+        partCount: treeNodes.partTotal,
+        actCount: treeNodes.actTotal,
+      };
+    },
+  );
 }

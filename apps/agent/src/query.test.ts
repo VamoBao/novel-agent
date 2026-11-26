@@ -13,7 +13,7 @@ import { openDatabase } from "./state/db";
 import { NovelStore } from "./state/novel-store";
 import { OutlineStore } from "./state/outline-store";
 import { WorldviewStore } from "./state/worldview-store";
-import { WorkflowRunStore } from "./state/workflow-run-store";
+import { WorkflowInstanceStore } from "./state/workflow-instance-store";
 import { writeDocumentArtifact } from "./output/document-writer";
 import {
   addMigrationEntry,
@@ -42,18 +42,21 @@ test("详情只暴露本小说未完成流程摘要，完成或删除后移除�
     const novels = new NovelStore(db);
     const one = novels.createNovel({});
     const two = novels.createNovel({});
-    const runs = new WorkflowRunStore(db);
-    const pending = runs.create({ kind: "create", novelId: one.id });
-    runs.finish(pending.id, "failed", "额度耗尽");
-    runs.create({ kind: "create", novelId: two.id });
+    const runs = new WorkflowInstanceStore(db);
+    const pending = runs.createRoot({ kind: "create", novelId: one.id });
+    const token = runs.acquireRoot(pending.id);
+    runs.fail(token, "llm error");
+    const other = runs.createRoot({ kind: "create", novelId: two.id });
     expect(buildNovelDetail(db, one.id).pendingRuns).toEqual([{
-      id: pending.id, kind: "create", targetId: null, status: "failed", error: "额度耗尽",
-      updatedAt: runs.get(pending.id)!.updatedAt,
+      id: pending.id, kind: "create", targetId: null, stage: "name", status: "failure",
+      reason: "llm error", updatedAt: runs.get(pending.id)!.updatedAt,
     }]);
-    runs.finish(pending.id, "completed");
+    // 完成运行：恢复入口消失
+    runs.complete(runs.acquireRoot(pending.id));
     expect(buildNovelDetail(db, one.id).pendingRuns).toEqual([]);
     deleteNovel(db, two.id);
-    expect(runs.listPending()).toEqual([]);
+    expect(runs.listPendingRoots()).toEqual([]);
+    void other;
   } finally { db.close(); }
 });
 

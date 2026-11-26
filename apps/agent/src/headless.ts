@@ -2,7 +2,8 @@ import { describeAgentModelConfigError, resolveAgentModelConfig } from "./provid
 import * as path from "node:path";
 import { characterSchema, PROTOCOL_VERSION, type AgentMessage, type Character } from "@novel/shared";
 import { createNovel, planActChapters, polishCharacter, regenerateOutline, writeChapter, resumeWorkflow } from "./workflows";
-import type { WorkflowRun } from "./state/workflow-run-store";
+import type { WorkflowRunNotice } from "./agents/workflow-runner";
+import { SessionCancellation } from "./agents/cancellation";
 import { UserAbortedError } from "./ui/aborted";
 import { ProtocolChannel } from "./ui/protocol-channel";
 import { OUTPUT_DIR } from "./output/outline-writer";
@@ -62,18 +63,26 @@ function parseSession(argv: string[]): Session {
 }
 
 /** 执行会话并返回小说 ID（含恢复在内的全部会话共用 run_finished 收尾） */
-async function runSession(session: Session, channel: ProtocolChannel, send: (message: AgentMessage) => void): Promise<string> {
-  const onRun = (run: WorkflowRun): void => send({ type: "workflow-run", runId: run.id, novelId: run.novelId });
+async function runSession(
+  session: Session,
+  channel: ProtocolChannel,
+  send: (message: AgentMessage) => void,
+  cancellation: SessionCancellation,
+): Promise<string> {
+  const onRun: WorkflowRunNotice = (run) =>
+    send({ type: "workflow-run", runId: run.id, novelId: run.novelId });
   switch (session.kind) {
     case "create":
-      return (await createNovel({ channel, onRun })).id;
-    case "resume": return resumeWorkflow(session.runId, { channel, onRun });
+      return (await createNovel({ channel, onRun, cancellation })).id;
+    case "resume": return resumeWorkflow(session.runId, { channel, onRun, cancellation });
     case "plan-chapters":
       return (
-        await planActChapters({ channel, onRun, novelId: session.novelId, actNodeId: session.actNodeId })
+        await planActChapters({
+          channel, onRun, cancellation, novelId: session.novelId, actNodeId: session.actNodeId,
+        })
       ).novelId;
     case "regen-outline":
-      return (await regenerateOutline({ channel, onRun, novelId: session.novelId })).novelId;
+      return (await regenerateOutline({ channel, onRun, cancellation, novelId: session.novelId })).novelId;
     case "polish-character": {
       let form: Character;
       try {
@@ -86,6 +95,7 @@ async function runSession(session: Session, channel: ProtocolChannel, send: (mes
       }
       const { character } = await polishCharacter({
         channel,
+        cancellation,
         novelId: session.novelId,
         characterId: session.characterId,
         form,
@@ -138,6 +148,13 @@ async function main(): Promise<void> {
   };
 
   const channel = new ProtocolChannel(send);
+  // 统一取消出口：stdin EOF 与 SIGTERM 都走同一条取消路径（打断模型调用与工具内提问），
+  // 活动链保持 pending、释放根锁，下次可从最后一致断点继续
+  const cancellation = new SessionCancellation();
+  const cancel = (): void => {
+    cancellation.cancel();
+    channel.abort();
+  };
   send({ type: "hello", protoVersion: PROTOCOL_VERSION, dbPath, outputDir });
 
   const dispatch = (line: string): void => {
@@ -168,15 +185,18 @@ async function main(): Promise<void> {
       dispatch(partial);
       partial = "";
     }
-    channel.abort();
+    cancel();
   });
-  // client 退出即整会话结束：state 已增量落库，无需善后
-  process.on("SIGTERM", () => process.exit(0));
+  // 宿主停止（Electron stop / 进程回收）：先触发取消释放运行锁，再退出
+  process.on("SIGTERM", () => {
+    cancel();
+    process.exit(0);
+  });
 
   try {
     // 五种会话共用同一收尾：run_finished 携带小说 ID（client 据此刷新书库/详情）；
     // 润色会话的业务结果经 polish-result 消息先行回传
-    const novelId = await runSession(session, channel, send);
+    const novelId = await runSession(session, channel, send, cancellation);
     send({ type: "run_finished", novelId });
   } catch (error) {
     if (error instanceof UserAbortedError) {
