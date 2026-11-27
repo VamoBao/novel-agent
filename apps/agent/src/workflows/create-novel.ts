@@ -227,18 +227,23 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   // 5. 世界观（独立 ReAct 子实例）
   channel.stage("worldview");
   channel.notify("\n【4/6】世界观设定");
-  // 初始描述与多轮收集同属 worldview 阶段：恢复时若已确认则整体跳过，
-  // 未确认则连同初始描述一起重问（对齐设计文档「阶段重启重置messages」语义）
-  const worldview = await context.runStage("worldview", {}, async () => {
-    const initialWorldview = await channel.askText(
-      "请描述你的世界观构想（一段文字即可，不清楚的地方 AI 会追问）> ",
-    );
-    channel.notify("\n🌍 世界观 Agent 启动，将与你多轮确认世界观…");
-    return context.runChild(
+  // 初始描述、多轮收集与入库都在 worldview 子实例内：描述作为 description 阶段产物提交，
+  // 恢复时复用已提交的描述（不重复重问），收集完成后由 persist 阶段与入库同事务收尾
+  const worldview = await context.runStage("worldview", {}, () =>
+    context.runChild(
       { callKey: "worldview", kind: "worldview" },
-      (child) => child.runStage("collect", {}, () => collectWorldview(initialWorldview, channel)),
-    );
-  }, (value) => { worldviewStore.saveWorldview(id, value); });
+      async (child) => {
+        const initialDescription = await child.runStage("description", {}, () =>
+          channel.askText("请描述你的世界观构想（一段文字即可，不清楚的地方 AI 会追问）> "));
+        channel.notify("\n🌍 世界观 Agent 启动，将与你多轮确认世界观…");
+        const collected = await child.runStage("collect", {}, () =>
+          collectWorldview(initialDescription, channel));
+        return child.runStageTx("persist", {}, () => {
+          worldviewStore.saveWorldview(id, collected);
+          return collected;
+        });
+      },
+    ));
   channel.present({ kind: "worldview", worldview });
   channel.notify("🌍 世界观已入库");
   context.saveCheckpoint({ novelName: novelName ?? null, genre, narrativePov, audience });
@@ -272,15 +277,17 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   }, (value) => { novelStore.updateNovel(id, { coreConflict: value }); });
   channel.present({ kind: "conflict", conflict });
 
-  // 8. 大纲
+  // 8. 大纲：根在 outline 阶段内挂大纲子实例（阶段指针与实际执行位置一致，
+  // 恢复列表展示的阶段即真实位置）
   channel.stage("outline");
   const params: NovelParams = { genre, narrativePov, audience, worldview, characters, coreConflict: conflict };
   await stateStore.update(id, { status: "gathering", params });
 
-  return finishOutlineStage(context, {
-    id, channel, stateStore, characterStore, worldviewStore, novelStore,
-    outlineStore, foreshadowStore, locationStore, params, novelName,
-  });
+  return context.runStage("outline", {}, () =>
+    finishOutlineStage(context, {
+      id, channel, stateStore, characterStore, worldviewStore, novelStore,
+      outlineStore, foreshadowStore, locationStore, params, novelName,
+    }));
 }
 
 /** 角色阶段：逐位角色一个子实例；恢复时按已完成子节点重建名单。 */

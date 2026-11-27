@@ -140,7 +140,7 @@ export async function runWorkflow<T>(
     const cancelled = cancellation.isCancelled || error instanceof UserAbortedError;
     if (!cancelled) {
       const reason = classifyFailure(error);
-      markChainFailure(store, root.id, reason);
+      markChainFailure(store, root.id, reason, error);
     }
     throw error;
   } finally {
@@ -155,7 +155,12 @@ export async function runWorkflow<T>(
   }
 }
 
-/** 把发生异常的节点与待定祖先标为该原因（同一短事务）。 */
-function markChainFailure(store: WorkflowInstanceStore, rootId: string, reason: "workflow error" | "llm error"): void {
-  store.failChain(store.collectChain(rootId), reason);
+/** 把发生异常的节点与待定祖先标为该原因（同一短事务），异常摘要随行保存供诊断。 */
+function markChainFailure(
+  store: WorkflowInstanceStore,
+  rootId: string,
+  reason: "workflow error" | "llm error",
+  error: unknown,
+): void {
+  store.failChain(store.collectChain(rootId), reason, error);
 }

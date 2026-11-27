@@ -600,3 +600,55 @@ test("交互角色入库失败：恢复补写该角色，不重问已确认的�
     deferredDirs.push(dir);
   }
 });
+
+test("世界观描述已提交后中断：恢复复用描述不重问，且根阶段指针与实际位置一致", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "novel-wv-description-"));
+  process.chdir(dir);
+  const db = openDatabase(join(dir, "test.db"));
+  const { MemoryNovelStateStore } = await import("../state/memory-store");
+  const novelStore = new NovelStore(db);
+  const options = {
+    id: "create-wv-description", store: new MemoryNovelStateStore(), novelStore,
+    characterStore: new CharacterStore(db), worldviewStore: new WorldviewStore(db),
+    outlineStore: new OutlineStore(db), foreshadowStore: new ForeshadowStore(db), locationStore: new LocationStore(db),
+  };
+  objectScript = [
+    { options: [{ label: "青年", description: "成长" }] },
+    { origin: "垄断", impact: "压迫", idealResolution: "自由" },
+  ];
+  // 描述提交后、世界观收集阶段中断
+  textScript = [];
+  let runId = "";
+  try {
+    await expect(createNovel({
+      ...options, onRun: (run: { id: string }) => { runId = run.id; },
+      channel: new FakeChannel([
+        "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆，灵脉断绝的世界",
+      ]),
+    })).rejects.toThrow("textScript 脚本耗尽");
+    // 世界观描述已作为子实例的 description 阶段产物持久化
+    const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+    const instances = new WorkflowInstanceStore(db);
+    const wvChild = instances.listChildren(runId).find((c) => c.kind === "worldview")!;
+    expect((wvChild.result as Record<string, unknown>).description).toBe("九州大陆，灵脉断绝的世界");
+
+    // 恢复：不再出现世界观描述提问（交互从角色描述开始）
+    textScript = [
+      [[{ tool: "submit_worldview", args: worldviewFixture }]],
+      [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
+      [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] } }]],
+    ];
+    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", 5, 1, true]);
+    const state = await createNovel({ ...options, resumeRunId: runId, channel });
+    expect(state.status).toBe("outlined");
+    expect(channel.calls.some((call) => call.prompt.includes("世界观构想"))).toBe(false);
+    // 根阶段指针与实际执行位置一致（大纲子实例挂在 outline 阶段下）
+    const root = instances.require(runId);
+    expect(root.stage).toBe("outline");
+    expect(instances.listChildren(runId).find((c) => c.kind === "outline")?.parentStage).toBe("outline");
+  } finally {
+    db.close();
+    process.chdir(originalCwd);
+    deferredDirs.push(dir);
+  }
+});

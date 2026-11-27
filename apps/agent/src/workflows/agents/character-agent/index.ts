@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext } from "../../../agents/workflow-context";
+import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { characterSchema, type Character } from "@novel/shared";
@@ -227,7 +227,7 @@ export async function createCharacter(
   });
 
   if (!submitted) {
-    throw new Error(
+    throw new ReactTerminalError(
       `角色 Agent 未能在 ${result.stepCount} 步内完成角色卡（缺失：${missingRequiredFields(record).join("、") || "未知"}）。最后输出：\n${result.text}`,
     );
   }

@@ -1,6 +1,6 @@
 import { tool } from "ai";
 import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext } from "../../../agents/workflow-context";
+import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { worldviewSchema, type Worldview } from "@novel/shared";
@@ -73,7 +73,7 @@ export async function collectWorldview(
   });
 
   if (!submitted) {
-    throw new Error(
+    throw new ReactTerminalError(
       `世界观 Agent 未能在 ${result.stepCount} 步内完成收集。最后输出：\n${result.text}`,
     );
   }

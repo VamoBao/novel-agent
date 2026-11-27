@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { runReactAgent } from "../../../agents/react";
+import { ReactTerminalError } from "../../../agents/workflow-context";
 import type { UiChannel } from "../../../ui/channel";
 import {
   characterSchema,
@@ -158,7 +159,7 @@ export async function autoCreateCharacters(
   });
 
   if (savedNames.size < pendingNames.size) {
-    throw new Error(
+    throw new ReactTerminalError(
       `角色自动创建 Agent 未能完成全部 ${pendingNames.size} 个新增角色的入库（已完成：${[...savedNames].join("、") || "无"}）。最后输出：\n${result.text}`,
     );
   }

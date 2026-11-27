@@ -280,6 +280,19 @@ export function currentWorkflowContext(): WorkflowContext | undefined {
 }
 
 /**
+ * ReAct 循环未达成终态的专用错误：模型在步数预算内没交出合法终态结果。
+ *
+ * 归为 llm error（模型侧问题）而非 workflow error（程序侧问题），
+ * 与设计文档的状态机分类一致。
+ */
+export class ReactTerminalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReactTerminalError";
+  }
+}
+
+/**
  * 错误分类：在模型调用边界识别 llm error，在工具与代码边界识别 workflow error。
  *
  * 判定顺序（与设计文档一致）：先识别本会话主动取消（不写 failure），
@@ -287,6 +300,7 @@ export function currentWorkflowContext(): WorkflowContext | undefined {
  */
 export function classifyFailure(error: unknown): WorkflowFailureReason {
   if (error instanceof UserAbortedError) throw error;
+  if (error instanceof ReactTerminalError) return "llm error";
   if (isLlmError(error)) return "llm error";
   return "workflow error";
 }

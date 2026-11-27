@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext } from "../../../agents/workflow-context";
+import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
 import type { UiChannel } from "../../../ui/channel";
 import { getDefaultCharacterStore, type CharacterStore } from "../../../state/character-store";
 import { getDefaultLocationStore, type LocationStore } from "../../../state/location-store";
@@ -240,7 +240,7 @@ export async function createOutline(
   });
 
   if (!saved) {
-    throw new Error(
+    throw new ReactTerminalError(
       `大纲 Agent 未能在 ${result.stepCount} 步内完成创作。最后输出：\n${result.text}`,
     );
   }

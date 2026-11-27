@@ -2,7 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ChapterNewForeshadow } from "@novel/shared";
 import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext } from "../../../agents/workflow-context";
+import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
 import type { UiChannel } from "../../../ui/channel";
 import { validateChapterForeshadowPlan, type ChapterPlanSubmission, type PlanChaptersInput } from "./index";
 
@@ -91,6 +91,6 @@ export async function refineForeshadowRecoveries(
     // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
     // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
   });
-  if (!saved) throw new Error(`伏笔回收细化未能完成，保留原确认产物等待恢复。最后输出：${result.text}`);
+  if (!saved) throw new ReactTerminalError(`伏笔回收细化未能完成，保留原确认产物等待恢复。最后输出：${result.text}`);
   return saved;
 }

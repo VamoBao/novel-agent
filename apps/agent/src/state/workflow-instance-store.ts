@@ -116,9 +116,17 @@ function decodePayload(json: string | null): unknown {
   return JSON.parse(json) as unknown;
 }
 
+/** 失败时的可展示摘要：只留错误类型与消息（截断），不含堆栈与敏感载荷。 */
+function summarizeError(error: unknown): { message: string; at: string } | undefined {
+  if (error === undefined) return undefined;
+  const message = error instanceof Error
+    ? `${error.name}: ${error.message}`
+    : String(error);
+  return { message: message.slice(0, 600), at: new Date().toISOString() };
+}
+
 /** 进程存活判定：EPERM 等无法证明死亡时保守保留锁。 */
-function isAlive(pid: number): boolean {
-  try {
+function isAlive(pid: number): boolean {  try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
@@ -512,11 +520,14 @@ export class WorkflowInstanceStore {
       const now = new Date().toISOString();
       for (const instance of this.collectChain(root.id)) {
         if (instance.status !== "failure") continue;
+        // 重试即清掉上一次失败的异常摘要（诊断信息不跨尝试残留）
+        const results = { ...((instance.result ?? {}) as Record<string, unknown>) };
+        delete results.__error;
         this.db.prepare(`UPDATE workflow_instances
           SET status = 'pending', reason = NULL, attempt = attempt + 1,
-              messages = '[]', revision = revision + 1, updated_at = ?
+              result = ?, messages = '[]', revision = revision + 1, updated_at = ?
           WHERE id = ?`)
-          .run(now, instance.id);
+          .run(encodeJson(results), now, instance.id);
       }
       this.db.prepare(`UPDATE workflow_instances
         SET owner_pid = NULL, owner_token = NULL, revision = revision + 1, updated_at = ?
@@ -546,14 +557,18 @@ export class WorkflowInstanceStore {
   failChain(chain: WorkflowInstance[], reason: WorkflowFailureReason, error?: unknown): void {
     this.db.transaction(() => {
       const now = new Date().toISOString();
+      // 原始异常的可展示摘要写进 result.__error（reason 保持枚举，列表只暴露枚举）；
+      // 重试时随 retryRoot 清除，避免旧失败信息残留
+      const detail = summarizeError(error);
       for (const instance of chain) {
         if (instance.status === "complete") continue;
+        const results = { ...((instance.result ?? {}) as Record<string, unknown>) };
+        if (detail !== undefined) results.__error = detail;
         this.db.prepare(`UPDATE workflow_instances
-          SET status = 'failure', reason = ?, revision = revision + 1, updated_at = ?
+          SET status = 'failure', reason = ?, result = ?, revision = revision + 1, updated_at = ?
           WHERE id = ? AND status != 'complete'`)
-          .run(reason, now, instance.id);
+          .run(reason, encodeJson(results), now, instance.id);
       }
-      void error;
     }).immediate();
   }
 

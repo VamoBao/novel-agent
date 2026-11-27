@@ -283,3 +283,37 @@ describe("运行实例契约", () => {
     expect(store.collectChain(root.id)).toHaveLength(5);
   });
 });
+
+describe("失败链异常摘要", () => {
+  test("failChain 把原始异常摘要写入 result.__error，重试后清除", () => {
+    const { store, novelId } = fixture();
+    const root = store.createRoot({ kind: "create", novelId });
+    store.acquireRoot(root.id);
+    const worldview = store.findOrCreateChild({
+      parent: root, parentStage: "worldview", callKey: "worldview", kind: "worldview",
+    });
+    const child = store.findOrCreateChild({
+      parent: worldview, parentStage: "collect", callKey: "loop", kind: "react-loop",
+    });
+    store.failChain([root, child], "workflow error", new Error("模拟：SQLITE_IOERR"));
+    void worldview;
+    const failed = store.require(root.id);
+    expect(failed.status).toBe("failure");
+    expect(failed.reason).toBe("workflow error");
+    expect((failed.result as { __error?: { message: string } }).__error?.message)
+      .toContain("模拟：SQLITE_IOERR");
+    expect((store.require(child.id).result as { __error?: { message: string } }).__error?.message)
+      .toContain("模拟：SQLITE_IOERR");
+
+    // 重试只翻转状态，失败摘要不残留
+    store.retryRoot(root.id);
+    expect(store.require(root.id).status).toBe("pending");
+    expect((store.require(root.id).result as { __error?: unknown }).__error).toBeUndefined();
+  });
+
+  test("未达终态归为 llm error，程序错误归为 workflow error", async () => {
+    const { classifyFailure, ReactTerminalError } = await import("../agents/workflow-context");
+    expect(classifyFailure(new ReactTerminalError("世界观的终态没交出来"))).toBe("llm error");
+    expect(classifyFailure(new Error("数据库写失败"))).toBe("workflow error");
+  });
+});
