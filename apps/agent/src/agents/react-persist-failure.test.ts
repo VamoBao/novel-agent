@@ -18,10 +18,13 @@ import { runReactAgent } from "./react";
 
 const dirs: string[] = [];
 const connections: Database[] = [];
-afterEach(() => {
+afterEach(async () => {
   for (const db of connections.splice(0)) db.close();
   for (const dir of dirs.splice(0)) {
-    try { rmSync(dir, { recursive: true, force: true }); } catch { /* Windows EBUSY：句柄待 GC */ }
+    for (let attempt = 1; ; attempt += 1) {
+      try { rmSync(dir, { recursive: true, force: true }); break; }
+      catch (error) { if (attempt >= 5) throw error; Bun.gc(true); await Bun.sleep(20); }
+    }
   }
 });
 

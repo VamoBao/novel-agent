@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
+import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
+import { acceptedLoopResult, runLoop } from "../loop-runner";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { characterSchema, type Character } from "@novel/shared";
@@ -127,9 +127,9 @@ export async function createCharacter(
   existingCharacters: readonly Character[] = [],
   channel: UiChannel,
 ): Promise<Character> {
-  const context = currentWorkflowContext();
-  const accepted = context?.acceptedResult<Character>();
+  const accepted = acceptedLoopResult<Character>();
   if (accepted) return accepted;
+  let session: ReactLoopSession | undefined;
 
   const record: Partial<Record<CharacterField, string>> = {};
   let submitted: Character | undefined;
@@ -195,7 +195,7 @@ export async function createCharacter(
       if (confirmed) {
         submitted = assembled;
         // 整卡最终确认成功后立即写接纳凭据：断电恢复不必让用户再确认一遍
-        context?.acceptResult(assembled);
+        session?.acceptResult(assembled);
         return { ok: true as const };
       }
       const feedback = await channel.askText("请说明需要补充或调整的内容> ");
@@ -207,7 +207,7 @@ export async function createCharacter(
     },
   });
 
-  const result = await runReactAgent({
+  const result = await runLoop({
     activity: { channel, name: "角色 Agent", input: initialDescription },
     system: SYSTEM_PROMPT,
     prompt: `${existingLine}用户对新角色的初始描述：\n${initialDescription}`,
@@ -222,9 +222,7 @@ export async function createCharacter(
     isDone: () => submitted !== undefined,
     continuationHint:
       "若所有必填字段均已确认保存，请立即调用 submit_character 工具提交角色卡；否则继续用 ask_user / save_field 补全，不要只输出文本。",
-    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
-    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
-  });
+  }, (loop) => { session = loop; });
 
   if (!submitted) {
     throw new ReactTerminalError(

@@ -13,7 +13,7 @@
   - [x] F9 根进入大纲阶段（大纲子实例挂在根的 `outline` 阶段下）
   - [x] F11 失败链记录异常摘要（`result.__error`，重试清除）；未达终态经 `ReactTerminalError` 归为 `llm error`
   - [x] F12 世界观初始描述持久化（`worldview` 子实例的 `description` / `persist` 阶段）
-  - [ ] F7 react-loop 子实例与消息续跑（用户确认按设计实现：仅当提示词未变时续跑）
+  - [x] F7 react-loop 子实例与消息续跑（循环实例承载消息与接纳凭据；提示词未变才续跑，变了换新上下文；未交终态的循环行复位重跑）
   - [ ] F6 CLI 接入统一取消
   - [ ] F8 SIGTERM 优雅收尾并识别取消错误
   - [ ] F2 润色按请求区分、种子表单持久化、结果可重发

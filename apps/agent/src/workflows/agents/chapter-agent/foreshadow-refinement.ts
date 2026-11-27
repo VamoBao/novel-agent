@@ -1,8 +1,8 @@
 import { tool } from "ai";
 import { z } from "zod";
 import type { ChapterNewForeshadow } from "@novel/shared";
-import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
+import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
+import { acceptedLoopResult, runLoop } from "../loop-runner";
 import type { UiChannel } from "../../../ui/channel";
 import { validateChapterForeshadowPlan, type ChapterPlanSubmission, type PlanChaptersInput } from "./index";
 
@@ -36,10 +36,10 @@ export async function refineForeshadowRecoveries(
 ): Promise<ChapterNewForeshadow[]> {
   const targets = pendingForeshadowRecoveries(submission.newForeshadows, input.fullOutline);
   if (targets.length === 0) return submission.newForeshadows;
-  const context = currentWorkflowContext();
   // 已接纳的细化结果先交付：恢复不重复询问
-  const accepted = context?.acceptedResult<ChapterNewForeshadow[]>();
+  const accepted = acceptedLoopResult<ChapterNewForeshadow[]>();
   if (accepted) return accepted;
+  let session: ReactLoopSession | undefined;
   let saved: ChapterNewForeshadow[] | undefined;
   const key = (index: number, actName: string) => JSON.stringify([index, actName]);
   const expected = new Set(targets.map((target) => key(target.foreshadowIndex, target.actName)));
@@ -74,12 +74,12 @@ export async function refineForeshadowRecoveries(
       });
       if (!confirmed) return { ok: false as const, feedback: await channel.askText("请说明回收章选择需要调整的地方> ") };
       saved = refined;
-      context?.acceptResult(refined);
+      session?.acceptResult(refined);
       return { ok: true as const };
     },
   });
   channel.notify("🔗 原计划留空的后续回收幕已有章节，正在补充真实回收章选择…");
-  const result = await runReactAgent({
+  const result = await runLoop({
     system: "你只负责细化已确认伏笔的回收章。章规划及伏笔其他字段已经确认，禁止重新规划、改写或虚构章节；仅为固定伏笔序号和回收幕从已有真实章节中选择回收章，严格晚于登场章。参考既有剧情判断，完整覆盖指定清单后调用 save_foreshadow_recoveries，并根据用户反馈修订选择。",
     prompt: [`小说：${input.novelTitle}；原规划幕：${input.actName}`,
       `已确认的原章节规划及伏笔（只读）：\n${JSON.stringify(submission, null, 2)}`,
@@ -88,9 +88,7 @@ export async function refineForeshadowRecoveries(
     tools: { save_foreshadow_recoveries: saveRecoveries }, maxSteps: 8,
     isDone: () => saved !== undefined,
     continuationHint: "请调用 save_foreshadow_recoveries 完整提交固定清单的真实回收章选择，不得重写原规划。",
-    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
-    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
-  });
+  }, (loop) => { session = loop; });
   if (!saved) throw new ReactTerminalError(`伏笔回收细化未能完成，保留原确认产物等待恢复。最后输出：${result.text}`);
   return saved;
 }

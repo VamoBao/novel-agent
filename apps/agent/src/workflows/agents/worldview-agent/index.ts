@@ -1,6 +1,7 @@
 import { tool } from "ai";
-import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
+
+import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
+import { acceptedLoopResult, runLoop } from "../loop-runner";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { worldviewSchema, type Worldview } from "@novel/shared";
@@ -39,11 +40,12 @@ export async function collectWorldview(
   initialDescription: string,
   channel: UiChannel,
 ): Promise<Worldview> {
-  const context = currentWorkflowContext();
-  const accepted = context?.acceptedResult<Worldview>();
+  // 已接纳的提交先交付：恢复时连工具与 prompt 都不必构造
+  const accepted = acceptedLoopResult<Worldview>();
   if (accepted) return accepted;
 
   let submitted: Worldview | undefined;
+  let session: ReactLoopSession | undefined;
 
   const submitWorldview = tool({
     description:
@@ -52,15 +54,16 @@ export async function collectWorldview(
     execute: async (worldview) => {
       submitted = worldview;
       // 接纳凭据先于后续 SDK step 落库：断电后恢复可直接交付
-      context?.acceptResult(worldview);
+      session?.acceptResult(worldview);
       return "世界观已提交";
     },
   });
 
-  const result = await runReactAgent({
+  const prompt = `用户提供的初始世界观描述如下：\n${initialDescription}`;
+  const result = await runLoop({
     activity: { channel, name: "世界观 Agent", input: initialDescription },
     system: SYSTEM_PROMPT,
-    prompt: `用户提供的初始世界观描述如下：\n${initialDescription}`,
+    prompt,
     tools: {
       ask_user: createAskUserTool("世界观Agent", channel),
       submit_worldview: submitWorldview,
@@ -68,9 +71,7 @@ export async function collectWorldview(
     stopTool: SUBMIT_TOOL,
     maxSteps: 16,
     isDone: () => submitted !== undefined,
-    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
-    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
-  });
+  }, (loop) => { session = loop; });
 
   if (!submitted) {
     throw new ReactTerminalError(

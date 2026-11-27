@@ -10,9 +10,17 @@ import { WorkflowInstanceStore } from "./workflow-instance-store";
 
 const dirs: string[] = [];
 const connections: Database[] = [];
-afterEach(() => {
-  for (const db of connections.splice(0)) db.close();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  // 关闭后不留本地引用，GC 才能回收 SQLite 句柄（Windows 上可避免临时目录 EBUSY）
+  const closing = connections.splice(0);
+  for (const db of closing) db.close();
+  closing.length = 0;
+  for (const dir of dirs.splice(0)) {
+    for (let attempt = 1; ; attempt += 1) {
+      try { rmSync(dir, { recursive: true, force: true }); break; }
+      catch (error) { if (attempt >= 5) throw error; Bun.gc(true); await Bun.sleep(20); }
+    }
+  }
 });
 
 function fixture(): { db: Database; novelId: string; store: WorkflowInstanceStore } {

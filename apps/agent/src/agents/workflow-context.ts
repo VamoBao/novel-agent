@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ModelMessage } from "ai";
+import { runReactAgent, type ReactAgentOptions, type ReactAgentResult } from "./react";
 import {
   type Stage,
   type WorkflowFailureReason,
@@ -177,9 +178,66 @@ export class WorkflowContext {
     }).immediate();
   }
 
+  /**
+   * 运行一次 ReAct 循环，作为本节点的 `react-loop` 子实例。
+   *
+   * 设计语义：每次逻辑模型调用一个独立实例，消息（原生 ModelMessage[]）与
+   * 接纳凭据都落在该行；恢复时**仅当提示词未变**才从已保存消息续跑，
+   * 否则换新上下文重跑——依赖最新库状态的循环（待绑伏笔清单、已建章等）
+   * 不能在旧清单上续跑。
+   *
+   * `callKey` 约定为 `react-loop`（一个业务阶段至多一次循环）。
+   */
+  async runReactLoop(
+    options: Omit<ReactAgentOptions, "resumeMessages" | "loop">,
+    accept: (session: ReactLoopSession) => void,
+  ): Promise<ReactAgentResult> {
+    const callKey = "react-loop";
+    const existing = this.store.findChild(this.id, this.current.stage, callKey);
+    const priorAccepted = (existing?.result as { __accepted?: unknown } | undefined)?.__accepted;
+    // 已达终态且已接纳：直接交回结果，模型调用为零
+    if (existing?.status === "complete" && priorAccepted !== undefined) {
+      return (existing.result as { delivery: ReactAgentResult }).delivery;
+    }
+    // 上次未交终态（complete 但没有接纳凭据）：保留该行作为续跑起点，复位为 pending 继续跑；
+    // 若直接保留 complete，runChild 会返回未达终态的旧结果——看起来「恢复成功」却拿不到结果
+    if (existing?.status === "complete") {
+      this.store.db.prepare(`UPDATE workflow_instances
+        SET status = 'pending', reason = NULL, revision = revision + 1, updated_at = ?
+        WHERE id = ?`).run(new Date().toISOString(), existing.id);
+    } else if (existing && existing.status !== "pending") {
+      // 失败行无法续跑（可能坏在半步消息上）：删掉重跑
+      this.store.db.prepare("DELETE FROM workflow_instances WHERE id = ?").run(existing.id);
+    }
+    return this.runChild(
+      { callKey, kind: "react-loop" },
+      async () => {
+        const session = new ReactLoopSession(this, callKey);
+        accept(session);
+        const resumeMessages = session.resumableMessages(options.prompt);
+        return runReactAgent({
+          ...options,
+          ...(resumeMessages === undefined ? {} : { resumeMessages }),
+          loop: session,
+        });
+      },
+    );
+  }
+
+  /** 本节点上已存在的循环会话（不创建子实例）。 */
+  loopSession(callKey = "react-loop"): ReactLoopSession | undefined {
+    const existing = this.store.findChild(this.id, this.current.stage, callKey);
+    return existing ? new ReactLoopSession(this, callKey) : undefined;
+  }
+
   /** 本实例的写凭据：id 指向自身行，token 用于校验根持有权。 */
   get writeToken(): InstanceToken {
     return { id: this.id, token: this.token.token };
+  }
+
+  /** 当前阶段（子节点按此定位调用位置）。 */
+  stageOf(): string {
+    return this.current.stage;
   }
 
   /**
@@ -265,6 +323,70 @@ export class WorkflowContext {
 export interface WorkflowChannelLike {
   notify(text: string): void;
   stage(stage: Stage): void;
+}
+/**
+ * 一次 ReAct 循环的会话视图（`react-loop` 子实例）。
+ *
+ * 负责回答两个问题，供业务 Agent 决定「续跑还是新跑」：
+ * - 已保存的历史属于哪一次提示词（指纹不同说明输入已变，必须新跑）；
+ * - 已保存的消息里是否已有可交付的接纳结果。
+ *
+ * 消息与接纳凭据都写在循环自己的实例行上；业务节点行只保存阶段产物。
+ */
+export class ReactLoopSession {
+  readonly callKey: string;
+
+  constructor(
+    private readonly host: WorkflowContext,
+    callKey: string,
+  ) {
+    this.callKey = callKey;
+  }
+
+  /** 循环实例自身（未创建时返回 undefined）。 */
+  private loopInstance(): WorkflowInstance | undefined {
+    return this.host.store.findChild(this.host.id, this.host.stageOf(), this.callKey);
+  }
+
+  /**
+   * 可续跑的历史消息：仅当已保存历史属于同一提示词且非空时返回。
+   * `fingerprint` 由调用方按「system + 初始 prompt」派生（如首条 user 消息文本）。
+   */
+  resumableMessages(currentPrompt: string): ModelMessage[] | undefined {
+    const loop = this.loopInstance();
+    if (!loop || loop.messages.length === 0) return undefined;
+    const first = loop.messages[0];
+    const savedPrompt = typeof first?.content === "string"
+      ? first.content
+      : Array.isArray(first?.content)
+        ? first.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+        : "";
+    if (savedPrompt !== currentPrompt) return undefined;
+    return loop.messages;
+  }
+
+  /** 已保存的接纳结果（消息里没有完整 tool-result 时的交付凭据）。 */
+  acceptedResult<T>(): T | undefined {
+    const loop = this.loopInstance();
+    const results = (loop?.result ?? {}) as Record<string, unknown>;
+    return results.__accepted as T | undefined;
+  }
+
+  /** 写入接纳凭据（独立提交，先于后续 SDK step）。 */
+  acceptResult<T>(value: T): void {
+    const loop = this.loopInstance();
+    if (!loop) return;
+    const results = { ...((loop.result ?? {}) as Record<string, unknown>) };
+    results.__accepted = value;
+    this.host.store.update({ id: loop.id, token: this.host.writeToken.token }, { result: results });
+  }
+
+  /** 逐 step 把已发送消息写入循环实例。 */
+  saveMessages(system: string | null, messages: ModelMessage[]): void {
+    const loop = this.loopInstance();
+    if (!loop) return;
+    this.host.store.update({ id: loop.id, token: this.host.writeToken.token }, { system, messages });
+  }
 }
 
 const contextStorage = new AsyncLocalStorage<WorkflowContext>();

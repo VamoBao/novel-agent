@@ -8,7 +8,7 @@ import {
 import { model } from "../providers/agent-model";
 import { currentAbortSignal, currentCancellation } from "./cancellation";
 import { AgentActivity, type AgentActivityOptions } from "./activity";
-import { currentWorkflowContext } from "./workflow-context";
+import { currentWorkflowContext, type ReactLoopSession } from "./workflow-context";
 
 export interface ReactAgentOptions {
   activity?: AgentActivityOptions;
@@ -34,6 +34,11 @@ export interface ReactAgentOptions {
    * 不重新拼装初始 prompt——已完成的工具结果不会重复产生副作用。
    */
   resumeMessages?: ModelMessage[];
+  /**
+   * 循环实例会话（分层恢复）：提供时消息与接纳凭据写入该 react-loop 子实例，
+   * 而不是当前业务节点行；不提供时写当前运行上下文（脚本 / 单测直调则纯内存）。
+   */
+  loop?: ReactLoopSession;
 }
 
 export interface ReactAgentResult {
@@ -92,13 +97,14 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
   const activity = options.activity ? new AgentActivity(options.activity) : undefined;
   const observedTools = activity?.observeTools(tools) ?? tools;
 
-  /** 写入当前运行实例；失败记首个异常并中止本次模型请求。 */
+  /** 写入运行断点：优先写循环实例（react-loop），否则写当前节点行。 */
   const persist = (toSave: ModelMessage[]): void => {
     // 先更新内存态：没有运行上下文（脚本 / 单测直调）时续跑仍须带上上一轮回复
     persistedMessages = toSave;
-    if (!context || persistenceError !== undefined) return;
+    const sink = options.loop ?? context;
+    if (!sink || persistenceError !== undefined) return;
     try {
-      context.saveMessages(system, toSave);
+      sink.saveMessages(system, toSave);
     } catch (error) {
       if (persistenceError === undefined) persistenceError = error;
       abort.abort(error);
@@ -150,8 +156,9 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
       });
       if (responseMessages.length === 0) {
         persistedMessages = [...initialMessages, ...(result.response?.messages ?? [])];
-        if (context && persistenceError === undefined) {
-          try { context.saveMessages(system, persistedMessages); } catch { /* 已记录 */ }
+        const sink = options.loop ?? context;
+        if (sink && persistenceError === undefined) {
+          try { sink.saveMessages(system, persistedMessages); } catch { /* 已记录 */ }
         }
       }
 

@@ -1,6 +1,6 @@
 import { tool } from "ai";
-import { runReactAgent } from "../../../agents/react";
 import { ReactTerminalError } from "../../../agents/workflow-context";
+import { runLoop } from "../loop-runner";
 import type { UiChannel } from "../../../ui/channel";
 import {
   characterSchema,
@@ -137,7 +137,7 @@ export async function autoCreateCharacters(
     },
   });
 
-  const result = await runReactAgent({
+  const result = await runLoop({
     activity: { channel, name: "角色补全 Agent", input: newCharacters.map((c) => `${c.name}：${c.role}`).join("\n") },
     system: SYSTEM_PROMPT,
     prompt: [
@@ -156,7 +156,7 @@ export async function autoCreateCharacters(
     isDone: () => savedNames.size >= pendingNames.size,
     continuationHint: "还有清单角色未入库，请继续为它们填写角色卡并调用 save_character，不要只输出文本。",
     // 未接纳的重跑使用新上下文：已入库的卡按库 diff 补齐，不重复创建
-  });
+  }, () => {});
 
   if (savedNames.size < pendingNames.size) {
     throw new ReactTerminalError(

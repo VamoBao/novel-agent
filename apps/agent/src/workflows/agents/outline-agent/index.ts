@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { runReactAgent } from "../../../agents/react";
-import { currentWorkflowContext, ReactTerminalError } from "../../../agents/workflow-context";
+import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
+import { acceptedLoopResult, runLoop } from "../loop-runner";
 import type { UiChannel } from "../../../ui/channel";
 import { getDefaultCharacterStore, type CharacterStore } from "../../../state/character-store";
 import { getDefaultLocationStore, type LocationStore } from "../../../state/location-store";
@@ -152,10 +152,10 @@ export async function createOutline(
   const { novelTitle, actCount, partCount, novelId } = options;
   const characterStore = options.characterStore ?? getDefaultCharacterStore();
   const locationStore = options.locationStore ?? getDefaultLocationStore();
-  const context = currentWorkflowContext();
   // 已接纳的方案先交付：恢复时不为已确认的大纲再问一遍
-  const accepted = context?.acceptedResult<OutlineSubmission>();
+  const accepted = acceptedLoopResult<OutlineSubmission>();
   if (accepted) return accepted;
+  let session: ReactLoopSession | undefined;
   let saved: OutlineSubmission | undefined;
 
   /** 角色库查询工具：返回库内全部角色名与叙事定位，供模型比对出「新增角色」 */
@@ -199,7 +199,7 @@ export async function createOutline(
       if (confirmed) {
         saved = { outline, newCharacters, newForeshadows, newLocations };
         // 接纳凭据立即落库：确认后断电也能直接进入建树，不重复确认
-        context?.acceptResult(saved);
+        session?.acceptResult(saved);
         return { ok: true as const };
       }
       const feedback = await channel.askText("请说明大纲需要调整的地方> ");
@@ -211,7 +211,7 @@ export async function createOutline(
     },
   });
 
-  const result = await runReactAgent({
+  const result = await runLoop({
     activity: { channel, name: "大纲 Agent", input: `根据已确认的世界观、角色与创作条件生成 ${partCount} 部、${actCount} 幕大纲。` },
     system: SYSTEM_PROMPT,
     prompt: [
@@ -235,9 +235,7 @@ export async function createOutline(
     maxSteps: 12,
     isDone: () => saved !== undefined,
     continuationHint: "请立即调用 save_outline 工具保存大纲（参数为完整大纲与 newCharacters / newForeshadows / newLocations 清单），不要只输出文本。",
-    // 消息续跑只在「已有接纳凭据」时启用：那时只需要把已接纳的结果交付出去，
-    // 不必重走对话；未接纳的重跑必须使用新上下文（待绑清单与全书幕章可能已变）
-  });
+  }, (loop) => { session = loop; });
 
   if (!saved) {
     throw new ReactTerminalError(
