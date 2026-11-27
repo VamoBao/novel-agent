@@ -289,14 +289,62 @@ async function runCharacterStage(
   options: { id: string; channel: UiChannel; characterStore: CharacterStore },
 ): Promise<Character[]> {
   const { id, channel, characterStore } = options;
-  // 已完成角色取自已提交的子节点（交付值在 delivery 键；恢复不重复询问已确认的卡）
-  const done = context.store
+  // 已完成角色取自已提交的子节点（交付值在 delivery 键；恢复不重复询问已确认的卡）。
+  // 交付值是 { character, id }：入库与阶段结果同事务，完成即代表角色已在库中。
+  const children = context.store
     .listChildren(context.id)
-    .filter((child) => child.parentStage === "character" && child.kind === "character" && child.status === "complete")
+    .filter((child) => child.parentStage === "character" && child.kind === "character")
     .sort((a, b) => (a.callKey ?? "").localeCompare(b.callKey ?? ""));
-  const characters: Character[] = done.map(
-    (child) => (child.result as { delivery: Character }).delivery,
-  );
+  const deliveryOf = (child: (typeof children)[number]): { character: Character; id: string } | undefined => {
+    const delivery = (child.result as { delivery?: { character?: Character; id?: string } | Character }).delivery;
+    if (delivery === undefined) return undefined;
+    return "character" in delivery
+      ? (delivery as { character: Character; id: string })
+      : { character: delivery as Character, id: "" };
+  };
+  const characters: Character[] = children
+    .filter((child) => child.status === "complete")
+    .map((child) => deliveryOf(child)!.character);
+  // 已确认但入库未提交的槽位（子实例 pending、build_card 产物已在）：并入名单补走 persist，
+  // 不再重问该角色的描述与逐字段确认
+  const resumableSlot = children.find((child) => {
+    if (child.status !== "pending") return false;
+    const stages = (child.result ?? {}) as Record<string, unknown>;
+    return stages.build_card !== undefined && stages.persist === undefined;
+  });
+
+  /** 补走已确认角色的入库（不重新询问卡内容）。 */
+  const ensurePersisted = async (
+    callKey: string,
+    description: string | null,
+  ): Promise<Character> => {
+    const record = await context.runChild(
+      { callKey, kind: "character" },
+      async (child) => {
+        // 整卡确认结果先作为 build_card 阶段产物提交（对话草稿不重来）；
+        // 入库单独走 persist 阶段并与阶段结果同事务——库内已有同名卡时不再重复写入。
+        // description 为 null 表示复用已提交的 build_card 产物（恢复补写路径）。
+        const character = await child.runStage("build_card", {}, () =>
+          createCharacter(description ?? "", characters, channel));
+        return child.runStageTx("persist", {}, () => {
+          const existing = characterStore.listCharacters(id)
+            .find((row) => row.character.basicInfo.name.trim() === character.basicInfo.name.trim());
+          const saved = existing ?? characterStore.addCharacter(id, character);
+          return { character, id: saved.id };
+        });
+      },
+    );
+    characters.push(record.character);
+    channel.notify(
+      `\n✅ 角色已确认并入库：${record.character.basicInfo.name}（${record.character.core.narrativeRole}）`,
+    );
+    return record.character;
+  };
+
+  // 恢复时先补写「已确认但入库未提交」的槽位（不重问描述与逐字段确认）
+  if (resumableSlot) {
+    await ensurePersisted(resumableSlot.callKey ?? "c0", null);
+  }
 
   for (;;) {
     const hasProtagonist = characters.some((c) => c.core.narrativeRole.includes("主角"));
@@ -319,16 +367,7 @@ async function runCharacterStage(
     if (description === null) break;
 
     channel.notify("\n🧙 角色 Agent 启动（逐字段确认角色卡）…");
-    const character = await context.runChild(
-      { callKey: `c${index}`, kind: "character" },
-      (child) => child.runStage("build_card", {}, () =>
-        createCharacter(description, characters, channel)),
-    );
-    characters.push(character);
-    characterStore.addCharacter(id, character);
-    channel.notify(
-      `\n✅ 角色已确认并入库：${character.basicInfo.name}（${character.core.narrativeRole}）`,
-    );
+    await ensurePersisted(`c${index}`, description);
   }
   return characters;
 }

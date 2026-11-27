@@ -539,3 +539,64 @@ test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一
     deferredDirs.push(dir);
   }
 });
+
+test("交互角色入库失败：恢复补写该角色，不重问已确认的卡", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "novel-create-char-persist-"));
+  process.chdir(dir);
+  const db = openDatabase(join(dir, "test.db"));
+  const { MemoryNovelStateStore } = await import("../state/memory-store");
+  const characterStore = new CharacterStore(db);
+  const options = {
+    id: "create-char-persist", store: new MemoryNovelStateStore(), novelStore: new NovelStore(db),
+    characterStore, worldviewStore: new WorldviewStore(db),
+    outlineStore: new OutlineStore(db), foreshadowStore: new ForeshadowStore(db), locationStore: new LocationStore(db),
+  };
+  objectScript = [
+    { options: [{ label: "青年", description: "成长" }] },
+    { origin: "垄断", impact: "压迫", idealResolution: "自由" },
+  ];
+  textScript = [
+    [[{ tool: "submit_worldview", args: worldviewFixture }]],
+    [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
+    [[{ tool: "模拟中断", args: {} }]],
+  ];
+  // 角色卡已整卡确认、写库时抛错：persist 阶段结果与入库同事务，均未提交
+  const addCharacter = characterStore.addCharacter.bind(characterStore);
+  let failed = false;
+  characterStore.addCharacter = (...args: Parameters<typeof addCharacter>) => {
+    if (!failed) {
+      failed = true;
+      throw new Error("模拟：角色入库失败");
+    }
+    return addCharacter(...args);
+  };
+  let runId = "";
+  try {
+    await expect(createNovel({
+      ...options, onRun: (run: { id: string }) => { runId = run.id; },
+      channel: new FakeChannel([
+        "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆", "林恒",
+        ...characterFields.map(() => true), true,
+      ]),
+    })).rejects.toThrow("模拟：角色入库失败");
+    expect(characterStore.listCharacters(options.id)).toHaveLength(0);
+
+    // 恢复：已确认的角色卡不再询问（零交互），persist 补写入库后继续收集下一位
+    characterStore.addCharacter = addCharacter;
+    textScript = [
+      [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] } }]],
+    ];
+    const channel = new FakeChannel(["", "垄断灵脉", 5, 1, true]);
+    const state = await createNovel({ ...options, resumeRunId: runId, channel });
+    expect(state.status).toBe("outlined");
+    expect(characterStore.listCharacters(options.id).map((c) => c.character.basicInfo.name)).toEqual(["林恒"]);
+    // 已确认角色的问答不再出现：交互只剩「下一位角色」的空回车、冲突描述与幕数表单
+    expect(channel.calls.map((call) => call.method)).toEqual([
+      "askText", "askText", "askInt", "askInt", "askConfirm",
+    ]);
+  } finally {
+    db.close();
+    process.chdir(originalCwd);
+    deferredDirs.push(dir);
+  }
+});
