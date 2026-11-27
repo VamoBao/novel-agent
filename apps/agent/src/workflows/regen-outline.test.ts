@@ -361,3 +361,92 @@ test("旧重生成任务中断后其他流程已更新版本：恢复拒绝写�
   expect(world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true }).map((n) => n.id)).toEqual(newest.map((n) => n.id));
   expect(world.characterStore.listCharacters(NOVEL_ID)).toHaveLength(1);
 });
+
+test("换版事务内回填失败：换版整体回滚，恢复只升一版并补完收尾", async () => {
+  const world = await seed();
+  const fixture = newOutlineFixture(1, 3, "新版", [{ name: "萧无咎", role: "反派" }], [{
+    surfaceAction: "新版本线索", hiddenTruth: "隐藏真相", attentionLevel: 4,
+    characterNames: ["林恒"], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
+  }]);
+  textScript = [[[{ tool: "save_outline", args: fixture }]]];
+  // 换版之后、novels 回填处注入失败：换版与阶段结果必须整体回滚，否则恢复会撞「大纲版本已变更」
+  const updateNovel = world.novelStore.updateNovel.bind(world.novelStore);
+  let injected = false;
+  world.novelStore.updateNovel = (...args: Parameters<typeof updateNovel>) => {
+    if (!injected) {
+      injected = true;
+      throw new Error("模拟：换版后回填 novels 失败");
+    }
+    return updateNovel(...args);
+  };
+  let runId = "";
+  const options = { ...optionsFor(world, new FakeChannel([3, 1, true])), onRun: (run: { id: string }) => { runId = run.id; } };
+  await expect(regenerateOutline(options)).rejects.toThrow("模拟：换版后回填");
+  expect(new Set(world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true }).map((n) => n.node.version))).toEqual(new Set([1]));
+  expect(world.novelStore.getNovel(NOVEL_ID)?.description).toBe("旧 logline");
+  world.novelStore.updateNovel = updateNovel;
+
+  // 恢复：已确认的方案直接复用，只升一版并补完新增角色与伏笔
+  textScript = [[[{ tool: "save_character", args: autoCard }]]];
+  const channel = new FakeChannel([]);
+  const result = await regenerateOutline({ ...options, resumeRunId: runId, channel });
+  expect(result.version).toBe(2);
+  expect(channel.calls).toEqual([]);
+  const current = world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true });
+  expect(current).toHaveLength(4);
+  expect(current.every((n) => n.node.version === 2)).toBe(true);
+  expect(world.outlineStore.listOutlineNodes(NOVEL_ID)).toHaveLength(8);
+  expect(world.novelStore.getNovel(NOVEL_ID)).toMatchObject({ description: "散修少年重夺灵脉的新版故事线", theme: "破而后立" });
+  expect(world.characterStore.listCharacters(NOVEL_ID).map((c) => c.character.basicInfo.name)).toEqual(["林恒", "萧无咎"]);
+  expect(world.foreshadowStore.listForeshadows(NOVEL_ID)).toHaveLength(1);
+});
+
+test("换版提交后入库通知失败：恢复沿用已换版结果，不重复升版", async () => {
+  const world = await seed();
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [{ name: "萧无咎", role: "反派" }]) }]]];
+  const channel = new FakeChannel([3, 1, true]);
+  const notify = channel.notify.bind(channel);
+  let injected = false;
+  channel.notify = (text: string) => {
+    notify(text);
+    if (!injected && text.includes("新版大纲已入库")) {
+      injected = true;
+      throw new Error("模拟：换版提交通知失败");
+    }
+  };
+  let runId = "";
+  await expect(regenerateOutline({ ...optionsFor(world, channel), onRun: (run: { id: string }) => { runId = run.id; } }))
+    .rejects.toThrow("模拟：换版提交通知失败");
+  expect(new Set(world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true }).map((n) => n.node.version))).toEqual(new Set([2]));
+
+  // 换版与阶段结果已一起提交：恢复直接进入后续收尾，不再换版
+  textScript = [[[{ tool: "save_character", args: autoCard }]]];
+  const resumed = new FakeChannel([]);
+  const result = await regenerateOutline({ ...optionsFor(world, resumed), resumeRunId: runId });
+  expect(result.version).toBe(2);
+  expect(resumed.calls).toEqual([]);
+  expect(world.outlineStore.listOutlineNodes(NOVEL_ID).filter((n) => n.node.version === 2)).toHaveLength(4);
+  expect(world.characterStore.listCharacters(NOVEL_ID)).toHaveLength(2);
+});
+
+test("新版伏笔入库中途失败：整组回滚，恢复后各入库一次", async () => {
+  const world = await seed();
+  const foreshadows = ["线索甲", "线索乙"].map((label) => ({
+    surfaceAction: label, hiddenTruth: `${label}真相`, attentionLevel: 4,
+    characterNames: ["林恒"], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
+  }));
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [], foreshadows) }]]];
+  const addForeshadow = world.foreshadowStore.addForeshadow.bind(world.foreshadowStore);
+  let writes = 0;
+  world.foreshadowStore.addForeshadow = (...args: Parameters<typeof addForeshadow>) => {
+    if (++writes === 2) throw new Error("模拟：第二条伏笔写入失败");
+    return addForeshadow(...args);
+  };
+  let runId = "";
+  await expect(regenerateOutline({ ...optionsFor(world, new FakeChannel([3, 1, true])), onRun: (run: { id: string }) => { runId = run.id; } }))
+    .rejects.toThrow("模拟：第二条伏笔写入失败");
+  expect(world.foreshadowStore.listForeshadows(NOVEL_ID)).toHaveLength(0);
+  world.foreshadowStore.addForeshadow = addForeshadow;
+  await regenerateOutline({ ...optionsFor(world, new FakeChannel([])), resumeRunId: runId });
+  expect(world.foreshadowStore.listForeshadows(NOVEL_ID).map((f) => f.foreshadow.surfaceAction)).toEqual(["线索甲", "线索乙"]);
+});

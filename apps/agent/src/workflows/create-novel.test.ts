@@ -109,13 +109,17 @@ const outlineFixture = {
 };
 
 let tempDir: string;
+/** 用例内临时目录：统一在 afterAll 删除（用例作用域内连接未回收时 Windows 会 EBUSY） */
+const deferredDirs: string[] = [];
 const originalCwd = process.cwd();
 let closeDb: () => void = () => {};
 
 afterAll(async () => {
   process.chdir(originalCwd);
   closeDb();
+  Bun.gc(true);
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
+  for (const dir of deferredDirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
 describe("createNovel（FakeChannel + mock LLM 集成）", () => {
@@ -467,5 +471,71 @@ test("大纲确认后建卡失败：outlined 内存态仍可补完，完成后�
     db.close();
     process.chdir(originalCwd);
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一次并补完清单", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "novel-create-tree-tx-"));
+  process.chdir(dir);
+  const db = openDatabase(join(dir, "test.db"));
+  const { MemoryNovelStateStore } = await import("../state/memory-store");
+  const novelStore = new NovelStore(db);
+  const options = {
+    id: "create-tree-tx", store: new MemoryNovelStateStore(), novelStore,
+    characterStore: new CharacterStore(db), worldviewStore: new WorldviewStore(db),
+    outlineStore: new OutlineStore(db), foreshadowStore: new ForeshadowStore(db), locationStore: new LocationStore(db),
+  };
+  objectScript = [
+    { options: [{ label: "青年", description: "成长" }] },
+    { origin: "垄断", impact: "压迫", idealResolution: "自由" },
+  ];
+  textScript = [
+    [[{ tool: "submit_worldview", args: worldviewFixture }]],
+    [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
+    [[{ tool: "save_outline", args: outlineFixture }]],
+  ];
+  // 建树之后、同一事务提交前注入一次失败：树与阶段结果必须整体回滚，
+  // 否则恢复时「当前树为空」的前置校验会拒绝，整条流程永久失败
+  const saveOutlineTree = options.outlineStore.saveOutlineTree.bind(options.outlineStore);
+  let injected = false;
+  options.outlineStore.saveOutlineTree = (...args: Parameters<typeof saveOutlineTree>) => {
+    const nodes = saveOutlineTree(...args);
+    if (!injected) {
+      injected = true;
+      throw new Error("模拟：建树后回填 novels 失败");
+    }
+    return nodes;
+  };
+  let runId = "";
+  try {
+    await expect(createNovel({
+      ...options, onRun: (run: { id: string }) => { runId = run.id; },
+      channel: new FakeChannel([
+        "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆", "林恒",
+        ...characterFields.map(() => true), true, "", "垄断灵脉", 5, 1, true,
+      ]),
+    })).rejects.toThrow("模拟：建树后回填 novels 失败");
+    expect(new OutlineStore(db).listOutlineNodes(options.id)).toHaveLength(0);
+    expect(novelStore.getNovel(options.id)?.description).toBeNull();
+    options.outlineStore.saveOutlineTree = saveOutlineTree;
+
+    // 恢复：已确认的方案直接复用，只建一次树并补完地点、角色与伏笔
+    textScript = [[[{ tool: "save_character", args: autoCard }]]];
+    const channel = new FakeChannel([]);
+    const state = await createNovel({ ...options, resumeRunId: runId, channel });
+    expect(state.status).toBe("outlined");
+    expect(channel.calls).toEqual([]);
+    expect(new OutlineStore(db).listOutlineNodes(options.id)).toHaveLength(6);
+    expect(novelStore.getNovel(options.id)).toMatchObject({
+      name: "灵脉遗孤", description: outlineFixture.logline, theme: "反抗垄断",
+    });
+    expect(new LocationStore(db).listLocations(options.id).map((l) => l.location.name)).toEqual(["青云城"]);
+    expect(new CharacterStore(db).listCharacters(options.id).map((c) => c.character.basicInfo.name)).toEqual(["林恒", "萧无咎"]);
+    expect(new ForeshadowStore(db).listForeshadows(options.id)).toHaveLength(1);
+    expect(textScript).toHaveLength(0);
+  } finally {
+    db.close();
+    process.chdir(originalCwd);
+    deferredDirs.push(dir);
   }
 });

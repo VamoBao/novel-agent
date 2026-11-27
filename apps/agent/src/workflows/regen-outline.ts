@@ -161,20 +161,15 @@ async function runRegen(
       ));
       const outline = proposal.outline;
 
-      // 换版与「记录新版 ID」同事务：核对原部集合后一次提交，恢复不重复升版
-      const treeNodes = await child.runStage("save_tree", {}, () => {
+      // 换版、novels 回填与「记录新版 ID」同一事务：核对原部集合后一次提交——
+      // 任一步失败整体回滚，恢复只升一版
+      const treeNodes = child.runStageTx("save_tree", {}, () => {
         const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
           .filter((n) => n.node.type === "part").map((n) => n.id).sort();
         if (JSON.stringify(currentPartIds) !== JSON.stringify(initialPartIds)) {
           throw new Error("大纲版本已变更，无法将旧任务保存到新版大纲");
         }
         const nodes = outlineStore.saveOutlineTreeNewVersion(novelId, outline.parts);
-        const version = nodes[0]?.node.version ?? 1;
-        const partTotal = nodes.filter((n) => n.node.type === "part").length;
-        const actTotal = nodes.filter((n) => n.node.type === "act").length;
-        channel.notify(
-          `🗂 新版大纲已入库（第 ${version} 版：${partTotal} 部 / ${actTotal} 幕）；旧大纲与已生成章节已归档为历史版本`,
-        );
         // 大纲只入库不落 JSON 产物；theme 随 logline 一并回填 novels 行
         novelStore.updateNovel(novelId, {
           description: outline.logline,
@@ -182,9 +177,14 @@ async function runRegen(
         });
         return {
           nodes: nodes.map((n) => ({ id: n.id, type: n.node.type, name: n.node.name })),
-          version, partTotal, actTotal,
+          version: nodes[0]?.node.version ?? 1,
+          partTotal: nodes.filter((n) => n.node.type === "part").length,
+          actTotal: nodes.filter((n) => n.node.type === "act").length,
         };
       });
+      channel.notify(
+        `🗂 新版大纲已入库（第 ${treeNodes.version} 版：${treeNodes.partTotal} 部 / ${treeNodes.actTotal} 幕）；旧大纲与已生成章节已归档为历史版本`,
+      );
 
       const assertCurrentTree = (): void => {
         if (treeNodes.nodes.some((n) => !outlineStore.getOutlineNode(n.id)?.node.isCurrentVersion)) {
@@ -193,8 +193,9 @@ async function runRegen(
       };
       assertCurrentTree();
 
-      // 新版地点确定性入库（置于角色自动入库之前；地点只增不改，兜底 diff 对全库地名）
-      await child.runStage("locations", {}, () => {
+      // 新版地点确定性入库（置于角色自动入库之前；地点只增不改，兜底 diff 对全库地名）。
+      // 一组确定性写与阶段推进同事务：中途失败整组回滚，恢复后重新入库不产生半批
+      child.runStageTx("locations", {}, () => {
         const existingLocations = locationStore.listLocations(novelId).map((l) => l.location);
         const pendingLocations = filterNewLocations(proposal.newLocations, existingLocations);
         if (pendingLocations.length > 0) {
@@ -230,8 +231,9 @@ async function runRegen(
       });
       assertCurrentTree();
 
-      // 新版伏笔挂接新版幕节点（角色已入库，服务角色名可解析）
-      await child.runStage("foreshadows", {}, () => {
+      // 新版伏笔挂接新版幕节点（角色已入库，服务角色名可解析）。
+      // 整组入库与阶段推进同事务：中途失败整组回滚，恢复后不重复入库
+      child.runStageTx("foreshadows", {}, () => {
         if (proposal.newForeshadows.length > 0) {
           channel.notify(`\n✨ 新版大纲安排了 ${proposal.newForeshadows.length} 处伏笔，正在入库…`);
           const actNodes = treeNodes.nodes

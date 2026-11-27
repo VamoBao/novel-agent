@@ -376,16 +376,24 @@ async function finishOutlineStage(
       ));
       channel.present({ kind: "outline", detail: "full", outline: proposal.outline });
 
-      const treeNodes = await child.runStage("save_tree", {}, () => {
+      // 首次建树、novels 回填与「记录节点 ID」同一事务：先核对当前树为空，再一次提交——
+      // 任一步失败整棵树回滚，恢复不会撞上「已有大纲」
+      const treeNodes = child.runStageTx("save_tree", {}, () => {
         if (outlineStore.listOutlineNodes(id, { currentOnly: true }).length > 0) {
           throw new Error("大纲版本已变更，无法将新建任务写入已有大纲");
         }
         const nodes = outlineStore.saveOutlineTree(id, proposal.outline.parts);
-        const partTotal = nodes.filter((n) => n.node.type === "part").length;
-        const actTotal = nodes.filter((n) => n.node.type === "act").length;
-        channel.notify(`🗂 大纲树已入库（含梗概与关键情节点）：${partTotal} 部 / ${actTotal} 幕`);
+        // 回填 novels：未命名时以大纲标题命名，description = logline，theme 一并入库
+        novelStore.updateNovel(id, {
+          ...(novelName ? {} : { name: proposal.outline.title }),
+          description: proposal.outline.logline,
+          theme: proposal.outline.theme ?? null,
+        });
         return nodes.map((n) => ({ id: n.id, type: n.node.type, name: n.node.name }));
       });
+      channel.notify(
+        `🗂 大纲树已入库（含梗概与关键情节点）：${treeNodes.filter((n) => n.type === "part").length} 部 / ${treeNodes.filter((n) => n.type === "act").length} 幕`,
+      );
 
       const assertCurrentTree = (): void => {
         if (treeNodes.some((n) => !outlineStore.getOutlineNode(n.id)?.node.isCurrentVersion)) {
@@ -394,14 +402,9 @@ async function finishOutlineStage(
       };
       assertCurrentTree();
 
-      // 回填 novels：未命名时以大纲标题命名，description = logline，theme 一并入库
-      novelStore.updateNovel(id, {
-        ...(novelName ? {} : { name: proposal.outline.title }),
-        description: proposal.outline.logline,
-        theme: proposal.outline.theme ?? null,
-      });
-
-      const locationCount = await child.runStage("locations", {}, () => {
+      // 大纲新增地点确定性入库（置于角色自动入库之前）。
+      // 一组确定性写与阶段推进同事务：中途失败整组回滚，恢复后重新入库不产生半批
+      child.runStageTx("locations", {}, () => {
         const existingLocations = locationStore.listLocations(id).map((l) => l.location);
         const pendingLocations = filterNewLocations(proposal.newLocations, existingLocations);
         if (pendingLocations.length > 0) {
@@ -413,7 +416,6 @@ async function finishOutlineStage(
         }
         return pendingLocations.length;
       });
-      void locationCount;
 
       await child.runStage("auto_characters", {}, async () => {
         const existingCharacters = characterStore.listCharacters(id).map((c) => c.character);
@@ -437,7 +439,8 @@ async function finishOutlineStage(
       });
 
       assertCurrentTree();
-      await child.runStage("foreshadows", {}, () => {
+      // 整组伏笔入库与阶段推进同事务：中途失败整组回滚，恢复后不重复入库
+      child.runStageTx("foreshadows", {}, () => {
         if (proposal.newForeshadows.length > 0) {
           channel.notify(`\n✨ 大纲安排了 ${proposal.newForeshadows.length} 处伏笔，正在入库…`);
           const actNodes = treeNodes

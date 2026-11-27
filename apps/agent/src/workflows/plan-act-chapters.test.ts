@@ -171,6 +171,8 @@ async function seed(withWorldview = true): Promise<Seeded> {
 afterAll(async () => {
   process.chdir(originalCwd);
   closeDb();
+  // Windows 上 Bun 的 SQLite 句柄要到 GC 才释放：先回收再删临时目录，否则 EBUSY
+  Bun.gc(true);
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
 });
 
@@ -836,4 +838,39 @@ test("B未确认时失败、A随后新增回收B的伏笔，B恢复刷新清单�
   expect(channel.calls.map((call) => call.method)).toEqual(["askConfirm"]);
   const recoveryChapter = world.outlineStore.listOutlineNodes(NOVEL_ID).find((n) => n.node.parentId === laterAct && n.node.name === "第三章·破晓")!;
   expect(world.foreshadowStore.getForeshadow(fs.id)?.foreshadow.recoverChapterIds).toEqual([recoveryChapter.id]);
+});
+
+test("建章事务内记录章节 ID 失败：整批章节回滚，恢复后只建一次并完成绑定", async () => {
+  const world = await seed();
+  const options = { ...world, novelId: NOVEL_ID, actNodeId: world.actNodes[0]!.id };
+  textScript = [[[{ tool: "save_chapters", args: noNewCastFixture }]]];
+  // 建章之后、同一事务提交前注入一次失败：章节与阶段结果必须整体回滚，
+  // 否则恢复时会再建一批并撞「同父级 sort 已被占用」
+  const saveChapters = world.outlineStore.saveChapters.bind(world.outlineStore);
+  let injected = false;
+  world.outlineStore.saveChapters = (...args: Parameters<typeof saveChapters>) => {
+    const nodes = saveChapters(...args);
+    if (!injected) {
+      injected = true;
+      throw new Error("模拟：建章提交后阶段写入失败");
+    }
+    return nodes;
+  };
+  let runId = "";
+  const chapterCount = () => world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true })
+    .filter((n) => n.node.type === "chapter").length;
+  await expect(planActChapters({ ...options, channel: new FakeChannel([true]), onRun: (run: { id: string }) => { runId = run.id; } }))
+    .rejects.toThrow("模拟：建章提交后阶段写入失败");
+  expect(chapterCount()).toBe(0);
+  world.outlineStore.saveChapters = saveChapters;
+
+  // 恢复：重新建章一次，后续地点/建卡/绑定照常完成
+  const resumed = new FakeChannel([]);
+  const result = await planActChapters({ ...options, channel: resumed, resumeRunId: runId });
+  expect(result.chapterCount).toBe(3);
+  expect(resumed.calls).toEqual([]);
+  expect(chapterCount()).toBe(3);
+  const chapters = world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true })
+    .filter((n) => n.node.type === "chapter");
+  expect(chapters.every((n) => n.node.characterIds !== null)).toBe(true);
 });

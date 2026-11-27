@@ -5,7 +5,7 @@
 ## 进行中
 
 - 2026-11-27 [fix] 分层恢复审核修复（13 项 + 清理，问题、修法与完成判断见 [`docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md`](../../../../docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)）：按计划顺序逐项修复，每项独立提交并带回归用例。验证口径（用户确认）：typecheck / lint 通过、涉及的测试文件在本机全绿、全量失败集相对修复前无新增——本机 Windows 上测试清理临时目录报 `EBUSY`、内存库报 `EEXIST`，全量无法在本机 100% 通过，Linux 环境全量复核在推送前完成。
-  - [ ] F3 确定性入库与阶段推进同事务
+  - [x] F3 确定性入库与阶段推进同事务（`save_tree` / `save_chapters` / `locations` / `bind_casts` / `foreshadows` 改用 `runStageTx`；create 的 novels 回填并入建树事务）
   - [ ] F1 伏笔回收细化按轮次子实例恢复
   - [ ] F4 交互角色入库与子实例完成同事务
   - [ ] F10 续跑消息回归

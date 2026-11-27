@@ -226,19 +226,21 @@ async function runPlan(
   const { plan } = submission;
   const { unboundForeshadows, recoverableForeshadows } = submission.foreshadowContext;
 
-  // 3. save_chapters：幕下批量建章（事务内再核归属与版本）
-  const chapterNodes = await context.runStage("save_chapters", {}, () => {
+  // 3. save_chapters：幕下批量建章——版本核对、建章与「记录章节 ID」同一事务，
+  // 任一步失败整批回滚；恢复时要么重建成批，要么直接沿用已记录的章节
+  const chapterNodes = context.runStageTx("save_chapters", {}, () => {
     if (!outlineStore.getOutlineNode(planning.actId)?.node.isCurrentVersion) {
       throw new Error("大纲版本已变更，无法保存旧幕章节");
     }
     const nodes = outlineStore.saveChapters(novelId, planning.actId, plan.chapters);
-    channel.notify(`📑 章节已入库：${planning.actName} 规划 ${nodes.length} 章`);
     // 缓存 ID 与章名供收尾引用；绑定阶段用最新读库结果（见 bind_casts）
     return nodes.map((n) => ({ id: n.id, name: n.node.name }));
   });
+  channel.notify(`📑 章节已入库：${planning.actName} 规划 ${chapterNodes.length} 章`);
 
-  // 4. locations：新增地点确定性入库（置于角色自动入库之前）
-  await context.runStage("locations", {}, () => {
+  // 4. locations：新增地点确定性入库（置于角色自动入库之前）。
+  // 一组确定性写与阶段推进同事务：中途失败整组回滚，恢复后重新入库不产生半批
+  context.runStageTx("locations", {}, () => {
     const existingLocations = locationStore.listLocations(novelId).map((l) => l.location);
     const pendingLocations = filterNewLocations(submission.newLocations, existingLocations);
     if (pendingLocations.length > 0) {
@@ -294,14 +296,15 @@ async function runPlan(
 
   assertCurrentAct();
 
-  // 6. bind_casts：各章登场角色名字→ID 单事务回填（绑定前全部角色已入库）
-  await context.runStage("bind_casts", {}, () => {
+  // 6. bind_casts：各章登场角色名字→ID 单事务回填（绑定前全部角色已入库）。
+  // 回填与阶段推进同事务
+  const castResult = context.runStageTx("bind_casts", {}, () => {
     channel.notify(`🎭 正在绑定各章登场角色（${plan.chapters.length} 章）…`);
     // 章节点从库按 ID 取回完整行（保存阶段只缓存了 ID 与章名）
     const storedNodes = chapterNodes
       .map((n) => outlineStore.getOutlineNode(n.id))
       .filter((n): n is NonNullable<typeof n> => n !== undefined);
-    const castResult = bindChapterCasts({
+    return bindChapterCasts({
       novelId,
       chapters: plan.chapters,
       chapterNodes: storedNodes,
@@ -309,11 +312,10 @@ async function runPlan(
       channel,
       outlineStore,
     });
-    channel.notify(
-      `✨ 各章登场角色已绑定：${castResult.boundChapters} 章共 ${castResult.totalBindings} 人次${castResult.skipped.length > 0 ? `（${castResult.skipped.length} 处未匹配跳过）` : ""}`,
-    );
-    return { bound: castResult.boundChapters, total: castResult.totalBindings };
   });
+  channel.notify(
+    `✨ 各章登场角色已绑定：${castResult.boundChapters} 章共 ${castResult.totalBindings} 人次${castResult.skipped.length > 0 ? `（${castResult.skipped.length} 处未匹配跳过）` : ""}`,
+  );
 
   // 7. refine_recoveries：后续幕已有章时，按轮细化原本留空的回收章
   let refinedForeshadows = submission.newForeshadows;
