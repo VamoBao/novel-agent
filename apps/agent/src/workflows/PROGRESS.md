@@ -22,6 +22,13 @@
 
   **2026-11-27 暂停**（用户指示）：F3 / F1 / F4 / F10 / F5 / F9 / F11 / F12 / F7 / E1 已完成并逐项提交（`7a21212`…`7b81bf8`）。剩余 F6、F8、F2、C1 未开始，接续时从本清单继续；验证口径与实施顺序见计划文档。
 
+  剩余项的落点与验收（接续时按此执行，修法与原因详见计划文档）：
+
+  - **F6 CLI 统一取消**：`apps/agent/src/index.ts` 的 `createNovel` 没有传 `cancellation`；`CliChannel` 与 `cli/prompt.ts` 也没有取消钩子，`ask_user` 遇 EOF 仍把「用户已终止输入」回给模型让其继续提交。修法：`cli/prompt.ts` 暴露输入关闭回调（readline close / 管道 end / SIGINT 三处），入口建 `SessionCancellation` 并在回调里 `cancel()`，再经 `CreateNovelOptions.cancellation` 传入。验收：管道输入在世界观追问处 EOF 后模型零调用、未确认世界观不入库、根保持 `pending` 且 reason 为空（stdio 路径已有同样断言可参照）。
+  - **F8 SIGTERM 优雅收尾**：`apps/agent/src/headless.ts` 的 `SIGTERM` 处理是 `cancel(); process.exit(0)`，同步退出导致 `runWorkflow` 的 `finally` 不执行、根锁不释放（现状靠死进程接管兜底；Windows 上 Electron 停止即强杀，PID 复用时该根会一直报「运行仍被活进程占用」且无解除入口）。修法：收到信号只 `cancel()`，让流程自然收尾，超时（如 3s）再强制退出；同时把单轮 `generateObject`（受众、冲突、润色）接入取消信号，否则模型调用期间取消仍会抛 `DOMException AbortError` 并被当成 fatal。验收：停止后根 `pending`、`owner_token` 为空；取消期间的 `AbortError` 不再作为 fatal error 发给客户端。
+  - **F2 润色（用户可见缺陷，优先级最高）**：`agents/character-polish-agent/index.ts` 按「小说 + characterId」取最新根（含已完成）并带 `resumeCompleted` 恢复，导致同一小说第二次润色直接返回第一次结果；`runPolish` 两个阶段都以 `{}` 作 input，种子表单从未持久化，`resume-workflow.ts` 的 `characterSchema.parse(stored.form)` 必抛 ZodError。修法：①每次点击新建根（设计原文「点击再次润色产生新请求」）；②种子表单写入 `polish` 或 `validate_form` 阶段 input；③恢复时读 input 并重发 `polish-result`；④`polish-result` 协议消息带 `runId`，客户端 `CharacterEditForm` 只应用匹配本次会话的结果，避免旧结果覆盖另一份表单；⑤客户端书库「重试角色润色」入口当前路由到 `CreationFlow`（新建小说页），需改为进入新增角色表单并绑定该运行。协议若加字段需同步 `PROTOCOL_VERSION` 与握手测试。验收：同一小说连续两次润色各调用一次模型、结果随种子变化；中断后恢复用保存的种子完成并重发结果；另一份表单不会被旧结果覆盖。
+  - **C1 死代码与文档同步**：`agents/workflow-context.ts` 的 `completeChild` 无调用方；`saveCheckpoint` / `readCheckpoint` 写了无人读；`store.fail()` 会用 `{ error }` 覆盖整个 checkpoint（应改为只记摘要）；`update` 注释提到的 `expectedRevision` 参数并不存在（实际靠 token 轮换）。根 `ARCHITECTURE.md` 仍写「当前运行版本为 v25 步骤缓存」并列出已删除的 `session-context.ts`；设计文档文首仍是「实施与数据库迁移均待开发」；AGENTS.md 的 `runReactAgent` 描述需补 `react-loop` 与循环实例。
+
 ## 已完成
 
 - 2026-11-26 [feat] Workflow 与 Agent 循环分层恢复（复杂需求，设计 [`docs/superpowers/specs/2026-11-26-workflow-recovery-design.md`](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) + 计划 [`.../plans/2026-11-26-workflow-recovery.md`](../../../../docs/superpowers/plans/2026-11-26-workflow-recovery.md)，7 任务逐一实施）：schema 26 以 `workflow_instances`（一次逻辑调用一行，根四类 / 子七类，`(parent_id,parent_stage,call_key)` 唯一、复合自引用外键禁跨小说、执行权只在根且校验 token、三态 + 两值 reason 由 CHECK 约束）替代三张旧运行表；新增 `agents/workflow-context.ts`（`runStage` 命中即复用、`commit` 让副作用与阶段推进同事务、`runChild` 递归驱动子实例并按 `delivery` 交付、`acceptResult` 终态接纳凭据）与 `agents/workflow-runner.ts`（查找/创建/领取同事务、已完成返回 `final`、失败根 `retryRoot` 显式重试、取消保持 pending 不写 failure、`failChain` 标记异常链、`classifyFailure` 分派 llm/workflow error）+ `agents/cancellation.ts`（CLI/stdio/Electron 统一取消信号）；四条主流程全部迁入（create 八阶段 + worldview/character/outline 子实例、regen-outline 两阶段 + outline 子实例、plan-chapters 八阶段 + chapter-plan/auto-characters/refine-recoveries 子实例、polish-character 三阶段）；`runReactAgent` 按 SDK step 把已发送消息写入所属实例、写入失败主动中断；query `pendingRuns` 与 `list-runs` 改读 `listPendingRoots`；headless EOF 与 SIGTERM 接同一取消路径。删除 `workflow-run-store.ts` / `workflow-cache.ts` / `session-context.ts` 及其 3 个测试；25→26 迁移在同一事务内建新表、删三张旧表，旧运行记录舍弃而业务数据与正文文件完整保留。AC：typecheck 3 工程 / lint / 全量 768 项（75 文件）通过——净增 45（实例契约 21 + 调度与取消 23 + 中断矩阵 10，另有旧机制测试随删除退役）；中断矩阵按「关闭原连接另起连接」覆盖阶段边界、父子断点、重复调用位置、优雅停止、SIGKILL 接管、过期 token、确定性写入回滚与根列表隔离。
@@ -79,6 +86,10 @@
 
 - （非阻塞）deepseek-flash 在主角归一化时可能小幅补全用户未提及字段——本模块角色 Agent 的「确认门」兜底，用户答 n 可重新描述；换更强模型可进一步降低漂移
 - （恢复边界）四条主流程按分层运行实例恢复：已完成子节点直接交付，未接纳的阶段从自身入口重跑（草稿类问答可重问）。正文生成（`write-chapter`）的模型生成/审校/补丁/落盘恢复仍在 chapter-writing-agent 待办中。
+- **（待修·用户可见，F2）角色润色**：同一小说第二次点「AI 润色」会直接返回第一次的结果而不调用模型（按「小说 + characterId」复用已完成根）；书库「重试角色润色」入口进入新建小说页且必报 ZodError（种子表单未持久化），结果也不会重发到表单。修复方案见「进行中」F2。
+- **（待修·F6）CLI 输入关闭**：CLI 模式（`bun run dev`）在世界观追问处按 Ctrl+D 后，模型仍会被再调用一次并把未确认的世界观提交入库；stdio（Electron）路径无此问题。
+- **（待修·F8）停止后运行锁**：`SIGTERM` 同步退出使根锁不释放，现状靠死进程接管兜底；若 PID 被复用，该运行会一直报「运行仍被活进程占用」且没有放弃运行入口。Windows 上 Electron 停止即强杀，每次停止都会留下此类记录。
+- （环境·非产品缺陷）本机 Windows 上全量测试约有 98 项因清理临时目录报 `EBUSY` 失败（Bun 的 SQLite 句柄要到 GC 才释放，Linux 上删除已打开文件本来就成功）。本次改动涉及的文件已加 GC 重试，其余测试文件未改。
 
 ## 待办与后续接入点
 
