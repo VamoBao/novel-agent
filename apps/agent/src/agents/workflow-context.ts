@@ -67,6 +67,9 @@ export class WorkflowContext {
    * 写入在**同一个 immediate 事务**内提交——「确定性入库 + 阶段推进」原子化，
    * 中途失败整块回滚，阶段不前进。
    *
+   * `restart` 表示调用方判定已提交的阶段结果不再适用（例如后续幕新出现的待细化
+   * 条目），强制重进：跳过缓存、递增 attempt、重置本阶段消息后重新执行。
+   *
    * 返回 undefined 表示该阶段不产出结果（纯副作用段），只推进阶段。
    */
   async runStage<T>(
@@ -74,8 +77,9 @@ export class WorkflowContext {
     input: unknown,
     action: () => Promise<T> | T,
     commit?: (value: T) => void,
+    options?: { restart?: boolean },
   ): Promise<T> {
-    const cached = this.stageResult<T>(stage);
+    const cached = options?.restart ? undefined : this.stageResult<T>(stage);
     if (cached !== undefined) {
       // 复用时只把阶段指针移回该阶段，不重置消息：后续 runChild 必须以
       // 该阶段为「父阶段」定位既有子节点，否则恢复会误建新的子行
@@ -84,7 +88,7 @@ export class WorkflowContext {
     }
 
     this.assertNotCancelled();
-    this.markStageEntered(stage, input);
+    this.markStageEntered(stage, input, options?.restart === true);
     const value = await action();
     if (commit) {
       this.store.db.transaction(() => {
@@ -180,14 +184,16 @@ export class WorkflowContext {
 
   /**
    * 进入阶段：同事务写 stage、该阶段 input 与该阶段的消息种子。
-   * 换了阶段就重置 messages（不得把上一阶段的消息挂到新阶段下）。
+   * 换了阶段就重置 messages（不得把上一阶段的消息挂到新阶段下）；
+   * `restart` 时递增 attempt 并同样重置消息——旧尝试迟到的回调不得覆盖新尝试。
    */
-  private markStageEntered(stage: string, input: unknown): void {
+  private markStageEntered(stage: string, input: unknown, restart = false): void {
     const changed = stage !== this.current.stage;
     this.current = this.store.update(this.writeToken, {
       stage,
       ...(input === undefined ? {} : { input }),
-      ...(changed ? { messages: [] } : {}),
+      ...(changed || restart ? { messages: [] } : {}),
+      ...(restart ? { attempt: this.current.attempt + 1 } : {}),
     });
   }
 

@@ -8,7 +8,7 @@ import { getDefaultOutlineStore, type OutlineStore, type StoredOutlineNode } fro
 import { getDefaultForeshadowStore, type ForeshadowStore } from "../state/foreshadow-store";
 import { getDefaultLocationStore, type LocationStore } from "../state/location-store";
 import type { Outline } from "@novel/shared";
-import { planChapters, type PlanChaptersInput } from "./agents/chapter-agent";
+import { planChapters, type ChapterPlanSubmission, type PlanChaptersInput } from "./agents/chapter-agent";
 import { autoCreateCharacters, collectChapterCharacters, filterNewCharacters } from "./agents/auto-character-agent";
 import { plantChapterForeshadows } from "./foreshadow-intake";
 import { bindChapterCasts } from "./agents/chapter-agent/chapter-cast-intake";
@@ -317,17 +317,30 @@ async function runPlan(
     `✨ 各章登场角色已绑定：${castResult.boundChapters} 章共 ${castResult.totalBindings} 人次${castResult.skipped.length > 0 ? `（${castResult.skipped.length} 处未匹配跳过）` : ""}`,
   );
 
-  // 7. refine_recoveries：后续幕已有章时，按轮细化原本留空的回收章
-  let refinedForeshadows = submission.newForeshadows;
-  const refineRound = context.store.listChildren(context.id)
-    .filter((child) => child.parentStage === "refine_recoveries" && child.kind === "refine-recoveries")
-    .length;
-  for (let round = refineRound; ; round += 1) {
-    const fullOutline = fullOutlineContext(outlineStore.listOutlineNodes(novelId, { currentOnly: true }));
-    if (pendingForeshadowRecoveries(refinedForeshadows, fullOutline).length === 0) break;
-    // 原确认产物保留不动；每轮细化一个子实例，恢复不重复询问已完成轮次
-    refinedForeshadows = await context.runStage("refine_recoveries", {},
-      () => context.runChild(
+  // 7. refine_recoveries：后续幕已有章时，按轮细化原本留空的回收章。
+  // 整个循环是根的一个阶段（阶段结果 = 最终细化清单），**不得**在循环里用同名阶段
+  // 取每轮结果——那样首轮提交后后续轮次会命中缓存直接返回，循环无法收敛。
+  // 每轮一个 round-<n> 子实例：恢复时已完成轮次直接交回结果（模型调用为零），
+  // 未完成轮次继续询问；阶段未提交就中断则整体重进，子实例保证不重复确认。
+  // 已提交的阶段结果只在「没有新出现的待细化条目」时复用——已提交之后另一后续幕
+  // 才规划出章节时必须 restart 重进本阶段补新一轮，不能整段跳过。
+  const outlineForRefine = () =>
+    fullOutlineContext(outlineStore.listOutlineNodes(novelId, { currentOnly: true }));
+  const cachedRefine = context.stageResult<ChapterPlanSubmission["newForeshadows"]>("refine_recoveries");
+  const restartRefine = cachedRefine !== undefined
+    && pendingForeshadowRecoveries(cachedRefine, outlineForRefine()).length > 0;
+  const refinedForeshadows = await context.runStage("refine_recoveries", {}, async () => {
+    // 起点取「已提交的细化结果」（restart 重进时保留已完成轮次的成果），没有则取原确认产物
+    let refined = cachedRefine ?? submission.newForeshadows;
+    const refineRound = context.store.listChildren(context.id)
+      .filter((child) => child.parentStage === "refine_recoveries" && child.kind === "refine-recoveries")
+      .length;
+    for (let round = refineRound; ; round += 1) {
+      const fullOutline = fullOutlineContext(outlineStore.listOutlineNodes(novelId, { currentOnly: true }));
+      const pendingBefore = pendingForeshadowRecoveries(refined, fullOutline).length;
+      if (pendingBefore === 0) break;
+      // 原确认产物保留不动；每轮细化一个子实例，恢复不重复询问已完成轮次
+      refined = await context.runChild(
         { callKey: `round-${round}`, kind: "refine-recoveries" },
         (child) => child.runStage("choose_chapters", {}, () => refineForeshadowRecoveries(
           {
@@ -340,12 +353,22 @@ async function runPlan(
             keyPlotPoints: planning.keyPlotPoints,
             fullOutline,
           },
-          { ...submission, newForeshadows: refinedForeshadows },
+          { ...submission, newForeshadows: refined },
           channel,
         )),
-      ));
-    assertCurrentAct();
-  }
+      );
+      assertCurrentAct();
+      // 护栏：每轮必须真正减少待细化条目，否则说明细化结果未覆盖目标（例如章节清单失真），
+      // 继续循环只会无限重复——直接报可读错误交用户处理，不静默卡死
+      const pendingAfter = pendingForeshadowRecoveries(refined, fullOutline).length;
+      if (pendingAfter >= pendingBefore) {
+        throw new Error(
+          `伏笔回收细化第 ${round + 1} 轮未减少待细化条目（${pendingBefore} → ${pendingAfter}），已停止以免无限循环`,
+        );
+      }
+    }
+    return refined;
+  }, undefined, { restart: restartRefine });
 
   // 8. foreshadows：新伏笔带登场章与幕入库、既有未绑伏笔按指令绑定
   // 伏笔入库（整组确定性写）与阶段推进同事务：任一条抛错整组回滚，

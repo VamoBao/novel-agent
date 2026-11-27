@@ -414,6 +414,8 @@ export class WorkflowInstanceStore {
       messages?: ModelMessage[];
       status?: WorkflowStatus;
       reason?: WorkflowFailureReason | null;
+      /** 阶段重启时递增（新一次尝试，旧回调不得覆盖） */
+      attempt?: number;
     },
   ): WorkflowInstance {
     return this.db.transaction(() => {
@@ -441,6 +443,13 @@ export class WorkflowInstanceStore {
       if (patch.system !== undefined) {
         assignments.push("system = ?");
         values.push(patch.system);
+      }
+      if (patch.attempt !== undefined) {
+        if (!Number.isInteger(patch.attempt) || patch.attempt < 1) {
+          throw new Error(`attempt 必须为不小于 1 的整数：${patch.attempt}`);
+        }
+        assignments.push("attempt = ?");
+        values.push(patch.attempt);
       }
       if (patch.messages !== undefined) {
         assignments.push("messages = ?");

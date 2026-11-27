@@ -874,3 +874,66 @@ test("建章事务内记录章节 ID 失败：整批章节回滚，恢复后只�
     .filter((n) => n.node.type === "chapter");
   expect(chapters.every((n) => n.node.characterIds !== null)).toBe(true);
 });
+
+test("细化轮次提交后失败、后续幕再规划：恢复继续新一轮细化，不重复已完成轮次", async () => {
+  // 三幕：A 的伏笔计划在 B、C 两个后续幕留空回收章
+  const world = await seed();
+  const third = world.outlineStore.addOutlineNode(NOVEL_ID, {
+    type: "act", name: "第3幕", summary: "第3幕梗概", keyPlotPoints: ["第3幕情节点"], sort: 3, parentId: world.partNodeId,
+  });
+  const [actA, actB] = world.actNodes;
+  const options = { ...world, novelId: NOVEL_ID, actNodeId: actA!.id };
+  let runId = "";
+  const onRun = (run: { id: string }) => { runId = run.id; };
+  const foreshadow = {
+    surfaceAction: "跨幕迟回收的信物", hiddenTruth: "信物指向失散血亲", attentionLevel: 8,
+    characterNames: ["林恒"], chapterName: "第一章·雨夜",
+    recoveryPlan: [{ actName: "第2幕", chapterNames: [] }, { actName: "第3幕", chapterNames: [] }],
+  };
+  // 1) A 首次运行：确认后自动建卡中断
+  textScript = [
+    [[{ tool: "save_chapters", args: { ...chapterPlanFixture, newForeshadows: [foreshadow] } }]],
+    [[{ tool: "模拟中断", args: {} }]],
+  ];
+  await expect(planActChapters({ ...options, channel: new FakeChannel([true]), onRun })).rejects.toThrow("模拟中断");
+  // 2) B 先规划
+  textScript = [[[{ tool: "save_chapters", args: noNewCastFixture }]]];
+  await planActChapters({ ...world, novelId: NOVEL_ID, actNodeId: actB!.id, channel: new FakeChannel([true]) });
+  // 3) A 恢复：补卡 → 第 2 幕细化完成 → 伏笔入库失败（阶段 refine_recoveries 已提交，foreshadows 未提交）
+  textScript = [
+    [[{ tool: "save_character", args: autoCard }]],
+    [[{ tool: "save_foreshadow_recoveries", args: { recoveries: [
+      { foreshadowIndex: 1, actName: "第2幕", chapterNames: ["第二章·来客"] },
+    ] } }]],
+  ];
+  const addForeshadow = world.foreshadowStore.addForeshadow.bind(world.foreshadowStore);
+  world.foreshadowStore.addForeshadow = () => { throw new Error("模拟：伏笔入库失败"); };
+  await expect(planActChapters({ ...options, channel: new FakeChannel([true]), resumeRunId: runId }))
+    .rejects.toThrow("模拟：伏笔入库失败");
+  world.foreshadowStore.addForeshadow = addForeshadow;
+  const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+  const instances = new WorkflowInstanceStore(world.novelStore.database);
+  expect(instances.listChildren(runId).filter((c) => c.kind === "refine-recoveries").map((c) => c.callKey)).toEqual(["round-0"]);
+  // 4) C 也规划完成（此时第 3 幕已有真实章）
+  textScript = [[[{ tool: "save_chapters", args: noNewCastFixture }]]];
+  await planActChapters({ ...world, novelId: NOVEL_ID, actNodeId: third.id, channel: new FakeChannel([true]) });
+  // 5) A 再次恢复：必须为第 3 幕发起新一轮细化（旧实现会因阶段缓存命中而不建子实例，循环不收敛）
+  textScript = [[[{ tool: "save_foreshadow_recoveries", args: { recoveries: [
+    { foreshadowIndex: 1, actName: "第3幕", chapterNames: ["第二章·来客"] },
+  ] } }]]];
+  const channel = new FakeChannel([true]);
+  const result = await planActChapters({ ...options, channel, resumeRunId: runId });
+  expect(result.chapterCount).toBe(3);
+  expect(channel.calls.map((call) => call.method)).toEqual(["askConfirm"]);
+  expect(textScript).toHaveLength(0);
+  expect(instances.listChildren(runId).filter((c) => c.kind === "refine-recoveries").map((c) => c.callKey))
+    .toEqual(["round-0", "round-1"]);
+  const thirdChapters = world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true })
+    .filter((n) => n.node.parentId === third.id);
+  const chosen = thirdChapters.find((n) => n.node.name === "第二章·来客")!;
+  const row = world.foreshadowStore.listForeshadows(NOVEL_ID)
+    .find((f) => f.foreshadow.surfaceAction === foreshadow.surfaceAction);
+  // 两轮细化结果合并：第 2 幕与第 3 幕各自的真实回收章都在
+  expect(row?.foreshadow.recoverChapterIds).toHaveLength(2);
+  expect(row?.foreshadow.recoverChapterIds).toContain(chosen.id);
+});
