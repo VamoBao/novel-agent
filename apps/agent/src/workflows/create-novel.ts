@@ -249,7 +249,6 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
     ));
   channel.present({ kind: "worldview", worldview });
   channel.notify("🌍 世界观已入库");
-  context.saveCheckpoint({ novelName: novelName ?? null, genre, narrativePov, audience });
 
   // 6. 角色设定（每位角色一个子实例，逐字段确认，至少一名主角）
   channel.stage("character");

@@ -5,9 +5,9 @@
 
 ## 文件职责
 
-### Workflow 与 Agent 循环分层恢复（拟实施）
+### Workflow 与 Agent 循环分层恢复（schema v26 已实施）
 
-根流程、业务子流程和 ReAct 循环各持有运行 ID，父节点按当前阶段及调用位置查回子节点。每个阶段定义可重复进入的输入、已接纳的结果和业务写入边界。现行代码仍使用主流程缓存；目标阶段枚举、状态机及中断示例见[架构提案](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md)，执行状态见[模块进度](PROGRESS.md)。
+根流程、业务子流程和 ReAct 循环各持有运行 ID，父节点按「当前阶段 + 调用位置」查回子节点。每个阶段定义可重复进入的输入、已接纳的结果和业务写入边界；确定性写入必须与阶段推进同事务（`runStageTx` 或 `runStage` 的 `commit`）。每次 ReAct 调用是一个 `react-loop` 子实例，消息与接纳凭据落在该行：提示词未变时续跑，变了换新上下文。阶段枚举、状态机与中断示例见[架构提案](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md)，审核修复见[修复计划](../../../../docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)，执行状态见[模块进度](PROGRESS.md)。
 
 ### 正文联合审校与段落修订
 
@@ -33,13 +33,13 @@ apps/agent/src/workflows/
 ├── create-novel.ts                  # 新建小说：参数收集、大纲确认入库与收尾
 ├── plan-act-chapters.ts             # 单幕规划编排：读库、缓存、建章与确认产物入库
 ├── regen-outline.ts                 # 大纲重生成、版本切换与收尾
-├── resume-workflow.ts               # 按运行记录分发以上三类可恢复工作流
-├── resume-workflow.ts               # 按根运行 ID 分发到对应编排（不做缓存，缓存由实例表承载）
+├── resume-workflow.ts               # 按根运行 ID 分发到四类编排（不做缓存，断点由实例表承载）；润色返回结果供调用方重发
 ├── foreshadow-intake.ts             # 大纲/章节规划共用：伏笔入库、角色解析、登场/回收绑定
 ├── foreshadow-plan.ts               # 伏笔入库/正文上下文共用：幕序、计划解析与安全恢复判断
 ├── location-intake.ts               # 新建/重生成/章节规划共用：地点去重与确定性入库
-├── *.test.ts                        # 顶层编排、缓存与公共入库逻辑的测试
+├── *.test.ts                        # 顶层编排与公共入库逻辑的测试
 └── agents/
+    ├── loop-runner.ts               # 业务 Agent 的 ReAct 循环驱动：已接纳先交付、提示词未变则续跑
     ├── worldview-agent/
     │   └── index.ts                 # 世界观多轮收集，submit_worldview 终态提交
     ├── character-agent/

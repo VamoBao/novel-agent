@@ -408,8 +408,8 @@ export class WorkflowInstanceStore {
   }
 
   /**
-   * 推进阶段或改写状态：携带执行权校验与 revision 条件更新。
-   * `expectedRevision` 用于拒绝过期回调（迟到写入）。
+   * 推进阶段或改写状态：携带执行权校验，并递增 revision。
+   * 过期回调由执行权 token 轮换拒绝（接管后旧 token 失效），不按 revision 比较。
    */
   update(
     target: InstanceToken,
@@ -496,10 +496,15 @@ export class WorkflowInstanceStore {
 
   /** 标记失败：reason 必填且限定字面值；失败即释放执行权（供显式重试或他人接管）。 */
   fail(target: InstanceToken, reason: WorkflowFailureReason, error?: unknown): WorkflowInstance {
+    const detail = summarizeError(error);
+    const instance = this.assertOwned(target.id, target.token);
+    const results = { ...((instance.result ?? {}) as Record<string, unknown>) };
+    // 异常摘要写进 result.__error（与 failChain 一致），不改动 checkpoint（跨阶段业务数据）
+    if (detail !== undefined) results.__error = detail;
     const updated = this.update(target, {
       status: "failure",
       reason,
-      ...(error === undefined ? {} : { checkpoint: { error: String(error) } }),
+      result: results,
     });
     this.db.prepare(`UPDATE workflow_instances
       SET owner_pid = NULL, owner_token = NULL WHERE id = ?`)

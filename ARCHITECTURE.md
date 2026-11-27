@@ -4,7 +4,7 @@
 
 ## 分层结构
 
-2026-11-26 的运行时改造已完成设计。目标架构以可递归恢复的 workflow 实例保存专属阶段、消息与结果，当前运行版本仍为 v25 步骤缓存。[目标架构](docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) · [实施计划](docs/superpowers/plans/2026-11-26-workflow-recovery.md)
+2026-11-26 的运行时改造已实施（schema v26）：运行状态由 `workflow_instances` 承载，一次逻辑调用一行，父子按 `parent_id` 递归恢复；每个 ReAct 调用是一个 `react-loop` 子实例，消息与接纳凭据落在该行。[目标架构](docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) · [实施计划](docs/superpowers/plans/2026-11-26-workflow-recovery.md) · [审核修复计划](docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)
 
 ### 正文联合审校与段落修订（2026-11-26）
 
@@ -102,11 +102,14 @@ apps/agent/src/
 │                         #   + NOVEL_STYLE_PASS_SCORE 环境变量（客户端 childEnv 注入；协议宿主/CLI 可直设），
 │                         #   非整数/越界静默归 null（该级未覆盖），与小说级共同交 shared 解析纯函数取生效值
 ├── agents/
-│   ├── react.ts          # 通用 ReAct Agent 运行器，按 SDK step 保存原生消息，工具开始/结束回调报告活动
+│   ├── react.ts          # 通用 ReAct Agent 运行器：按 SDK step 保存原生消息；断点写失败/工具内中止即打断本次请求
+│   ├── workflow-context.ts # 节点运行原语：runStage / runStageTx / runChild / runReactLoop、取消与失败分类
+│   ├── workflow-runner.ts  # 根调度器：领取、恢复、收尾三态与失败链标记
+│   ├── cancellation.ts     # 会话取消信号（CLI / stdio / Electron 统一路径）
 │   ├── activity.ts       # Agent/工具执行观察、业务摘要与元信息过滤；工具 execute 保持 ALS 提问归属
-│   └── session-context.ts # AsyncLocalStorage 传递工作流消息缓存上下文
+│   └── react-loop.test.ts / react-persist-failure.test.ts  # 循环实例、续跑与中断矩阵（独立子进程真实 SDK）
 ├── tools/
-│   ├── ask-user.ts       # 提供给 LLM 的通用工具：向用户提问并等待回答
+│   ├── ask-user.ts       # 提供给 LLM 的通用工具：向用户提问并等待回答（拿不到应答即中止）
 │   └── index.ts          # 工具注册表（汇总导出）
 ├── state/
 │   ├── types.ts            # NovelState / NovelParams / NovelStateStore 接口

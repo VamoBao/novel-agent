@@ -177,7 +177,6 @@ export class WorkflowContext {
       this.store.complete({ id: child.id, token: this.token.token }, result);
     }).immediate();
   }
-
   /**
    * 运行一次 ReAct 循环，作为本节点的 `react-loop` 子实例。
    *
@@ -272,16 +271,6 @@ export class WorkflowContext {
   /** 记录本阶段的模型消息（ReAct 循环逐步写入；父行保存自身阶段输入）。 */
   saveMessages(system: string | null, messages: ModelMessage[]): void {
     this.current = this.store.update(this.writeToken, { system, messages });
-  }
-
-  /** 写入 checkpoint（跨阶段必须复用的业务数据，如幕数、确认方案、角色序号）。 */
-  saveCheckpoint(checkpoint: unknown): void {
-    this.current = this.store.update(this.writeToken, { checkpoint });
-  }
-
-  /** 读取本实例的 checkpoint。 */
-  readCheckpoint<T>(): T | undefined {
-    return this.current.checkpoint as T | undefined;
   }
 
   /**

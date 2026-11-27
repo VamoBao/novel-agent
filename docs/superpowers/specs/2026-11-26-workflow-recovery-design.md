@@ -1,6 +1,6 @@
 # Workflow 与 Agent 循环的分层恢复
 
-2026-11-26 · 架构提案，实施与数据库迁移均待开发。进度由 workflows 模块维护。[实施计划](../plans/2026-11-26-workflow-recovery.md) · [模块进度](../../../apps/agent/src/workflows/PROGRESS.md)
+2026-11-26 · 架构提案，已随 schema v26 实施；审核修复见[修复计划](../plans/2026-11-27-workflow-recovery-fixes.md)。进度由 workflows 模块维护。[实施计划](../plans/2026-11-26-workflow-recovery.md) · [模块进度](../../../apps/agent/src/workflows/PROGRESS.md)
 
 ## 现状与恢复缺口
 
