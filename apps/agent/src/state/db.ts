@@ -420,7 +420,8 @@ function migrateDocumentsToFile(db: Database): void {
 }
 
 export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
-  mkdirSync(dirname(path), { recursive: true });
+  // 内存库没有目录可建（Windows 上 mkdir('.') 会抛 EEXIST）
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
   // 跨进程并发（agent 会话写库 / 查询 CLI 打开库）时短锁冲突等待重试，
   // 而非默认 busy_timeout=0 立即抛 "database is locked"
