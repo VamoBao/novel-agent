@@ -1,7 +1,8 @@
 import { tool } from "ai";
 
+import { findCancelledToolStep } from "../../../agents/react";
 import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
-import { acceptedLoopResult, runLoop } from "../loop-runner";
+import { currentSession, runLoop } from "../loop-runner";
 import { createAskUserTool } from "../../../tools";
 import type { UiChannel } from "../../../ui/channel";
 import { worldviewSchema, type Worldview } from "@novel/shared";
@@ -25,7 +26,6 @@ const SYSTEM_PROMPT = `你是一名专业的小说世界观架构师。你的任
 提问原则：
 - 只问对构建小说大纲有影响的问题，不纠结琐碎细节；
 - 用户表示“不清楚/你决定”时，基于常识与题材惯例给出合理设定；
-- 若 ask_user 返回「用户已终止输入」，立即停止提问并基于已有信息调用 submit_worldview 提交；
 - 最多向用户提问 6 次，之后基于已有信息整理提交，不要拖延。`;
 
 /**
@@ -40,9 +40,14 @@ export async function collectWorldview(
   initialDescription: string,
   channel: UiChannel,
 ): Promise<Worldview> {
-  // 已接纳的提交先交付：恢复时连工具与 prompt 都不必构造
-  const accepted = acceptedLoopResult<Worldview>();
-  if (accepted) return accepted;
+  const prompt = `用户提供的初始世界观描述如下：\n${initialDescription}`;
+  const previous = currentSession();
+  const accepted = previous?.acceptedResult<Worldview>();
+  if (accepted && previous) {
+    const messages = previous.resumableMessages(prompt) ?? [];
+    if (findCancelledToolStep(messages) === undefined) return accepted;
+    previous.acceptResult(undefined);
+  }
 
   let submitted: Worldview | undefined;
   let session: ReactLoopSession | undefined;
@@ -53,13 +58,10 @@ export async function collectWorldview(
     inputSchema: worldviewSchema,
     execute: async (worldview) => {
       submitted = worldview;
-      // 接纳凭据先于后续 SDK step 落库：断电后恢复可直接交付
-      session?.acceptResult(worldview);
       return "世界观已提交";
     },
   });
 
-  const prompt = `用户提供的初始世界观描述如下：\n${initialDescription}`;
   const result = await runLoop({
     activity: { channel, name: "世界观 Agent", input: initialDescription },
     system: SYSTEM_PROMPT,
@@ -78,5 +80,7 @@ export async function collectWorldview(
       `世界观 Agent 未能在 ${result.stepCount} 步内完成收集。最后输出：\n${result.text}`,
     );
   }
+  // 同轮追问可能中止，整个 ReAct 调用成功后才接纳候选稿。
+  session?.acceptResult(submitted);
   return submitted;
 }

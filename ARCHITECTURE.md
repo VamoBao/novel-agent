@@ -226,7 +226,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 │   │                    #   诊断钩子 NOVEL_CLIENT_THEME=system|light|dark 强制覆盖主题
 │   ├── agent-process.ts # 协议校验与生命周期宿主：串行停止/启动、close后退出、旧事件隔离；
 │   │                    #   run_finished 已到但子进程仍驻留时宽限 2s 等自然关闭、超时终止回收（防 start 永久等待 close）
-│   ├── terminate-agent.ts # 等待SIGTERM退出，超时升级SIGKILL
+│   ├── terminate-agent.ts # 关闭 stdin 请求收尾，等待退出，超时发送 SIGKILL
 │   └── preload.ts       # contextBridge 最小 API（start（携带会话参数）/ stop / respond /
 │                        #   onMessage / onExit / listNovels / getNovelDetail / rename /
 │                        #   setPinned / setFavorite / delete / addCharacter / addMigration / updateMigration /
@@ -440,6 +440,8 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 阶段原语 `WorkflowContext.runStage` 命中已提交结果即复用；提供 `commit` 时副作用与阶段结果同事务原子提交。`runChild` 按「父实例 + 父当前阶段 + 调用位置」递归驱动子实例：complete 交付 `delivery`、pending 递归执行、failure 交显式重试。终态工具的接纳凭据（`__accepted`）在用户确认成功时即落库，断电恢复不必重新确认。
 
 根调度 `runWorkflow`：查找/创建/领取同事务；已完成根返回 `final`；失败根经 `retryRoot` 翻回 pending 后重新领取。用户主动取消（`SessionCancellation`：CLI Ctrl+C/Ctrl+D、stdin EOF、Electron stop/SIGTERM）保持 pending 且不写 failure；程序或模型故障由 `failChain` 标记异常节点与待定祖先。`classifyFailure` 在模型调用边界识别 llm error，其余归 workflow error。
+
+Electron 停止时先关闭 agent 的 stdin，等待取消收尾释放根锁。CLI 收到 SIGINT 时结束正在等待的读取。ReAct 从最后一次完整轮次恢复，旧断点中的取消工具结果随所属轮次裁掉。正文生成、审校和修订共用会话取消信号，并在正文落盘前设取消检查。
 
 `agents/react.ts` 每个 SDK step 结束把已发送消息写入当前实例；回调内写入失败主动中断请求（SDK 的 `notify` 会吞掉回调异常）。`workflows/resume-workflow.ts` 只接根 runId 分发四类编排。书库恢复入口来自 query `pendingRuns`（只列根）。正文生成与角色润色的运行持久化仍是独立待办。
 

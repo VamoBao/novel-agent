@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentMessageSchema } from "@novel/shared";
+import { openDatabase } from "../../../state/db";
 
 // 独立进程避免其他测试的 mock.module("ai") 污染。跑真实工作流、SDK、SQLite，
 // 只替换 HTTP 边界；验证段落补丁、缓存选项、审校输入和诊断。
@@ -14,7 +15,7 @@ const bootstrap = `
   import { WorldviewStore } from './src/state/worldview-store';
   import { DocumentStore } from './src/state/document-store';
   import { StyleReferenceStore } from './src/state/style-reference-store';
-  import { readFileSync } from 'node:fs';
+  import { readFileSync, writeFileSync } from 'node:fs';
   globalThis.AI_SDK_LOG_WARNINGS = false;
   const db = openDatabase(process.env.NOVEL_DB_PATH);
   const novelStore = new NovelStore(db);
@@ -24,6 +25,11 @@ const bootstrap = `
   new StyleReferenceStore(db).addStyleReference('sdk-novel', { name: '样本文风', content: '长街落雪，少年驻足。' });
   const [, act] = outlineStore.saveOutlineTree('sdk-novel', [{ name: '部', summary: '部梗概', acts: [{ name: '幕', summary: '幕梗概', keyPlotPoints: ['拾遗'] }] }]);
   const chapter = outlineStore.addOutlineNode('sdk-novel', { type: 'chapter', name: '章', parentId: act.id, sort: 1, summary: '少年拾遗' });
+  if (process.env.SDK_CANCEL_PHASE === 'revising') {
+    const oldFile = process.env.NOVEL_OUTPUT_DIR + '-existing.md';
+    writeFileSync(oldFile, '原有正文');
+    new DocumentStore(db).saveChapterDocument('sdk-novel', chapter.id, oldFile, 4);
+  }
   process.env.SDK_CHAPTER_ID = chapter.id;
   if (process.argv.at(-1) === 'sdk-chapter') process.argv[process.argv.length - 1] = chapter.id;
   db.close();
@@ -34,6 +40,18 @@ const bootstrap = `
     const input = JSON.stringify({ messages: body.messages, system: body.system });
     const review = input.includes('一次返回内容约束');
     const patch = input.includes('只返回段落补丁');
+    const phase = review ? 'reviewing' : patch ? 'revising' : 'drafting';
+    if (process.env.SDK_CANCEL_PHASE === phase) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 700);
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          process.stderr.write('SDK_REQUEST_ABORTED\\n');
+          reject(init.signal.reason);
+        }, { once: true });
+        process.stderr.write('SDK_REQUEST_PENDING\\n');
+      });
+    }
     if (!review) writingRound++;
     requests.push({ review, patch, url: String(url), body });
     const current = '第' + writingRound + '稿写作内容。';
@@ -84,7 +102,7 @@ const directRun = `
   verifyDb.close();
 `;
 
-async function runProbe(provider: string, options: { fallback?: boolean; noUsage?: boolean; headless?: boolean; cacheUsage?: "missing" | "zero"; basicUsage?: string; reviewProvider?: string; reviewModel?: boolean } = {}) {
+async function runProbe(provider: string, options: { fallback?: boolean; noUsage?: boolean; headless?: boolean; cacheUsage?: "missing" | "zero"; basicUsage?: string; reviewProvider?: string; reviewModel?: boolean; cancelPhase?: "drafting" | "reviewing" | "revising" } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "novel-writing-sdk-"));
   try {
     const env = {
@@ -98,6 +116,7 @@ async function runProbe(provider: string, options: { fallback?: boolean; noUsage
       SDK_NO_USAGE: options.noUsage ? "1" : "0",
       SDK_CACHE_USAGE: options.cacheUsage ?? "present",
       SDK_BASIC_USAGE: options.basicUsage ?? "present",
+      SDK_CANCEL_PHASE: options.cancelPhase ?? "",
       // 独立校审模型三项齐全：审校应改走校审端点，写作请求不受影响
       ...(options.reviewModel ? {
         REVIEW_MODEL_PROVIDER: "openai",
@@ -119,6 +138,36 @@ async function runProbe(provider: string, options: { fallback?: boolean; noUsage
       stdin: "pipe", stdout: "pipe", stderr: "pipe",
     });
     try {
+      if (options.cancelPhase) {
+        const output = new Response(proc.stdout).text();
+        const diagnostics = proc.stderr.pipeThrough(new TextDecoderStream()).getReader();
+        let stderr = "";
+        while (!stderr.includes("SDK_REQUEST_PENDING")) {
+          const chunk = await diagnostics.read();
+          if (chunk.done) throw new Error(`正文请求未开始：${stderr}`);
+          stderr += chunk.value;
+        }
+        if (options.cancelPhase === "drafting" && process.platform !== "win32") proc.kill("SIGTERM");
+        else proc.stdin.end();
+        for (;;) {
+          const chunk = await diagnostics.read();
+          if (chunk.done) break;
+          stderr += chunk.value;
+        }
+        expect(await proc.exited).toBe(0);
+        const stdout = await output;
+        const db = openDatabase(env.NOVEL_DB_PATH);
+        try {
+          const documents = db.query<{ file_path: string }, []>("SELECT file_path FROM documents").all();
+          if (options.cancelPhase === "revising") {
+            expect(documents).toEqual([{ file_path: env.NOVEL_OUTPUT_DIR + "-existing.md" }]);
+            expect(await Bun.file(documents[0]!.file_path).text()).toBe("原有正文");
+          } else {
+            expect(documents).toEqual([]);
+          }
+        } finally { db.close(); }
+        return { stdout, stderr };
+      }
       const [stdout, stderr, exit] = await Promise.all([
         new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
       ]);
@@ -127,6 +176,16 @@ async function runProbe(provider: string, options: { fallback?: boolean; noUsage
     } finally { proc.kill(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
+
+test.each(["drafting", "reviewing", "revising"] as const)(
+  "停止正文时中断进行中的 %s 请求并保护正文数据", async (cancelPhase) => {
+    const { stdout, stderr } = await runProbe("openai", { headless: true, cancelPhase });
+    expect(stderr).toContain("SDK_REQUEST_ABORTED");
+    expect(stdout).not.toContain('"phase":"saving"');
+    expect(stdout).not.toContain('"type":"run_finished"');
+    expect(stdout).not.toContain('"fatal":true');
+  },
+);
 
 test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：局部补丁、独立审校、缓存配置与模型指标", async (provider) => {
   const { stdout, stderr } = await runProbe(provider);

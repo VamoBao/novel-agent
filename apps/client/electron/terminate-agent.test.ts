@@ -3,12 +3,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { terminateAgent } from "./terminate-agent";
 
-test("停止返回时旧 Agent 确实退出，允许稍后清理后退出", async () => {
+test("停止先关闭 Agent 输入，等待异步清理后退出", async () => {
   const child = spawn(process.execPath, ["--eval", `
-    process.on('SIGTERM', () => setTimeout(() => process.exit(0), 30));
-    setInterval(() => {}, 1000);
+    process.on('SIGTERM', () => process.exit(9));
+    process.stdin.on('end', () => setTimeout(() => process.exit(0), 30));
+    process.stdin.resume();
     process.stdout.write('ready');
-  `], { stdio: ["ignore", "pipe", "pipe"] });
+  `], { stdio: ["pipe", "pipe", "pipe"] });
   await once(child.stdout!, "data");
   try {
     await terminateAgent(child);

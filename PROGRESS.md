@@ -4,7 +4,7 @@
 
 ## 进行中
 
-- 2026-11-27 [fix] 分层恢复审核修复（进行中，2026-11-27 暂停）：按[计划](docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)逐项修复并各自原子提交。已完成 10 项——E1 内存库路径（5beb448）、F3 确定性入库与阶段推进同事务（7a21212）、F1 伏笔细化按轮次恢复（8d57863）、F4 交互角色入库同事务（8e07772）、F10+F5 续跑消息与快照失败中止（0a41fb8）、F9+F11+F12 阶段指针与失败摘要与世界观描述（a098ab8）、F7 react-loop 子实例与消息续跑（7b81bf8）。**剩余 4 项未开始**：F2 润色恢复（用户可见：同小说第二次润色返回旧结果、重试入口必报错）、F6 CLI 统一取消（EOF 后模型仍提交未确认世界观）、F8 SIGTERM 优雅收尾（根锁不释放）、C1 死代码与文档同步。落点、修法与验收见[模块进度](apps/agent/src/workflows/PROGRESS.md)的「进行中」与「已知 Bug」。AC（本机口径，经用户确认）：typecheck / lint 通过；全量 680 过 / 121 败，真实失败 11 项、环境类 98 项，相对修复前基线无新增，另有 61 项转绿；Linux 全量复核待推送前执行。
+- 2026-11-27 [fix] 分层恢复审核修复按[计划](docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)推进，剩余 C1 死代码与文档同步。F6、F8 的复审已覆盖 CLI SIGINT 结束读行、旧 EOF 工具轮次恢复、Electron 通过 stdin EOF 释放根锁，以及正文起稿、审校、修订可取消并保留旧正文。各项进度与验证见[模块进度](apps/agent/src/workflows/PROGRESS.md)。
 
 ## 已完成
 

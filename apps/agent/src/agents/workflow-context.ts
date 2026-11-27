@@ -372,12 +372,13 @@ export class ReactLoopSession {
     return results.__accepted as T | undefined;
   }
 
-  /** 写入接纳凭据（独立提交，先于后续 SDK step）。 */
+  /** 写入接纳凭据。传入 undefined 时清理旧凭据。 */
   acceptResult<T>(value: T): void {
     const loop = this.loopInstance();
     if (!loop) return;
     const results = { ...((loop.result ?? {}) as Record<string, unknown>) };
-    results.__accepted = value;
+    if (value === undefined) delete results.__accepted;
+    else results.__accepted = value;
     this.host.store.update({ id: loop.id, token: this.host.writeToken.token }, { result: results });
   }
 

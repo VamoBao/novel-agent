@@ -69,12 +69,13 @@ class TtyLineSource extends SerialLineSource implements LineSource {
   constructor() {
     super();
     this.rl.on("close", () => {
+      const interrupted = !this.closed;
       this.closed = true;
       this.pending?.(null);
       this.pending = null;
       this.abortAll();
       // Ctrl+D / 输入流关闭：用户不再提供输入，按主动取消处理（不当作「请模型继续」）
-      notifyInterrupt();
+      if (interrupted) notifyInterrupt();
     });
   }
 
@@ -93,6 +94,7 @@ class TtyLineSource extends SerialLineSource implements LineSource {
   }
 
   close(): void {
+    this.closed = true;
     this.rl.close();
   }
 }
@@ -159,6 +161,8 @@ class PipedLineSource extends SerialLineSource implements LineSource {
   }
 
   close(): void {
+    this.lines.length = 0;
+    this.partial = "";
     this.onEof();
     // 必须销毁流：打开的 stdin 数据监听会挂住事件循环，导致工作流完成后进程无法退出
     //（NodeJS.ReadableStream 类型上无 destroy，运行时存在）
@@ -172,7 +176,7 @@ const source: LineSource =
     ? new TtyLineSource()
     : new PipedLineSource(process.stdin);
 
-/** 输入通道被关闭或用户中断（Ctrl+C / Ctrl+D / 管道耗尽）时的监听者：入口据此触发统一取消。 */
+/** 终端关闭或收到 SIGINT 时的监听者。管道耗尽由读行返回 null 通知调用方。 */
 const interruptionListeners: (() => void)[] = [];
 /** 已中断标记：中断后再注册的监听者立即收到通知（注册晚于 EOF 时不丢信号）。 */
 let interrupted = false;
@@ -180,7 +184,7 @@ let interrupted = false;
 /**
  * 注册「输入通道中断」回调（CLI 入口用）。
  *
- * 语义与 stdio 模式的 EOF/SIGTERM 一致：用户不再提供输入即视为主动取消，
+ * 语义与 stdio 模式的 EOF/SIGTERM 一致：终端关闭即视为主动取消，
  * 运行链保持 pending、不写 failure，而不是把 EOF 当成「请模型继续」。
  */
 export function onPromptInterrupt(listener: () => void): void {
@@ -198,7 +202,10 @@ function notifyInterrupt(): void {
   for (const listener of interruptionListeners) listener();
 }
 
-process.on("SIGINT", notifyInterrupt);
+process.on("SIGINT", () => {
+  notifyInterrupt();
+  source.close();
+});
 
 /** 流程正常收尾：只关闭输入源，不当作「用户中断」。 */
 export function closePrompt(): void {

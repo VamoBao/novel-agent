@@ -14,15 +14,15 @@
   - [x] F11 失败链记录异常摘要（`result.__error`，重试清除）；未达终态经 `ReactTerminalError` 归为 `llm error`
   - [x] F12 世界观初始描述持久化（`worldview` 子实例的 `description` / `persist` 阶段）
   - [x] F7 react-loop 子实例与消息续跑（循环实例承载消息与接纳凭据；提示词未变才续跑，变了换新上下文；未交终态的循环行复位重跑）
-  - [x] F6 CLI 接入统一取消（ask_user 拿不到应答即中止，不再把 EOF 提示交给模型；SDK 包装的 tool-error 在运行器内还原为中止并打断请求；CLI 入口接 SIGINT 与 SessionCancellation）
-  - [x] F8 SIGTERM 优雅收尾并识别取消错误（收到信号只触发取消，超时兜底退出；取消错误按正常退出处理不再报 fatal；单轮 generateObject 透传取消信号）
+  - [x] F6 CLI 接入统一取消（SIGINT 结束挂起的读行；工具中止保留上一完整轮次；旧断点内的取消错误随所属轮次裁掉）。
+  - [x] F8 宿主停止优雅收尾（Electron 主动关闭 stdin，headless 经 EOF 或 SIGTERM 取消并释放根锁；正文初稿、审校、修订传递取消信号，保存前检查取消）。
   - [x] F2 润色按请求区分、种子表单持久化、结果可重发（每次点击新建根；种子表单存 validate_form 产物；polish-result 带 runId 且协议升 v5；客户端只应用绑定运行的结果，书库重试入口进入角色表单续跑）
   - [ ] C1 死代码清理与文档同步
   - [x] E1 内存库路径不创建目录（Windows 上 `openDatabase(':memory:')` 不再抛 `EEXIST`）
 
-  **2026-11-27 暂停**（用户指示）：F3 / F1 / F4 / F10 / F5 / F9 / F11 / F12 / F7 / E1 已完成并逐项提交（`7a21212`…`7b81bf8`）。剩余 F6、F8、F2、C1 未开始，接续时从本清单继续；验证口径与实施顺序见计划文档。
+  F6、F8 的回归覆盖 CLI 管道内等待输入时的 SIGINT、headless EOF 后释放根锁、旧取消断点恢复，以及正文三种模型调用中断与重生成保留旧正文。
 
-  剩余项的落点与验收（接续时按此执行，修法与原因详见计划文档）：
+  早期审查记录（修法与原因详见计划文档）：
 
   - **F6 CLI 统一取消**：`apps/agent/src/index.ts` 的 `createNovel` 没有传 `cancellation`；`CliChannel` 与 `cli/prompt.ts` 也没有取消钩子，`ask_user` 遇 EOF 仍把「用户已终止输入」回给模型让其继续提交。修法：`cli/prompt.ts` 暴露输入关闭回调（readline close / 管道 end / SIGINT 三处），入口建 `SessionCancellation` 并在回调里 `cancel()`，再经 `CreateNovelOptions.cancellation` 传入。验收：管道输入在世界观追问处 EOF 后模型零调用、未确认世界观不入库、根保持 `pending` 且 reason 为空（stdio 路径已有同样断言可参照）。
   - **F8 SIGTERM 优雅收尾**：`apps/agent/src/headless.ts` 的 `SIGTERM` 处理是 `cancel(); process.exit(0)`，同步退出导致 `runWorkflow` 的 `finally` 不执行、根锁不释放（现状靠死进程接管兜底；Windows 上 Electron 停止即强杀，PID 复用时该根会一直报「运行仍被活进程占用」且无解除入口）。修法：收到信号只 `cancel()`，让流程自然收尾，超时（如 3s）再强制退出；同时把单轮 `generateObject`（受众、冲突、润色）接入取消信号，否则模型调用期间取消仍会抛 `DOMException AbortError` 并被当成 fatal。验收：停止后根 `pending`、`owner_token` 为空；取消期间的 `AbortError` 不再作为 fatal error 发给客户端。
@@ -87,8 +87,6 @@
 - （非阻塞）deepseek-flash 在主角归一化时可能小幅补全用户未提及字段——本模块角色 Agent 的「确认门」兜底，用户答 n 可重新描述；换更强模型可进一步降低漂移
 - （恢复边界）四条主流程按分层运行实例恢复：已完成子节点直接交付，未接纳的阶段从自身入口重跑（草稿类问答可重问）。正文生成（`write-chapter`）的模型生成/审校/补丁/落盘恢复仍在 chapter-writing-agent 待办中。
 - **（待修·用户可见，F2）角色润色**：同一小说第二次点「AI 润色」会直接返回第一次的结果而不调用模型（按「小说 + characterId」复用已完成根）；书库「重试角色润色」入口进入新建小说页且必报 ZodError（种子表单未持久化），结果也不会重发到表单。修复方案见「进行中」F2。
-- **（待修·F6）CLI 输入关闭**：CLI 模式（`bun run dev`）在世界观追问处按 Ctrl+D 后，模型仍会被再调用一次并把未确认的世界观提交入库；stdio（Electron）路径无此问题。
-- **（待修·F8）停止后运行锁**：`SIGTERM` 同步退出使根锁不释放，现状靠死进程接管兜底；若 PID 被复用，该运行会一直报「运行仍被活进程占用」且没有放弃运行入口。Windows 上 Electron 停止即强杀，每次停止都会留下此类记录。
 - （环境·非产品缺陷）本机 Windows 上全量测试约有 98 项因清理临时目录报 `EBUSY` 失败（Bun 的 SQLite 句柄要到 GC 才释放，Linux 上删除已打开文件本来就成功）。本次改动涉及的文件已加 GC 重试，其余测试文件未改。
 
 ## 待办与后续接入点

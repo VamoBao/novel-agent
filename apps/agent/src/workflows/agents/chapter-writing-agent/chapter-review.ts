@@ -110,6 +110,7 @@ export async function reviewChapter(
   reviewModel: LanguageModelV4,
   onUsage: (usage: LanguageModelUsage) => void,
   pending?: PendingReview,
+  abortSignal?: AbortSignal,
 ): Promise<ReviewedDraft> {
   const rules = [
     "【内容】作为设定审校编辑，检查本章事实与创作资料。",
@@ -131,6 +132,7 @@ export async function reviewChapter(
   const materials = buildReviewMaterials(input, true);
   const result = await generateObject({
     model: reviewModel,
+    abortSignal,
     system: REVIEW_SYSTEM,
     schema: reviewSchema,
     schemaName: "chapter_joint_review",
