@@ -81,17 +81,27 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
   const context = currentWorkflowContext();
   let persistedMessages = messages;
   let persistenceError: unknown;
+  // 运行器自持的中止源：断点写入失败时立即打断当前请求，与外部取消信号合并后交给 SDK。
+  // SDK 的 notify 会吞掉回调异常，不主动 abort 会让模型继续在没有断点的情况下前进。
+  const abort = new AbortController();
+  const externalAbort = currentAbortSignal();
+  if (externalAbort) {
+    if (externalAbort.aborted) abort.abort(externalAbort.reason);
+    else externalAbort.addEventListener("abort", () => abort.abort(externalAbort.reason), { once: true });
+  }
   const activity = options.activity ? new AgentActivity(options.activity) : undefined;
   const observedTools = activity?.observeTools(tools) ?? tools;
 
-  /** 写入当前运行实例；失败记首个异常并中断本次模型请求。 */
+  /** 写入当前运行实例；失败记首个异常并中止本次模型请求。 */
   const persist = (toSave: ModelMessage[]): void => {
-    if (!context || persistenceError !== undefined) return;
+    // 先更新内存态：没有运行上下文（脚本 / 单测直调）时续跑仍须带上上一轮回复
     persistedMessages = toSave;
+    if (!context || persistenceError !== undefined) return;
     try {
       context.saveMessages(system, toSave);
     } catch (error) {
-      persistenceError = error;
+      if (persistenceError === undefined) persistenceError = error;
+      abort.abort(error);
       throw error;
     }
   };
@@ -116,7 +126,7 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
         system,
         messages,
         tools: observedTools,
-        abortSignal: currentAbortSignal(),
+        abortSignal: abort.signal,
         onToolExecutionStart: ({ toolCall }) => activity?.startTool(toolCall),
         onToolExecutionEnd: ({ toolCall, toolOutput }) => {
           activity?.endTool(toolCall.toolCallId,
@@ -167,6 +177,12 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
     };
   } catch (error) {
     activity?.finish(error, true);
-    throw error;
+    // 断点写入失败触发的 abort 会让 SDK 抛 AbortError：把原始持久化异常挂在 SDK 错误上抛出，
+    // 便于调度层按 workflow error 归类并保留可诊断信息
+    if (persistenceError !== undefined && error instanceof Error) {
+      (error as Error & { persistenceError?: unknown }).persistenceError = persistenceError;
+      throw error;
+    }
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
