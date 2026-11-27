@@ -15,7 +15,7 @@
   - [x] F12 世界观初始描述持久化（`worldview` 子实例的 `description` / `persist` 阶段）
   - [x] F7 react-loop 子实例与消息续跑（循环实例承载消息与接纳凭据；提示词未变才续跑，变了换新上下文；未交终态的循环行复位重跑）
   - [x] F6 CLI 接入统一取消（ask_user 拿不到应答即中止，不再把 EOF 提示交给模型；SDK 包装的 tool-error 在运行器内还原为中止并打断请求；CLI 入口接 SIGINT 与 SessionCancellation）
-  - [ ] F8 SIGTERM 优雅收尾并识别取消错误
+  - [x] F8 SIGTERM 优雅收尾并识别取消错误（收到信号只触发取消，超时兜底退出；取消错误按正常退出处理不再报 fatal；单轮 generateObject 透传取消信号）
   - [x] F2 润色按请求区分、种子表单持久化、结果可重发（每次点击新建根；种子表单存 validate_form 产物；polish-result 带 runId 且协议升 v5；客户端只应用绑定运行的结果，书库重试入口进入角色表单续跑）
   - [ ] C1 死代码清理与文档同步
   - [x] E1 内存库路径不创建目录（Windows 上 `openDatabase(':memory:')` 不再抛 `EEXIST`）

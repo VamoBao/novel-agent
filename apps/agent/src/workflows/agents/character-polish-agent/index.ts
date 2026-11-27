@@ -8,6 +8,7 @@ import { getDefaultCharacterStore, type CharacterStore } from "../../../state/ch
 import { WorkflowInstanceStore } from "../../../state/workflow-instance-store";
 import { SessionCancellation } from "../../../agents/cancellation";
 import { runWorkflow, type WorkflowRunNotice } from "../../../agents/workflow-runner";
+import { currentAbortSignal } from "../../../agents/cancellation";
 import type { WorkflowContext } from "../../../agents/workflow-context";
 
 /** 润色要求补齐全部字段；使用独立输出契约，兼容 OpenAI 严格 schema，
@@ -155,6 +156,8 @@ async function doPolish(
   const { object: polished } = await generateObject({
     model,
     schema: polishedCharacterSchema,
+    // 取消信号透传：宿主停止时打断这次单轮润色
+    abortSignal: currentAbortSignal(),
     prompt: [
       "你是一名专业的小说角色设定编辑。请结合下面的小说世界观，对用户填写的角色卡做全字段润色。",
       "",

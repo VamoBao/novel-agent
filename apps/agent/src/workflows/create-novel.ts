@@ -14,6 +14,7 @@ import { getDefaultLocationStore, type LocationStore } from "../state/location-s
 import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { collectWorldview } from "./agents/worldview-agent";
 import { runAgentActivity } from "../agents/activity";
+import { currentAbortSignal } from "../agents/cancellation";
 import { createCharacter } from "./agents/character-agent";
 import { createOutline } from "./agents/outline-agent";
 import { autoCreateCharacters, filterNewCharacters } from "./agents/auto-character-agent";
@@ -212,6 +213,8 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
       async () => (await generateObject({
         model,
         schema: audienceSuggestionSchema,
+        // 取消信号透传：宿主停止时打断这次单轮调用，而不是等它跑完
+        abortSignal: currentAbortSignal(),
         prompt: `小说类型：${genre}。请列出该类型小说常见且典型的目标受众群体（5-8 个），每个附一句话阅读偏好说明。`,
       })).object,
     );
@@ -270,6 +273,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
       { channel, name: "核心冲突整理", input: description },
       async () => (await generateObject({
         model,
+        abortSignal: currentAbortSignal(),
         schema: coreConflictSchema,
         prompt: `小说类型：${genre}。用户对核心冲突的描述：\n${description}\n\n请整理为结构化核心冲突，三项均需基于用户描述提炼，可合理细化但不得虚构冲突主轴。`,
       })).object,

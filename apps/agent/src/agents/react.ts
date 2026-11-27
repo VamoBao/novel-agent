@@ -176,6 +176,8 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
       stepCount += result.steps.length;
       finishReason = result.finishReason;
 
+      // 工具内用户中止优先上抛：abort 后 SDK 可能正常返回，不能当成成功
+      if (toolAbortError !== undefined) throw toolAbortError;
       if (persistenceError !== undefined) {
         throw new Error("运行断点写入失败，已停止后续模型调用", { cause: persistenceError });
       }

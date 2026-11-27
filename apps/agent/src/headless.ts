@@ -208,10 +208,14 @@ async function main(): Promise<void> {
     }
     cancel();
   });
-  // 宿主停止（Electron stop / 进程回收）：先触发取消释放运行锁，再退出
+  // 宿主停止（Electron stop / 进程回收）：只触发取消，让 runWorkflow 的收尾执行完毕
+  // （活动链保持 pending、释放根锁）后再退出；超时兜底防止卡死在不可中断的调用上。
+  // 此前这里是 cancel() 后同步 process.exit(0)，根锁不会释放——Windows 上 Electron
+  // 停止即强杀，每次都会留下带旧 PID 的锁记录。
   process.on("SIGTERM", () => {
     cancel();
-    process.exit(0);
+    const forceExit = setTimeout(() => process.exit(0), 3000);
+    forceExit.unref();
   });
 
   try {
@@ -220,16 +224,18 @@ async function main(): Promise<void> {
     const novelId = await runSession(session, channel, send, cancellation);
     send({ type: "run_finished", novelId });
   } catch (error) {
-    if (error instanceof UserAbortedError) {
-      // client 已断开，无处可发，安静退出（EOF 前完成的写入均已落库）
-      process.exit(0);
+    // 主动取消（宿主 stop / stdin EOF / Ctrl+C）：runWorkflow 已完成收尾（保持 pending、
+    // 释放根锁），这里只需安静退出，不把取消报成 fatal error
+    if (error instanceof UserAbortedError || cancellation.isCancelled) {
+      process.exitCode = 0;
+    } else {
+      send({
+        type: "error",
+        message: error instanceof Error ? error.message : String(error),
+        fatal: true,
+      });
+      process.exitCode = 1;
     }
-    send({
-      type: "error",
-      message: error instanceof Error ? error.message : String(error),
-      fatal: true,
-    });
-    process.exitCode = 1;
   } finally {
     channel.close();
   }
