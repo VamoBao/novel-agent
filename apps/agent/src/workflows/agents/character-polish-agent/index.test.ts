@@ -189,7 +189,15 @@ async function setupDb(options: {
     seededCharacterId,
     cleanup: async () => {
       db.close();
-      await rm(dir, { recursive: true, force: true });
+      // Windows 上 Bun 的 SQLite 句柄要到 GC 才释放：回收后重试删除，否则临时目录 EBUSY
+      for (let attempt = 1; ; attempt += 1) {
+        try { await rm(dir, { recursive: true, force: true }); return; }
+        catch (error) {
+          if (attempt >= 10) throw error;
+          Bun.gc(true);
+          await Bun.sleep(30);
+        }
+      }
     },
   };
 }
