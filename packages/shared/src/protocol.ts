@@ -6,7 +6,7 @@ import { viewSchema } from "./views";
 import { activitySchema } from "./activity";
 
 /** stdio JSON 行协议版本；hello 时不一致由 client 拒绝继续 */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** 创作流程阶段（client 侧 StageBar 进度展示用）；pov 为叙事视角步骤（类型之后），chapter 为单幕章节规划会话阶段，不进新建小说全流程 */
 export const stageSchema = z.enum([
@@ -90,8 +90,12 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("run_finished"),
     novelId: z.string(),
   }),
-  /** 角色润色结果：LLM 全字段润色后的完整角色卡（客户端回填表单，不自动入库） */
-  z.object({ type: z.literal("polish-result"), character: characterSchema }),
+  /**
+   * 角色润色结果：LLM 全字段润色后的完整角色卡（客户端回填表单，不自动入库）。
+   * `runId` 标识该结果属于哪一次润色请求——客户端只应用当前表单所绑定运行的结果，
+   * 避免迟到的旧请求覆盖另一份表单。
+   */
+  z.object({ type: z.literal("polish-result"), runId: z.string().min(1), character: characterSchema }),
   /** round 为当前尝试，report.round 为实际审校或保存的稿件版本。 */
   z.object({
     type: z.literal("write-progress"),

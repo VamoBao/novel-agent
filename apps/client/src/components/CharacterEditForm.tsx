@@ -109,6 +109,8 @@ interface CharacterEditFormProps {
   novelId: string;
   /** 世界观是否已确认（润色的依据；未确认时 AI 润色禁用） */
   hasWorldview: boolean;
+  /** 书库「重试角色润色」进入时的运行标识：表单挂载即续跑，结果按该 runId 回填 */
+  resumePolishRunId?: string;
   /** 提交成功（返回新建的角色条目） */
   onSubmitted: (entry: CharacterEntry) => void;
   /** 取消：退出表单，不做任何修改 */
@@ -128,6 +130,7 @@ interface CharacterEditFormProps {
 export function CharacterEditForm({
   novelId,
   hasWorldview,
+  resumePolishRunId,
   onSubmitted,
   onCancel,
 }: CharacterEditFormProps) {
@@ -135,22 +138,39 @@ export function CharacterEditForm({
   const [polishing, setPolishing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 当前表单绑定哪一次润色请求：只应用它的结果，迟到的旧请求不得覆盖本表单 */
+  const polishRunRef = useRef<string | null>(resumePolishRunId ?? null);
+  // 润色进行中标记的 ref 版本（订阅回调与卸载收尾都要读最新值）
+  const polishingRef = useRef(polishing);
+  polishingRef.current = polishing;
 
   // 润色会话消息订阅：结果回填表单；会话收尾 / 错误复位润色态
   useEffect(() => {
     const offMessage = window.agent.onMessage((message) => {
+      if (message.type === "workflow-run") {
+        // 客户端发起后由 agent 回传运行标识：记住它，稍后只认这一条结果
+        if (polishingRef.current && polishRunRef.current === null) polishRunRef.current = message.runId;
+        return;
+      }
       if (message.type === "polish-result") {
+        // 只应用本表单绑定的那次请求的结果（恢复态下绑定值来自书库入口）
+        if (polishRunRef.current !== null && message.runId !== polishRunRef.current) return;
+        polishRunRef.current = message.runId;
         setForm(fromCharacter(message.character));
         setPolishing(false);
         setError(null);
       } else if (message.type === "run_finished" || message.type === "error") {
         if (message.type === "error") setError(message.message);
         setPolishing(false);
+        polishRunRef.current = null;
         // 收尾兜底：确保单例 agent 空闲，不影响下一次润色（对已退出进程是空操作）
         void window.agent.stop();
       }
     });
-    const offExit = window.agent.onExit(() => setPolishing(false));
+    const offExit = window.agent.onExit(() => {
+      setPolishing(false);
+      polishRunRef.current = null;
+    });
     return () => {
       offMessage();
       offExit();
@@ -158,14 +178,20 @@ export function CharacterEditForm({
   }, []);
 
   // 卸载时若润色仍在进行（用户取消编辑 / 切换节点）：中止会话
-  const polishingRef = useRef(polishing);
-  polishingRef.current = polishing;
   useEffect(
     () => () => {
       if (polishingRef.current) void window.agent.stop();
     },
     [],
   );
+
+  // 书库「重试角色润色」进入本表单：自动续跑该次运行，结果按 runId 回填
+  useEffect(() => {
+    if (!resumePolishRunId) return;
+    setPolishing(true);
+    setError(null);
+    void window.agent.start({ mode: "resume", runId: resumePolishRunId });
+  }, [resumePolishRunId]);
 
   const setField = (field: keyof FormState, value: string): void => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -180,6 +206,8 @@ export function CharacterEditForm({
   const polish = (): void => {
     setPolishing(true);
     setError(null);
+    // 每次点击都是一次新请求：先清掉旧绑定，等 agent 回传本次 runId
+    polishRunRef.current = null;
     void window.agent.start({
       mode: "polish-character",
       novelId,

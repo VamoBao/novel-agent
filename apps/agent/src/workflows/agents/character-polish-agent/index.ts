@@ -63,13 +63,12 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
     throw new Error(`小说不存在，无法润色角色：${novelId}`);
   }
 
-  // 润色是单次表单请求：以「小说 + 表单种子」区分调用，重连沿用原请求
-  const resumeRun = options.resumeRunId
-    ? instanceStore.get(options.resumeRunId)
-    : instanceStore.findPendingRoot("polish-character", novelId, polyTargetKey(characterId))
-      ?? instanceStore.findLatestRoot("polish-character", novelId, polyTargetKey(characterId));
-  if (options.resumeRunId && !resumeRun) throw new Error("需要恢复的工作流不存在");
-
+  // 润色是单次表单请求：只按 runId 恢复（由客户端经 resume 入口显式发起）。
+  // 每次点击「AI 润色」都新建根——按「小说 + 角色」复用最近一次根会让第二次点击
+  // 直接返回上一次的结果，用户改了表单也拿不到新润色。
+  if (options.resumeRunId && !instanceStore.get(options.resumeRunId)) {
+    throw new Error("需要恢复的工作流不存在");
+  }
   const run = await runWorkflow(
     {
       store: instanceStore,
@@ -77,7 +76,9 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
       kind: "polish-character",
       targetId: polyTargetKey(characterId),
       channel,
-      ...(resumeRun === undefined ? {} : { resumeRunId: resumeRun.id, resumeCompleted: true }),
+      ...(options.resumeRunId === undefined
+        ? {}
+        : { resumeRunId: options.resumeRunId, resumeCompleted: true }),
       ...(options.onRun === undefined ? {} : { onRun: options.onRun }),
       ...(options.cancellation === undefined ? {} : { cancellation: options.cancellation }),
     },
@@ -88,7 +89,10 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
   return run.result;
 }
 
-/** 润色请求的定位键：编辑流用角色 ID，新建流用固定占位（同小说同流复用）。 */
+/**
+ * 润色请求的定位键：编辑流用角色 ID，新建流用固定占位。
+ * 仅用于运行行上的目标标识（恢复摘要展示），不再参与「复用哪一次请求」的判断。
+ */
 function polyTargetKey(characterId: string | undefined): string | null {
   return characterId === undefined ? null : characterId;
 }
@@ -110,8 +114,8 @@ async function runPolish(
   const worldviewStore = options.worldviewStore;
   const characterStore = options.characterStore;
 
-  // validate_form：前置校验与种子表单固定（校验失败不进入模型调用）
-  const { novel, worldview } = await context.runStage("validate_form", {}, () => {
+  // validate_form：前置校验；种子表单作为阶段 input 持久化，重连不依赖客户端重传
+  const { novel, worldview, seedForm } = await context.runStage("validate_form", { form, characterId: characterId ?? null }, () => {
     const novel = novelStore.getNovel(novelId);
     if (!novel) {
       throw new Error(`小说不存在，无法润色角色：${novelId}`);
@@ -129,11 +133,12 @@ async function runPolish(
     if (!storedWorldview) {
       throw new Error("该小说世界观未确认（库中无记录），无法润色角色");
     }
-    return { novel, worldview: storedWorldview.worldview };
+    return { novel, worldview: storedWorldview.worldview, seedForm: form };
   });
 
-  // polish：单轮结构化润色（同一请求恢复时复用凭据，不重复花费模型调用）
-  const character = await context.runStage("polish", {}, () => doPolish(novel, worldview, form, channel));
+  // polish：单轮结构化润色。命中阶段结果即复用，恢复不重复花费模型调用
+  const character = await context.runStage("polish", { form: seedForm }, () =>
+    doPolish(novel, worldview, seedForm, channel));
   return { novelId, character };
 }
 

@@ -74,7 +74,22 @@ async function runSession(
   switch (session.kind) {
     case "create":
       return (await createNovel({ channel, onRun, cancellation })).id;
-    case "resume": return resumeWorkflow(session.runId, { channel, onRun, cancellation });
+    case "resume": {
+      let resumeRunId: string | undefined;
+      const resumed = await resumeWorkflow(session.runId, {
+        channel,
+        cancellation,
+        onRun: (run) => {
+          resumeRunId = run.id;
+          onRun(run);
+        },
+      });
+      // 润色恢复：结果重发回表单（客户端按 runId 绑定到对应表单）
+      if (resumed.polishedCharacter) {
+        send({ type: "polish-result", runId: resumeRunId ?? session.runId, character: resumed.polishedCharacter });
+      }
+      return resumed.novelId;
+    }
     case "plan-chapters":
       return (
         await planActChapters({
@@ -93,14 +108,20 @@ async function runSession(
           { cause: error },
         );
       }
+      let polishRunId: string | undefined;
       const { character } = await polishCharacter({
         channel,
         cancellation,
         novelId: session.novelId,
         characterId: session.characterId,
         form,
+        onRun: (run) => {
+          // 先发流程标识再发结果：客户端据此把结果绑定到发起本次润色的表单
+          polishRunId = run.id;
+          send({ type: "workflow-run", runId: run.id, novelId: run.novelId });
+        },
       });
-      send({ type: "polish-result", character });
+      send({ type: "polish-result", runId: polishRunId ?? "", character });
       return session.novelId;
     }
     case "write-chapter":

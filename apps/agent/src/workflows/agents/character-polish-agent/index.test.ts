@@ -9,6 +9,7 @@ import { openDatabase } from "../../../state/db";
 import { NovelStore } from "../../../state/novel-store";
 import { WorldviewStore } from "../../../state/worldview-store";
 import { CharacterStore } from "../../../state/character-store";
+import { WorkflowInstanceStore } from "../../../state/workflow-instance-store";
 import { FakeChannel } from "../../../ui/fake-channel";
 import type { Character, Worldview } from "@novel/shared";
 
@@ -288,3 +289,69 @@ describe("polishCharacter", () => {
     ).rejects.toThrow("角色不属于该小说，无法润色");
   });
 });
+
+const extraCleanup: (() => Promise<void>)[] = [];
+afterAll(async () => {
+  await Promise.all(extraCleanup.map((fn) => fn()));
+});
+
+test("同一小说连续两次润色各自新建请求：模型各调用一次，结果随种子变化", async () => {
+  const ctx = await setupDb({ withWorldview: true });
+  extraCleanup.push(ctx.cleanup);
+  generateObjectCalls = [];
+  generateObjectResult = polishedFixtureFor("甲当归");
+  const first = await polishCharacter({
+    channel: new FakeChannel([]), novelId: NOVEL_ID, form: formFixTureSeed("甲当归"), ...ctx,
+  });
+  // 第二次：换了表单种子，必须重新调用模型而不是复用上一次完成根
+  const secondForm = polishedFixtureFor("乙不成");
+  generateObjectResult = secondForm;
+  const second = await polishCharacter({
+    channel: new FakeChannel([]), novelId: NOVEL_ID, form: formFixTureSeed("乙不成"), ...ctx,
+  });
+  expect(generateObjectCalls).toHaveLength(2);
+  expect(generateObjectCalls[1]!.prompt).toContain("乙不成");
+  expect(first.character.basicInfo.name).toBe("甲当归");
+  // 结果跟随第二次的种子，不再返回第一次的结果
+  expect(second.character.basicInfo.name).toBe("乙不成");
+  expect(second.character).toEqual(secondForm);
+});
+
+test("恢复：种子表单已随 validate_form 阶段持久化，缺失客户端表单也能续跑", async () => {
+  const ctx = await setupDb({ withWorldview: true });
+  extraCleanup.push(ctx.cleanup);
+  generateObjectCalls = [];
+  generateObjectResult = polishedFixture;
+  let runId = "";
+  await polishCharacter({
+    channel: new FakeChannel([]), novelId: NOVEL_ID, form: formFixTureSeed("甲当归"),
+    onRun: (run) => { runId = run.id; }, ...ctx,
+  });
+  // 运行行上留有种子表单（恢复不依赖客户端重传）
+  const stored = (new WorkflowInstanceStore(ctx.novelStore.database).require(runId).result ?? {}) as {
+    validate_form?: { seedForm?: unknown };
+  };
+  expect(stored.validate_form?.seedForm).toMatchObject({ basicInfo: { name: "甲当归" } });
+});
+
+/** 以角色名为种子的最小表单（必填齐备，可过 characterSchema） */
+function formFixTureSeed(name: string) {
+  return {
+    basicInfo: { name },
+    core: { desire: `渴望-${name}`, fear: `恐惧-${name}`, narrativeRole: "主角" },
+    background: `背景-${name}`,
+    creationPurpose: `创作目的-${name}`,
+    endingDirection: `结局方向-${name}`,
+  };
+}
+
+/** 完整润色结果（与种子同名，便于断言「结果跟随种子」） */
+function polishedFixtureFor(name: string) {
+  return {
+    basicInfo: { name, gender: "男", appearance: "身形清瘦" },
+    core: { desire: `渴望-${name}`, fear: `恐惧-${name}`, narrativeRole: "主角" },
+    background: `背景-${name}`, personality: "坚韧", characterGoal: `目标-${name}`,
+    creationPurpose: `创作目的-${name}`, trajectory: "轨迹", endingDirection: `结局方向-${name}`,
+    relationships: "无",
+  };
+}

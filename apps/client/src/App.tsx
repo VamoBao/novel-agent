@@ -54,6 +54,8 @@ export function App() {
   const [chapterPlan, setChapterPlan] = useState<ChapterPlanTarget | null>(null);
   /** 右栏新建角色态（角色组头「＋」进入；提交/取消/改选节点退出） */
   const [creatingCharacter, setCreatingCharacter] = useState(false);
+  /** 「重试角色润色」带入的运行标识：进入新增角色表单并由它续跑，结果回填该表单 */
+  const [resumePolishRunId, setResumePolishRunId] = useState<string | null>(null);
   /** 右栏新建文风态（文风组头「＋」进入；提交/取消/改选节点退出） */
   const [creatingStyle, setCreatingStyle] = useState(false);
   /** 弹框确认中的重生成目标（非 null 时渲染 OutlineRegenDialog） */
@@ -105,6 +107,7 @@ export function App() {
         setDetail(null);
         setDetailError(null);
         setCreatingCharacter(false);
+        setResumePolishRunId(null);
         setCreatingStyle(false);
         return;
     }
@@ -146,6 +149,7 @@ export function App() {
   /** 结构树选中：同时退出新建角色 / 新建文风态（新建中点击其他节点视为取消） */
   const handleSelect = (next: Selection): void => {
     setCreatingCharacter(false);
+    setResumePolishRunId(null);
     setCreatingStyle(false);
     setSelection(next);
   };
@@ -153,6 +157,7 @@ export function App() {
   /** 新增角色提交成功：退出新建态、刷新详情并自动选中新角色 */
   const handleCharacterCreated = (entry: CharacterEntry): void => {
     setCreatingCharacter(false);
+    setResumePolishRunId(null);
     setSelection({ kind: "character", characterId: entry.id });
     if (selectedId) void reloadDetail(selectedId);
   };
@@ -196,6 +201,7 @@ export function App() {
     setResumeRunId(null);
     setSelection(null);
     setCreatingCharacter(false);
+    setResumePolishRunId(null);
     setCreatingStyle(false);
     if (selectedId === novelId) void reloadDetail(novelId);
     void refreshList().then((list) => {
@@ -208,6 +214,8 @@ export function App() {
     setCreating(false);
     setResumeRunId(null);
     setSelection(null);
+    setCreatingCharacter(false);
+    setResumePolishRunId(null);
     void refreshList();
     if (selectedId) void reloadDetail(selectedId);
   };
@@ -439,7 +447,16 @@ export function App() {
                   <button
                     key={run.id}
                     className="tree-node resume-entry"
-                    onClick={() => setResumeRunId(run.id)}
+                    onClick={() => {
+                      // 润色是表单级请求：进入新增角色表单并由它续跑，结果回填该表单；
+                      // 其余三类是整页会话，走创作页恢复
+                      if (run.kind === "polish-character") {
+                        setResumePolishRunId(run.id);
+                        setCreatingCharacter(true);
+                        return;
+                      }
+                      setResumeRunId(run.id);
+                    }}
                     title={failed ? `上次运行失败：${run.reason ?? "未知原因"}（点击重试）` : label}
                   >
                     <Play className="ic" aria-hidden />
@@ -469,8 +486,12 @@ export function App() {
             selection={selection}
             onPlanChapters={handlePlanChapters}
             creatingCharacter={creatingCharacter}
+            {...(resumePolishRunId === null ? {} : { resumePolishRunId })}
             onCreateCharacterSubmitted={handleCharacterCreated}
-            onCreateCharacterCancelled={() => setCreatingCharacter(false)}
+            onCreateCharacterCancelled={() => {
+              setCreatingCharacter(false);
+              setResumePolishRunId(null);
+            }}
             onCharacterSaved={handleCharacterSaved}
             onForeshadowSaved={handleForeshadowSaved}
             onDocumentSaved={handleDocumentSaved}

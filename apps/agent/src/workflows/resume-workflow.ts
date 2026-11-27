@@ -23,7 +23,22 @@ export interface ResumeWorkflowOptions {
  * 根类型决定走哪条编排：create / plan-chapters / regen-outline / polish-character。
  * 已完成根读取最终结果不重复执行；失败根由调度器显式重试。
  */
-export async function resumeWorkflow(runId: string, options: ResumeWorkflowOptions): Promise<string> {
+export interface ResumeWorkflowResult {
+  novelId: string;
+  /** 润色恢复的业务结果：由调用方（headless）以 polish-result 重发到表单 */
+  polishedCharacter?: Character;
+}
+
+/**
+ * 按持久化根运行分发原流程；入口不允许重新指定小说或目标。
+ *
+ * 根类型决定走哪条编排：create / plan-chapters / regen-outline / polish-character。
+ * 已完成根读取最终结果不重复执行；失败根由调度器显式重试。
+ */
+export async function resumeWorkflow(
+  runId: string,
+  options: ResumeWorkflowOptions,
+): Promise<ResumeWorkflowResult> {
   const novelStore = getDefaultNovelStore();
   const instanceStore = new WorkflowInstanceStore(novelStore.database);
   const run = instanceStore.get(runId);
@@ -41,23 +56,31 @@ export async function resumeWorkflow(runId: string, options: ResumeWorkflowOptio
 
   switch (run.kind) {
     case "create":
-      return (await createNovel({ ...common, id: run.novelId })).id;
+      return { novelId: (await createNovel({ ...common, id: run.novelId })).id };
     case "plan-chapters":
       if (!run.targetId) throw new Error("章节规划恢复记录缺少目标幕");
-      return (await planActChapters({ ...common, novelId: run.novelId, actNodeId: run.targetId })).novelId;
+      return {
+        novelId: (await planActChapters({ ...common, novelId: run.novelId, actNodeId: run.targetId })).novelId,
+      };
     case "regen-outline":
-      return (await regenerateOutline({ ...common, novelId: run.novelId })).novelId;
+      return { novelId: (await regenerateOutline({ ...common, novelId: run.novelId })).novelId };
     case "polish-character": {
-      // 润色的种子表单存于运行 input：恢复不依赖客户端重新传参
-      const stored = (run.input ?? {}) as { form?: unknown; characterId?: string };
-      const form = characterSchema.parse(options.polishForm ?? stored.form);
-      await polishCharacter({
+      // 种子表单在 validate_form 阶段产物的 seedForm 上；客户端带了新的表单时以客户端为准
+      const stages = (run.result ?? {}) as { validate_form?: { seedForm?: unknown } };
+      const seed = options.polishForm ?? stages.validate_form?.seedForm;
+      const targetId = (run.input as { characterId?: string } | null)?.characterId
+        ?? (run.targetId === null ? undefined : run.targetId);
+      if (seed === undefined) {
+        throw new Error("润色记录缺少种子表单，无法恢复；请在角色表单里重新点击 AI 润色");
+      }
+      const form = characterSchema.parse(seed);
+      const polished = await polishCharacter({
         ...common,
         novelId: run.novelId,
-        ...(stored.characterId === undefined ? {} : { characterId: stored.characterId }),
+        ...(targetId === undefined ? {} : { characterId: targetId }),
         form,
       });
-      return run.novelId;
+      return { novelId: run.novelId, polishedCharacter: polished.character };
     }
     default:
       throw new Error(`不支持的恢复类型：${run.kind}`);

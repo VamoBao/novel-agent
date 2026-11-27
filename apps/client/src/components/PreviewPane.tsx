@@ -33,6 +33,8 @@ interface PreviewPaneProps {
   onPlanChapters?: (node: OutlineNodeEntry) => void;
   /** 新建角色态（App 持有）：右栏渲染空表单；提交 / 取消 / 改选节点时退出 */
   creatingCharacter?: boolean;
+  /** 书库「重试角色润色」的运行标识：随新建角色态进入表单，挂载即续跑 */
+  resumePolishRunId?: string;
   onCreateCharacterSubmitted?: (entry: CharacterEntry) => void;
   onCreateCharacterCancelled?: () => void;
   /** 角色迁移增删改确认成功后刷新详情（角色 id 稳定，选中不失效） */
@@ -385,6 +387,7 @@ export function PreviewPane({
   selection,
   onPlanChapters,
   creatingCharacter = false,
+  resumePolishRunId,
   onCreateCharacterSubmitted,
   onCreateCharacterCancelled,
   onCharacterSaved,
@@ -468,6 +471,7 @@ export function PreviewPane({
       <CharacterEditForm
         novelId={detail.novel.id}
         hasWorldview={detail.worldview !== null}
+        {...(resumePolishRunId === undefined ? {} : { resumePolishRunId })}
         onSubmitted={onCreateCharacterSubmitted ?? (() => {})}
         onCancel={onCreateCharacterCancelled ?? (() => {})}
       />

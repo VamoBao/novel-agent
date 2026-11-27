@@ -68,6 +68,7 @@ describe("protocol schemas", () => {
     expect(
       agentMessageSchema.parse({
         type: "polish-result",
+        runId: "run-1",
         character: {
           basicInfo: { name: "林澜", gender: "女" },
           core: { desire: "找到妹妹", fear: "失去同伴", narrativeRole: "主角" },
@@ -77,12 +78,26 @@ describe("protocol schemas", () => {
           personality: "外冷内热",
         },
       }),
-    ).toMatchObject({ type: "polish-result" });
+    ).toMatchObject({ type: "polish-result", runId: "run-1" });
     // 角色卡缺必填字段（core）的润色结果被拒绝
     expect(
       agentMessageSchema.safeParse({
         type: "polish-result",
+        runId: "run-1",
         character: { basicInfo: { name: "林澜" } },
+      }).success,
+    ).toBe(false);
+    // 缺 runId 的结果无法绑定到发起它的表单，协议层拒绝
+    expect(
+      agentMessageSchema.safeParse({
+        type: "polish-result",
+        character: {
+          basicInfo: { name: "林澜" },
+          core: { desire: "a", fear: "b", narrativeRole: "主角" },
+          background: "c",
+          creationPurpose: "d",
+          endingDirection: "e",
+        },
       }).success,
     ).toBe(false);
     expect(agentMessageSchema.parse({ type: "error", message: "x", fatal: true })).toMatchObject({
