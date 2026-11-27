@@ -19,11 +19,19 @@ import { runReactAgent } from "./react";
 const dirs: string[] = [];
 const connections: Database[] = [];
 afterEach(async () => {
-  for (const db of connections.splice(0)) db.close();
+  // 先摘掉引用再关闭：GC 才能回收 SQLite 句柄（Windows 上句柄不释放会让临时目录 EBUSY）
+  const closing = connections.splice(0);
+  for (const db of closing) db.close();
+  closing.length = 0;
   for (const dir of dirs.splice(0)) {
     for (let attempt = 1; ; attempt += 1) {
       try { rmSync(dir, { recursive: true, force: true }); break; }
-      catch (error) { if (attempt >= 5) throw error; Bun.gc(true); await Bun.sleep(20); }
+      catch (error) {
+        // 全量并发跑时句柄释放更慢：重试到 20 次（约 1s），仍失败才如实报错
+        if (attempt >= 20) throw error;
+        Bun.gc(true);
+        await Bun.sleep(50);
+      }
     }
   }
 });
@@ -160,6 +168,82 @@ test("无运行上下文时续跑仍带上上一轮回复与工具结果", async
     expect(result.continuations).toBe(1);
     // 第二次请求必须包含第一轮的助手回复（回归：persist 在无上下文时曾直接返回，丢弃该回复）
     expect(requests[1]).toContain("我先说明思路。");
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.AI_SDK_LOG_WARNINGS = originalWarn;
+    for (const [key, value] of savedEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("工具内用户中止不再交给模型：请求立即中止，运行保持 pending", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "react-tool-abort-"));
+  dirs.push(dir);
+  const db = openDatabase(join(dir, "test.db"));
+  connections.push(db);
+  const novelId = new NovelStore(db).createNovel({ name: "工具中止" }).id;
+
+  const savedEnv = new Map(AGENT_ENV_KEYS.map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries({
+    AGENT_MODEL_PROVIDER: "openai", AGENT_MODEL_API_KEY: "test-key",
+    AGENT_MODEL_NAME: "test-model", AGENT_MODEL_BASE_URL: "https://chat-test.example/v1",
+  })) process.env[key] = value;
+  const originalFetch = globalThis.fetch;
+  const originalWarn = globalThis.AI_SDK_LOG_WARNINGS;
+  globalThis.AI_SDK_LOG_WARNINGS = false;
+
+  // 每轮都返回工具调用：若中止没生效，模型会被反复调用
+  let httpRequests = 0;
+  globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+    httpRequests += 1;
+    const body = JSON.parse(String(init.body)) as { model: string };
+    return Response.json({
+      id: "chat-1", object: "chat.completion", created: 1, model: body.model,
+      choices: [{
+        index: 0, finish_reason: "tool_calls",
+        message: {
+          role: "assistant", content: null,
+          tool_calls: [{ id: `call_${httpRequests}`, type: "function", function: { name: "ask", arguments: "{}" } }],
+        },
+      }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }) as typeof fetch;
+
+  try {
+    const { tool } = await import("ai");
+    const { z } = await import("zod");
+    const { UserAbortedError } = await import("../ui/aborted");
+    let toolCalls = 0;
+    const ask = tool({
+      description: "ask",
+      inputSchema: z.object({}),
+      // 输入通道关闭：ask_user 抛中止（此前会被 SDK 包装成 tool-error 交给模型重试）
+      execute: async (): Promise<string> => { toolCalls += 1; throw new UserAbortedError(); },
+    });
+    let thrown = "";
+    await runWorkflow(
+      { store: new WorkflowInstanceStore(db), novelId, kind: "create", channel: { notify: () => {}, stage: () => {} } },
+      async (context) => {
+        await context.runStage("worldview", {}, () =>
+          context.runChild({ callKey: "worldview", kind: "worldview" }, () =>
+            runReactAgent({
+              system: "s", prompt: "p", tools: { ask }, maxSteps: 16, isDone: () => false,
+            })));
+        return null;
+      },
+    ).catch((error: unknown) => { thrown = (error as Error).name; });
+
+    expect(thrown).toBe("UserAbortedError");
+    // 模型只被调用一次；工具也只执行一次（没有空转到 maxSteps）
+    expect(httpRequests).toBe(1);
+    expect(toolCalls).toBe(1);
+    const root = new WorkflowInstanceStore(db).listPendingRoots(novelId)[0]!;
+    // 主动中止不是故障：保持 pending、reason 为空
+    expect(root.status).toBe("pending");
+    expect(root.reason).toBeNull();
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.AI_SDK_LOG_WARNINGS = originalWarn;

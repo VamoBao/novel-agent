@@ -73,6 +73,8 @@ class TtyLineSource extends SerialLineSource implements LineSource {
       this.pending?.(null);
       this.pending = null;
       this.abortAll();
+      // Ctrl+D / 输入流关闭：用户不再提供输入，按主动取消处理（不当作「请模型继续」）
+      notifyInterrupt();
     });
   }
 
@@ -110,6 +112,9 @@ class PipedLineSource extends SerialLineSource implements LineSource {
     super();
     stream.setEncoding("utf8");
     stream.on("data", (chunk: string) => this.onData(chunk));
+    // 注意：管道「end」只表示后续不会再有数据，不代表用户放弃已排队的应答——
+    // 真正的中断判定在「确实要不到应答」处（ask_user / askRequired 拿到 null），
+    // 那里抛 UserAbortedError，由调度层保持 pending。
     stream.on("end", () => this.onEof());
     stream.on("error", () => this.onEof());
   }
@@ -167,6 +172,35 @@ const source: LineSource =
     ? new TtyLineSource()
     : new PipedLineSource(process.stdin);
 
+/** 输入通道被关闭或用户中断（Ctrl+C / Ctrl+D / 管道耗尽）时的监听者：入口据此触发统一取消。 */
+const interruptionListeners: (() => void)[] = [];
+/** 已中断标记：中断后再注册的监听者立即收到通知（注册晚于 EOF 时不丢信号）。 */
+let interrupted = false;
+
+/**
+ * 注册「输入通道中断」回调（CLI 入口用）。
+ *
+ * 语义与 stdio 模式的 EOF/SIGTERM 一致：用户不再提供输入即视为主动取消，
+ * 运行链保持 pending、不写 failure，而不是把 EOF 当成「请模型继续」。
+ */
+export function onPromptInterrupt(listener: () => void): void {
+  if (interrupted) {
+    listener();
+    return;
+  }
+  interruptionListeners.push(listener);
+}
+
+function notifyInterrupt(): void {
+  if (interrupted) return;
+  interrupted = true;
+  // 监听者保留（取消本身幂等），避免「先中断、后注册」的竞态丢信号
+  for (const listener of interruptionListeners) listener();
+}
+
+process.on("SIGINT", notifyInterrupt);
+
+/** 流程正常收尾：只关闭输入源，不当作「用户中断」。 */
 export function closePrompt(): void {
   source.close();
 }

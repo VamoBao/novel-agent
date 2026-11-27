@@ -1,4 +1,6 @@
 import { createNovel, resumeWorkflow } from "./workflows";
+import { SessionCancellation } from "./agents/cancellation";
+import { onPromptInterrupt } from "./cli/prompt";
 import { UserAbortedError } from "./ui/aborted";
 import { CliChannel } from "./ui/cli-channel";
 import { describeAgentModelConfigError, resolveAgentModelConfig } from "./providers/agent-model";
@@ -18,19 +20,31 @@ async function main(): Promise<void> {
   }
 
   const channel = new CliChannel();
+  // 统一取消：Ctrl+C / Ctrl+D / 输入流关闭与 stdio、Electron 走同一条路径——
+  // 打断模型调用，活动链保持 pending（不写 failure），从最后一致断点继续
+  const cancellation = new SessionCancellation();
+  onPromptInterrupt(() => cancellation.cancel());
   try {
     const [mode, runId] = process.argv.slice(2);
     if (mode === "resume" && runId && process.argv.length === 4) {
-      await resumeWorkflow(runId, { channel });
-      channel.notify("✅ 恢复流程已完成");
+      const resumed = await resumeWorkflow(runId, { channel, cancellation });
+      channel.notify(`✅ 恢复流程已完成（${resumed.novelId}）`);
     } else if (mode === undefined) {
-      await createNovel({ channel, onRun: (run) => channel.notify(`恢复标识：${run.id}（失败后执行 bun run dev resume ${run.id}）`) });
+      await createNovel({
+        channel,
+        cancellation,
+        onRun: (run) => channel.notify(`恢复标识：${run.id}（失败后执行 bun run dev resume ${run.id}）`),
+      });
     } else {
       throw new Error("用法：bun run dev [resume <runId>]；查询未完成流程：bun run apps/agent/src/query.ts list-runs");
     }
   } catch (error) {
     if (error instanceof UserAbortedError) {
-      console.log("\n👋 输入已关闭，本次创作未完成，已安全退出。");
+      console.log("\n👋 输入已关闭（或已中断），本次创作未完成，已安全退出。下次可用 `bun run dev resume <runId>` 继续。");
+      return;
+    }
+    if (cancellation.isCancelled) {
+      console.log("\n👋 已中断，本次创作未完成，已安全退出。");
       return;
     }
     throw error;

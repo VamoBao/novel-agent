@@ -6,6 +6,7 @@ import {
   type ToolSet,
 } from "ai";
 import { model } from "../providers/agent-model";
+import { UserAbortedError } from "../ui/aborted";
 import { currentAbortSignal, currentCancellation } from "./cancellation";
 import { AgentActivity, type AgentActivityOptions } from "./activity";
 import { currentWorkflowContext, type ReactLoopSession } from "./workflow-context";
@@ -89,6 +90,8 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
   // 运行器自持的中止源：断点写入失败时立即打断当前请求，与外部取消信号合并后交给 SDK。
   // SDK 的 notify 会吞掉回调异常，不主动 abort 会让模型继续在没有断点的情况下前进。
   const abort = new AbortController();
+  /** 工具内用户中止：优先于其他错误上抛（模型不能把它当成普通工具失败继续重试） */
+  let toolAbortError: unknown;
   const externalAbort = currentAbortSignal();
   if (externalAbort) {
     if (externalAbort.aborted) abort.abort(externalAbort.reason);
@@ -138,6 +141,13 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
           activity?.endTool(toolCall.toolCallId,
             toolOutput.type === "tool-error" ? toolOutput.error : toolOutput.output,
             toolOutput.type === "tool-error");
+          // 工具抛的是「用户中止」：SDK 会把它包装成 tool-error 结果交回模型，
+          // 模型会把它当成普通失败继续重试（实测空转到步数上限）。这里立即打断本次请求，
+          // 让中止沿调用栈上抛，调度层按主动取消处理（保持 pending、不写 failure）。
+          if (toolOutput.type === "tool-error" && isAbortLikeError(toolOutput.error)) {
+            toolAbortError = toolOutput.error;
+            abort.abort(toolOutput.error);
+          }
         },
         stopWhen: [
           ...(stopTool ? [hasToolCall(stopTool)] : []),
@@ -184,6 +194,8 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
     };
   } catch (error) {
     activity?.finish(error, true);
+    // 工具内用户中止（ask_user 拿不到应答等）：原样上抛，调度层据此保持 pending
+    if (toolAbortError !== undefined) throw toolAbortError;
     // 断点写入失败触发的 abort 会让 SDK 抛 AbortError：把原始持久化异常挂在 SDK 错误上抛出，
     // 便于调度层按 workflow error 归类并保留可诊断信息
     if (persistenceError !== undefined && error instanceof Error) {
@@ -192,4 +204,14 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
     }
     throw error instanceof Error ? error : new Error(String(error));
   }
+}
+
+/**
+ * 是否为「用户中止」类错误：主动取消信号或工具内抛出 UserAbortedError。
+ * SDK 会把工具异常包装进 tool-error，需在回调里还原性质。
+ */
+function isAbortLikeError(error: unknown): boolean {
+  if (error instanceof UserAbortedError) return true;
+  if (error instanceof Error && error.name === "UserAbortedError") return true;
+  return currentCancellation()?.isCancelled === true;
 }
