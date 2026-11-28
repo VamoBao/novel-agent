@@ -33,6 +33,7 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<un
       },
       respond: async () => {},
       isAutostart: () => false, autoSelectNovelId: () => null, isSettingsOpen: () => false,
+      getUiState: async () => ({ lastNovelId: null }), setLastNovelId: async id => ({ lastNovelId: id }),
     };
     ${body}
     await act(async () => root.unmount());

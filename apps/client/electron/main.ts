@@ -38,6 +38,7 @@ import {
   type EffectiveProviders,
   type PickOutputDirResult,
 } from "./settings";
+import { readUiStateFile, writeUiStateFile, type UiState } from "./ui-state";
 
 /** 仓库根（dev：app 路径为 apps/client，上两级即根；打包态 appPath 为 asar 包内路径，
  *  此值无意义——仅开发态数据落点与 .env 读取使用） */
@@ -48,6 +49,11 @@ function resolveRepoRoot(): string {
 /** 模型设置文件（VS Code 式明文 JSON；userData 目录不进仓库，见 electron/settings.ts） */
 function settingsFilePath(): string {
   return path.join(app.getPath("userData"), "settings.json");
+}
+
+/** 界面状态文件（上次选中的小说等会话痕迹；与设置分开，见 electron/ui-state.ts） */
+function uiStateFilePath(): string {
+  return path.join(app.getPath("userData"), "ui-state.json");
 }
 
 /** 窗口底色随主题（防启动白闪与切题闪帧；值与 styles.css 的 --bg-app 保持一致） */
@@ -363,6 +369,13 @@ ipcMain.handle("settings:save", (_event, settings: AppSettings): { settings: App
   applyTheme(); // 主题保存即生效（模型配置与产物目录仍为下一次会话生效，两者语义不同）
   return { settings: saved, filePath: settingsFilePath() };
 });
+
+/** 界面状态读写：上次选中的小说（启动恢复默认选中）；读写失败由渲染层按「无记录」处理 */
+ipcMain.handle("ui-state:get", (): UiState => readUiStateFile(uiStateFilePath()));
+
+ipcMain.handle("ui-state:set-last-novel", (_event, novelId: string | null): UiState =>
+  writeUiStateFile(uiStateFilePath(), { lastNovelId: novelId }),
+);
 
 /**
  * 目录选择（设置页「产物输出目录」）：系统目录选择器 + 可写性探针——选中即

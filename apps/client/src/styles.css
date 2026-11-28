@@ -232,8 +232,7 @@ textarea {
     box-shadow 0.15s ease;
 }
 
-/* 紧凑动作按钮（列表行内动作 / 右键菜单 / 小工具行）：同一规格同一高度 */
-.context-menu button,
+/* 紧凑动作按钮（列表行内动作 / 小工具行）：同一规格同一高度 */
 .migration-actions button,
 .pane-error button,
 .settings-page .field-actions button {
@@ -374,18 +373,11 @@ textarea {
   vertical-align: middle;
 }
 
-.novel-list,
-.tree-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/* 书库条目：圆角行 + 悬浮底色，选中态强调浅底 + 左侧色条 */
+/* 书库条目（书库管理页行）：圆角行 + 悬浮底色，选中态强调浅底 + 左侧色条 */
 .novel-item {
   display: block;
-  width: calc(100% - 12px);
-  margin: 2px 6px;
+  width: 100%;
+  margin: 0;
   text-align: left;
   border: none;
   border-radius: var(--radius-md);
@@ -513,44 +505,9 @@ textarea {
   background: var(--bg-subtle);
 }
 
-/* 右键菜单（fixed 定位，点击空白处关闭） */
-.context-menu {
-  position: fixed;
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  min-width: 170px;
-  padding: 6px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-popover);
-}
-
-.context-menu button {
-  border: none;
-  border-radius: var(--radius-sm);
-  text-align: left;
-  padding: 5px 10px;
-  background: transparent;
-}
-
-.context-menu button:hover {
-  background: var(--bg-subtle);
-}
-
-.context-menu button.danger,
+/* 危险动作文字色（删除入口等） */
 button.danger {
   color: var(--danger);
-}
-
-.context-menu button.danger:hover {
-  background: var(--bg-danger-soft);
-}
-
-/* 内联重命名 */
-.novel-item.editing {
-  padding: 4px 6px;
 }
 
 /* ===== 模态弹框 ===== */

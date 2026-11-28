@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppSettings, EffectiveProviders, PickOutputDirResult } from "./settings";
+import type { UiState } from "./ui-state";
 import type {
   AgentMessage,
   AgentStartOptions,
@@ -104,6 +105,10 @@ contextBridge.exposeInMainWorld("agent", {
   /** 产物输出目录选择：主进程系统目录选择器 + 可写性探针（不可写返回 error，取消 canceled） */
   pickOutputDirectory: (): Promise<PickOutputDirResult> =>
     ipcRenderer.invoke("dialog:pick-output-dir"),
+  /** 界面状态：上次选中的小说（启动恢复默认选中；null = 无记录 / 清空） */
+  getUiState: (): Promise<UiState> => ipcRenderer.invoke("ui-state:get"),
+  setLastNovelId: (novelId: string | null): Promise<UiState> =>
+    ipcRenderer.invoke("ui-state:set-last-novel", novelId),
   /** 诊断钩子：无头冒烟自动打开创作覆盖层（preload 沙箱关闭，可直接读环境变量） */
   isAutostart: (): boolean => process.env.NOVEL_CLIENT_AUTOSTART === "1",
   /** 诊断钩子：无头冒烟自动选中小说并预览首个可用节点 */
