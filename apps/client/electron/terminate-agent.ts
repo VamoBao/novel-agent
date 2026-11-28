@@ -13,6 +13,12 @@ export async function terminateAgent(child: ChildProcess): Promise<void> {
     const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
     child.once("exit", finish);
     child.once("error", finish);
-    child.kill("SIGTERM");
+    // stdin EOF 跨平台走 agent 的取消与释放锁路径。没有管道时才依赖信号。
+    if (child.stdin?.writable) {
+      child.stdin.once("error", () => { /* 关管道失败由超时回收兜底 */ });
+      child.stdin.end();
+    } else if (!child.stdin) {
+      child.kill("SIGTERM");
+    }
   });
 }

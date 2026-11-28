@@ -8,8 +8,8 @@
 .browse-app .tree-pane { background: var(--bg-panel); border: 1px solid var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--shadow-xs); overflow-y: auto; overflow-x: hidden; }
 .browse-app .preview-pane { padding: 0; min-width: 0; overflow-x: hidden; }
 
-/* 顶栏左上角：小说切换器（纯切换下拉）+ 书库管理弹层，两者互斥 */
-.novel-switcher, .library-manager { position: relative; flex: none; }
+/* 顶栏左上角：小说切换器（纯切换下拉），选中后紧随管理操作组 */
+.novel-switcher { position: relative; flex: none; }
 .novel-switcher-trigger { display: inline-flex; align-items: center; gap: 9px; height: var(--control-h); max-width: 380px; padding: 0 11px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--font-md); font-weight: 600; color: var(--fg-default); }
 .novel-switcher-trigger:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-sidebar); }
 .novel-switcher-trigger.open { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-default)); background: var(--bg-accent-subtle); color: var(--accent-strong); }
@@ -27,16 +27,47 @@
 .switcher-option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .switcher-check { color: var(--accent); flex: none; }
 .switcher-state { margin: 6px; }
-.library-popover { width: 340px; max-width: calc(100vw - 24px); max-height: min(560px, 78vh); display: flex; flex-direction: column; overflow: hidden; }
 
-/* 书库管理列表（弹层内）：行 = 选中按钮 + 行尾「⋯」管理按钮 */
-.browse-app .library { display: flex; flex-direction: column; padding: 0; min-height: 0; flex: 1; }
-.novel-row { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
-.novel-row .novel-item { flex: 1; min-width: 0; width: auto; margin: 0; }
-.novel-menu-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--control-h-sm); height: var(--control-h-sm); min-height: var(--control-h-sm); padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-muted); opacity: 0; transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease; }
-.novel-row:hover .novel-menu-btn, .novel-row:focus-within .novel-menu-btn { opacity: 1; }
-.novel-menu-btn:hover, .novel-menu-btn:focus-visible { background: var(--bg-subtle); color: var(--fg-default); }
-.novel-list > .novel-item.editing { margin: 0 0 8px; }
+/* 当前选中小说的管理操作组：顶栏紧随切换器 / 书库页跟随选中行；
+   只在选中后出现，图标按钮与相邻控件同高，分隔线把删除与其余操作拉开 */
+.novel-actions { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-panel); flex: none; }
+.novel-actions .icon-btn { width: var(--control-h-sm); height: var(--control-h-sm); min-height: var(--control-h-sm); border: 0; background: transparent; color: var(--fg-muted); }
+.novel-actions .icon-btn:hover:not(:disabled) { background: var(--bg-subtle); color: var(--fg-default); }
+.novel-actions .icon-btn[aria-pressed="true"] { background: var(--bg-accent-subtle); color: var(--accent-strong); }
+.novel-actions .icon-btn.danger { color: var(--fg-muted); }
+.novel-actions .icon-btn.danger:hover:not(:disabled) { background: var(--bg-danger-subtle); color: var(--danger); }
+.novel-actions-divider { width: 1px; height: 18px; margin: 0 2px; background: var(--border-default); flex: none; }
+.novel-actions.compact { border: 0; background: transparent; padding: 0; }
+.novel-actions.compact .icon-btn { width: var(--control-h-sm); height: var(--control-h-sm); border: 1px solid var(--border-default); background: var(--bg-panel); }
+
+/* ===== 书库管理整页：全部小说在一处选中与管理 ===== */
+.library-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.library-page .settings-header { gap: 12px; }
+.library-page .settings-header > .browse-count { margin-left: 2px; }
+.library-page .library-refresh { margin-left: auto; flex: none; }
+.library-page-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; max-width: 860px; width: 100%; margin: 0 auto; }
+.library-page-hint { margin: 0 0 16px; font-size: var(--font-sm); line-height: 1.8; color: var(--fg-muted); }
+.library-page-state { margin: 0 0 16px; padding: 20px 18px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); font-size: var(--font-sm); line-height: 1.9; }
+.library-page-state > svg { display: block; margin-bottom: 12px; color: var(--fg-subtle); }
+.library-page-state strong { font-size: var(--font-md); font-weight: 600; color: var(--fg-default); }
+.library-page-state p { margin: 8px 0 0; }
+.library-page-state[role="alert"] { color: var(--danger); border-color: var(--border-danger); background: var(--bg-danger-subtle); }
+.library-page-state button { margin: 12px 0 0; }
+.library-page-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 260px; }
+.library-page-empty > svg { color: var(--accent); }
+.library-page-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; }
+.library-page-item { display: flex; flex-direction: column; gap: 8px; padding: 4px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: var(--shadow-xs); }
+.library-page-item.active { border-color: color-mix(in srgb, var(--accent) 35%, var(--border-default)); background: var(--bg-accent-subtle); }
+.library-page-item .novel-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; margin: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; text-align: left; }
+.library-page-item .novel-item:hover:not(:disabled) { background: var(--bg-sidebar); }
+.library-page-item.active .novel-item { color: var(--accent-strong); }
+.library-page-item .novel-item .novel-name { min-width: 0; flex: 1; font-size: var(--font-md); font-weight: 500; line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-page-item.active .novel-cover { color: var(--accent); background: var(--bg-panel); }
+.library-page-item.active .novel-flags { color: var(--accent); }
+.library-page-item .novel-actions { align-self: flex-start; margin: 0 8px 6px 60px; flex-wrap: wrap; }
+.library-page-item .novel-actions-divider { display: none; }
+/* 面板头部（结构树组）：图标 + 标题 + 计数 + 动作从左依次排列；
+   全局 .library-head 的 space-between 是旧书库栏遗留，浏览页内统一改为紧排 */
 .browse-app .library-head { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 20px 16px 18px; margin: 0; flex: none; }
 .browse-panel-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; background: var(--bg-accent-subtle); color: var(--accent); border-radius: 10px; flex: none; }
 .browse-panel-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -45,7 +76,6 @@
 .browse-count { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 2px 7px; min-width: 22px; font-size: var(--font-xs); font-weight: 400; font-variant-numeric: tabular-nums; line-height: 1.5; border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--fg-muted); }
 .browse-app .library-head > .browse-count { margin-left: auto; }
 .browse-app .library-head > .icon-btn { width: var(--control-h-sm); height: var(--control-h-sm); min-height: var(--control-h-sm); border: 0; color: var(--fg-muted); flex: none; }
-.browse-app .novel-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 12px; }
 .browse-app .novel-item { display: flex; align-items: center; gap: 12px; padding: 14px 12px; min-height: 64px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: none; }
 .browse-app .novel-item:hover:not(:disabled) { background: var(--bg-sidebar); border-color: var(--border-strong); }
 .browse-app .novel-item.active { background: var(--bg-accent-subtle); border-color: color-mix(in srgb, var(--accent) 35%, var(--border-default)); color: var(--accent-strong); }
@@ -54,8 +84,6 @@
 .browse-app .novel-item .novel-name { min-width: 0; flex: 1; font-size: var(--font-md); font-weight: 500; line-height: 1.6; white-space: nowrap; }
 .novel-flags { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-muted); flex: none; }
 .browse-app .novel-item.active .novel-flags { color: var(--accent); }
-.library-footer { margin: 0 14px; padding: 14px 0; display: flex; align-items: flex-start; gap: 6px; font-size: var(--font-xs); line-height: 1.8; color: var(--fg-subtle); border-top: 1px solid var(--border-default); }
-.library-footer > svg { margin-top: 3px; flex: none; }
 .browse-panel-state { margin: 0 12px 16px; padding: 20px 14px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); font-size: var(--font-sm); line-height: 1.9; white-space: normal; overflow-wrap: anywhere; }
 .browse-panel-state > svg { display: block; margin-bottom: 12px; color: var(--fg-subtle); }
 .browse-panel-state strong { font-size: var(--font-sm); font-weight: 500; color: var(--fg-default); }
@@ -89,8 +117,6 @@
 .resume-card { margin: 12px 10px; padding: 12px 10px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-sidebar); }
 .resume-card-title { margin: 0 4px 6px; font-size: var(--font-xs); font-weight: 600; color: var(--fg-muted); }
 .browse-app .resume-entry { white-space: normal; font-size: var(--font-xs); color: var(--accent-strong); }
-.browse-app .context-menu { padding: 7px; }
-.browse-app .context-menu button { padding: 8px 12px; }
 
 /* 预览区使用同一套卡壳；领域属性分区按可用宽度展开。 */
 .browse-app .preview { min-width: 0; padding-bottom: 8px; }
@@ -172,6 +198,8 @@
   .browse-app .header { padding: 10px 12px; }
   .novel-switcher-label { max-width: 130px; }
   .browse-app .tree-group { gap: 5px; padding-left: 5px; padding-right: 5px; }
+  .library-page-body { padding: 14px 12px 20px; }
+  .library-page-item .novel-actions { margin-left: 52px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .browse-app *, .browse-app *::before, .browse-app *::after { animation: none !important; transition: none !important; }

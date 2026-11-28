@@ -1,41 +1,54 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-// 真 App + React/DOM，仅替换 Electron IPC；导航状态错配、分组丢节点或管理入口失效应失败。
-test("顶栏切换器选中联动、弹层互斥，管理弹层与新增入口保持可用", async () => {
+// 真 App + React/DOM，仅替换 Electron IPC。导航状态错配、分组丢节点、管理入口失效应失败。
+test("顶栏选中后紧随管理操作，书库整页统一管理并与浏览页共用选中", async () => {
   const script = `
     import {Window} from 'happy-dom';
     const dom=new Window();Object.assign(globalThis,{window:dom,document:dom.document,IS_REACT_ACT_ENVIRONMENT:true});
     const {act,createElement}=await import('react');const {createRoot}=await import('react-dom/client');
     const {App}=await import('./src/App');
     const novel={id:'novel-private',name:'雾港来信',pinned:true,favorite:true,createdAt:'',updatedAt:''};
-    const detail={novel,worldview:{background:{geography:'记忆可以买卖的海港'},taboos:['记忆无法改变过去']},characters:[],migrations:[],migrationVersions:[],documents:[],foreshadows:[],styleReferences:[],
-      locations:[{id:'location-private',name:'旧灯塔',description:'主角藏身的废弃灯塔'}],outlineNodes:[]};
-    let renamed=null,pinned=null;
+    const novelB={id:'novel-b',name:'旧城记',pinned:false,favorite:false,createdAt:'',updatedAt:''};
+    const detail=(n)=>({novel:n,worldview:{background:{geography:'记忆可以买卖的海港'},taboos:['记忆无法改变过去']},characters:[],migrations:[],migrationVersions:[],documents:[],foreshadows:[],styleReferences:[],
+      locations:[{id:'location-private',name:'旧灯塔',description:'主角藏身的废弃灯塔'}],outlineNodes:[]});
+    let renamed=null,pinned=null,favorite=null,lastNovelWrites=[];
     dom.agent={isAutostart:()=>false,autoSelectNovelId:()=>null,isSettingsOpen:()=>false,
-      listNovels:async()=>[novel],getNovelDetail:async()=>detail,renameNovel:async(id,name)=>{renamed={id,name};return {...novel,name}},
+      listNovels:async()=>[novel,novelB],getNovelDetail:async(id)=>detail(id==='novel-b'?novelB:novel),
+      renameNovel:async(id,name)=>{renamed={id,name};return {...novel,name}},
       setNovelPinned:async(id,p)=>{pinned={id,p};return {...novel,pinned:p}},
+      setNovelFavorite:async(id,f)=>{favorite={id,f};return {...novel,favorite:f}},
+      deleteNovel:async(id)=>({deleted:id}),
+      getUiState:async()=>({lastNovelId:null}),
+      setLastNovelId:async(id)=>{lastNovelWrites.push(id);return {lastNovelId:id}},
       onMessage:()=>()=>{},onExit:()=>()=>{},stop:async()=>{}};
     const box=dom.document.createElement('div');dom.document.body.append(box);const root=createRoot(box);
     await act(async()=>root.render(createElement(App)));
-    // 切换器：默认显示「选择小说」，展开后纯切换，当前项可辨
+    // 未选中：顶栏只有「选择小说」，不出现任何管理操作
     const switcher=()=>box.querySelector('.novel-switcher-trigger');
-    const managerBtn=()=>box.querySelector('[aria-label="书库管理"]');
     const idleLabel=switcher().textContent;
+    const actionsWhenIdle=box.querySelectorAll('.novel-actions').length;
+    // 下拉纯切换：选中后顶栏紧随操作组（重命名 / 置顶 / 收藏 / 写作偏好 / 删除）
     await act(async()=>switcher().click());
-    const switcherOpen=switcher().getAttribute('aria-expanded');
     const optionSelected=box.querySelector('.switcher-option').getAttribute('aria-selected');
     await act(async()=>box.querySelector('.switcher-option').click());
-    const switcherClosed=switcher().getAttribute('aria-expanded');
-    const label=switcher().textContent;
-    // 互斥：打开切换器后点管理按钮，切换器收起、管理弹层展开；Esc 收起管理弹层
-    await act(async()=>switcher().click());
-    await act(async()=>managerBtn().click());
-    const mutualSwitcher=switcher().getAttribute('aria-expanded');
-    const managerOpen=managerBtn().getAttribute('aria-expanded');
-    const pressed=box.querySelector('.novel-item').getAttribute('aria-pressed');
-    await act(async()=>window.dispatchEvent(new dom.KeyboardEvent('keydown',{key:'Escape'})));
-    const managerClosed=managerBtn().getAttribute('aria-expanded');
+    const headerActions=box.querySelector('.header-left .novel-actions');
+    const actionLabels=[...headerActions.querySelectorAll('button')].map(b=>b.getAttribute('aria-label'));
+    const pinnedPressed=headerActions.querySelector('[aria-label^="取消置顶"]')?.getAttribute('aria-pressed');
+    const persistedOnSelect=lastNovelWrites.slice();
+    // 顶栏操作：收藏取反 / 打开重命名弹窗并提交
+    await act(async()=>headerActions.querySelector('[aria-label^="取消收藏"]').click());
+    await act(async()=>headerActions.querySelector('[aria-label^="重命名"]').click());
+    const renameDialog=!!box.querySelector('[aria-label="重命名小说"]');
+    await act(async()=>{const input=box.querySelector('#novel-rename-input');Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype,'value').set.call(input,'雾港新篇');input.dispatchEvent(new dom.Event('input',{bubbles:true}))});
+    await act(async()=>box.querySelector('#novel-rename-input').dispatchEvent(new dom.KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
+    const renameClosed=!box.querySelector('[aria-label="重命名小说"]');
+    // 空名不可提交（trim 后为空 → 保存禁用 + 错误提示）
+    await act(async()=>box.querySelector('.header-left .novel-actions [aria-label^="重命名"]').click());
+    await act(async()=>{const input=box.querySelector('#novel-rename-input');Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype,'value').set.call(input,'   ');input.dispatchEvent(new dom.Event('input',{bubbles:true}))});
+    const emptyBlocked={save:box.querySelector('[aria-label="重命名小说"] .dialog-actions button.primary').disabled,error:!!box.querySelector('[aria-label="重命名小说"] .form-error')};
+    await act(async()=>box.querySelector('[aria-label="重命名小说"] .dialog-actions button:not(.primary)').click());
+    const pinnedAfterHeader=pinned;
     // 结构树选中与分组折叠
     const toggle=box.querySelector('[title="收起地点"]');const expanded=toggle?.getAttribute('aria-expanded');
     await act(async()=>[...box.querySelectorAll('.tree-node')].find(n=>n.textContent==='旧灯塔').click());
@@ -45,35 +58,72 @@ test("顶栏切换器选中联动、弹层互斥，管理弹层与新增入口�
     const collapsed=![...box.querySelectorAll('.tree-node')].some(n=>n.textContent==='旧灯塔');
     await act(async()=>box.querySelector('[title="展开地点"]').click());
     const restored=[...box.querySelectorAll('.tree-node')].some(n=>n.textContent==='旧灯塔');
-    // 管理弹层：右键菜单重命名
-    await act(async()=>managerBtn().click());
-    await act(async()=>box.querySelector('.novel-item').dispatchEvent(new dom.MouseEvent('contextmenu',{bubbles:true})));
-    await act(async()=>[...box.querySelectorAll('.context-menu button')].find(n=>n.textContent.includes('重命名')).click());
-    await act(async()=>{const input=box.querySelector('.novel-item input');Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype,'value').set.call(input,'雾港新篇');input.dispatchEvent(new dom.Event('input',{bubbles:true}))});
-    await act(async()=>box.querySelector('.novel-item input').dispatchEvent(new dom.KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
-    // 行尾「⋯」唤出同一菜单（置顶切换）
-    await act(async()=>box.querySelector('.novel-menu-btn').click());
-    const menuByBtn=!!box.querySelector('.context-menu');
-    await act(async()=>[...box.querySelectorAll('.context-menu button')].find(n=>n.textContent==='取消置顶').click());
-    await act(async()=>box.querySelector('[title="新增角色"]').click());
-    const creating=!!box.querySelector('.character-form');
-    const result={idleLabel,switcherOpen,optionSelected,switcherClosed,label,mutualSwitcher,managerOpen,managerClosed,pressed,expanded,current,content,collapsed,restored,renamed,menuByBtn,pinned,creating,leaked:box.textContent.includes('novel-private')||box.textContent.includes('location-private')};
+    // 书库整页：进入后展示全部小说，选中行下方展开同一组管理操作
+    await act(async()=>box.querySelector('[aria-label="书库管理"]').click());
+    const pageOpen=!!box.querySelector('.library-page');
+    const pageLabels=[...box.querySelectorAll('.library-page-item .novel-name')].map(n=>n.textContent);
+    const pageActiveBefore=[...box.querySelectorAll('.library-page-item.active .novel-name')].map(n=>n.textContent);
+    await act(async()=>[...box.querySelectorAll('.library-page .novel-item')].find(n=>n.textContent.includes('旧城记')).click());
+    const pageActive=[...box.querySelectorAll('.library-page-item.active .novel-name')].map(n=>n.textContent);
+    const pageActionLabels=[...box.querySelectorAll('.library-page .novel-actions button')].map(b=>b.getAttribute('aria-label'));
+    await act(async()=>box.querySelector('.library-page .novel-actions [aria-label^="置顶"]').click());
+    const persistedOnSwitch=lastNovelWrites.slice();
+    // Esc 返回浏览页：选中态已切到第二本
+    await act(async()=>window.dispatchEvent(new dom.KeyboardEvent('keydown',{key:'Escape'})));
+    const backToBrowse=!!box.querySelector('.workspace');
+    const labelAfter=switcher().textContent;
+    const treeAfter=box.querySelector('.tree-pane').textContent;
+    const result={idleLabel,actionsWhenIdle,optionSelected,actionLabels,pinnedPressed,persistedOnSelect,
+      renameDialog,renameClosed,renamed,emptyBlocked,favorite,pinned,pinnedAfterHeader,
+      expanded,current,content,collapsed,restored,
+      pageOpen,pageLabels,pageActiveBefore,pageActive,pageActionLabels,persistedOnSwitch,backToBrowse,labelAfter,treeAfter,
+      leaked:box.textContent.includes('novel-private')||box.textContent.includes('novel-b')||box.textContent.includes('location-private'),
+      hasContextMenu:!!box.querySelector('.context-menu')};
     await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
   `;
   const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
   const [out,err,code]=await Promise.all([new Response(proc.stdout).text(),new Response(proc.stderr).text(),proc.exited]);
   expect(err).toBe("");expect(code).toBe(0);
   const result=JSON.parse(out);
+  // 未选中：无管理操作
   expect(result.idleLabel).toContain("选择小说");
-  expect(result.switcherOpen).toBe("true");expect(result.optionSelected).toBe("false");
-  expect(result.switcherClosed).toBe("false");expect(result.label).toContain("雾港来信");
-  expect(result.mutualSwitcher).toBe("false");expect(result.managerOpen).toBe("true");expect(result.managerClosed).toBe("false");
-  expect(result.pressed).toBe("true");expect(result.expanded).toBe("true");expect(result.current).toBe("true");
+  expect(result.actionsWhenIdle).toBe(0);
+  // 选中后：操作组紧随切换器，五项齐全，开关态可辨
+  expect(result.optionSelected).toBe("false");
+  expect(result.actionLabels).toEqual([
+    "重命名《雾港来信》", "取消置顶《雾港来信》", "取消收藏《雾港来信》",
+    "设置《雾港来信》的写作偏好", "删除《雾港来信》",
+  ]);
+  expect(result.pinnedPressed).toBe("true");
+  expect(result.persistedOnSelect).toEqual(["novel-private"]);
+  // 重命名弹窗：Enter 提交载荷正确、空名拦截
+  expect(result.renameDialog).toBe(true);
+  expect(result.renamed).toEqual({id:"novel-private",name:"雾港新篇"});
+  expect(result.renameClosed).toBe(true);
+  expect(result.emptyBlocked).toEqual({save:true,error:true});
+  expect(result.favorite).toEqual({id:"novel-private",f:false});
+  expect(result.pinnedAfterHeader).toBeNull();
+  // 结构树
+  expect(result.expanded).toBe("true");expect(result.current).toBe("true");
   expect(result.content).toContain("主角藏身的废弃灯塔");
   expect(result.collapsed).toBe(true);expect(result.restored).toBe(true);
-  expect(result.renamed).toEqual({id:"novel-private",name:"雾港新篇"});
-  expect(result.menuByBtn).toBe(true);expect(result.pinned).toEqual({id:"novel-private",p:false});
-  expect(result.creating).toBe(true);expect(result.leaked).toBe(false);
+  // 书库整页：全部小说 + 选中行展开操作 + 与浏览页共用选中态
+  expect(result.pageOpen).toBe(true);
+  expect(result.pageLabels).toEqual(["雾港来信","旧城记"]);
+  // 进入书库页时选中态沿用浏览页当前小说，操作组只出现在选中行
+  expect(result.pageActiveBefore).toEqual(["雾港来信"]);
+  expect(result.pageActive).toEqual(["旧城记"]);
+  expect(result.pageActionLabels).toEqual([
+    "重命名《旧城记》", "置顶《旧城记》", "收藏《旧城记》",
+    "设置《旧城记》的写作偏好", "删除《旧城记》",
+  ]);
+  expect(result.persistedOnSwitch).toEqual(["novel-private","novel-b"]);
+  expect(result.pinned).toEqual({id:"novel-b",p:true});
+  expect(result.backToBrowse).toBe(true);
+  expect(result.labelAfter).toContain("旧城记");
+  expect(result.treeAfter).toContain("旧灯塔");
+  expect(result.hasContextMenu).toBe(false);
+  expect(result.leaked).toBe(false);
 });
 
 // 展示分区重组不能丢失可选字段、作者指导或世界禁忌，也不能给角色基准增加编辑入口。

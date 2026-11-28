@@ -1,98 +1,151 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-// 真实 App/书库/弹窗联动，仅替换 Electron IPC；独立进程避免 ReactDOM 的 DOM 检测缓存串扰。
-// 无条件刷新目标详情、遗漏当前小说刷新或接纳切换前的迟到响应，均应被这些场景捕获。
-test.each(["other", "current", "switch"] as const)(
+/**
+ * 真 App/书库/弹窗联动，仅替换 Electron IPC；独立进程避免 ReactDOM 的 DOM 检测缓存串扰。
+ * 无条件刷新目标详情、遗漏当前小说刷新或接纳切换前的迟到响应，均应被这些场景捕获。
+ * 写作偏好入口自 2026-11-28 起在选中小说后的操作组（顶栏与书库整页同源）。
+ */
+async function probe(body: string, env: Record<string, string> = {}): Promise<Record<string, unknown>> {
+  const script = `
+    import { Window } from 'happy-dom';
+    const dom = new Window({ url: 'http://localhost' });
+    Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const { act, createElement } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const { App } = await import('./src/App');
+    const scenario = process.env.PREFS_SCENARIO;
+    const novels = ['A', 'B'].map(id => ({
+      id, name: '小说' + id, pinned: false, favorite: false,
+      createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
+    }));
+    let saved = false;
+    let finishRefresh;
+    const detail = id => ({
+      novel: { ...novels.find(n => n.id === id), genre: null, audience: null,
+        coreConflict: null, chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      worldview: null, characters: [], migrations: [], migrationVersions: [], outlineNodes: [],
+      documents: [], foreshadows: [], styleReferences: [],
+      locations: [{ id: 'loc-' + id, name: '地点' + id + (saved && id === 'A' ? '更新' : ''),
+        description: '定位' }],
+    });
+    const lastNovelWrites = [];
+    dom.agent = {
+      isAutostart: () => false, autoSelectNovelId: () => null, isSettingsOpen: () => false,
+      listNovels: async () => novels,
+      getNovelDetail: async id => {
+        // 保存后对 A 的刷新挂起：切换场景用它模拟「切换前发出的迟到响应」
+        if (scenario === 'switch' && saved && id === 'A') {
+          return new Promise(resolve => { finishRefresh = () => resolve(detail(id)); });
+        }
+        return detail(id);
+      },
+      setWritingPrefs: async id => { saved = true; return novels.find(n => n.id === id); },
+      getUiState: async () => ({ lastNovelId: process.env.RESTORE_ID || null }),
+      setLastNovelId: async id => { lastNovelWrites.push(id); return { lastNovelId: id }; },
+      onMessage: () => () => {}, onExit: () => () => {}, stop: async () => {},
+    };
+    const container = dom.document.createElement('div');
+    dom.document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    const select = async id => {
+      await act(async () => container.querySelector('.novel-switcher-trigger').click());
+      await act(async () => {
+        [...container.querySelectorAll('.switcher-option')].find(n => n.textContent === '小说' + id).click();
+      });
+    };
+    ${body}
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    process.stdout.write(JSON.stringify({ ...result, lastNovelWrites }));
+  `;
+  const proc = Bun.spawn([process.execPath, "--eval", script], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe",
+  });
+  const [stdout, stderr, exit] = await Promise.all([
+    new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+  ]);
+  expect(stderr).toBe("");
+  expect(exit).toBe(0);
+  return JSON.parse(stdout) as Record<string, unknown>;
+}
+
+test.each(["current", "switch"] as const)(
   "保存写作偏好保持详情与选中小说一致：%s",
   async (scenario) => {
-    const probe = `
-      import { Window } from 'happy-dom';
-      const dom = new Window({ url: 'http://localhost' });
-      Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
-      const { act, createElement } = await import('react');
-      const { createRoot } = await import('react-dom/client');
-      const { App } = await import('./src/App');
-      const scenario = process.env.PREFS_SCENARIO;
-      const novels = ['A', 'B'].map(id => ({
-        id, name: '小说' + id, pinned: false, favorite: false,
-        createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
-      }));
-      let saved = false;
-      let finishRefresh;
-      const detail = id => ({
-        novel: { ...novels.find(n => n.id === id), genre: null, audience: null, coreConflict: null,
-          chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
-        worldview: null, characters: [], migrations: [], migrationVersions: [], outlineNodes: [],
-        documents: [], foreshadows: [], styleReferences: [],
-        locations: [{ id: 'loc-' + id, name: '地点' + id + (saved && id === 'A' ? '更新' : ''),
-          description: '定位' }],
-      });
-      dom.agent = {
-        isAutostart: () => false, autoSelectNovelId: () => null, isSettingsOpen: () => false,
-        listNovels: async () => novels,
-        getNovelDetail: async id => {
-          if (scenario === 'switch' && saved && id === 'A') {
-            return new Promise(resolve => { finishRefresh = () => resolve(detail(id)); });
-          }
-          return detail(id);
-        },
-        setWritingPrefs: async id => { saved = true; return novels.find(n => n.id === id); },
-        onMessage: () => () => {}, onExit: () => () => {}, stop: async () => {},
-      };
-      const container = dom.document.createElement('div');
-      dom.document.body.append(container);
-      const root = createRoot(container);
-      await act(async () => root.render(createElement(App)));
-      const select = async id => {
-        await act(async () => container.querySelector('.novel-switcher-trigger').click());
-        await act(async () => {
-          [...container.querySelectorAll('.switcher-option')].find(n => n.textContent === '小说' + id).click();
-        });
-      };
+    const result = await probe(`
       await select('A');
-      await act(async () => container.querySelector('[aria-label="书库管理"]').click());
-      await act(async () => {
-        const target = scenario === 'other' ? 'B' : 'A';
-        [...container.querySelectorAll('.novel-item')].find(n => n.textContent === '小说' + target)
-          .dispatchEvent(new dom.MouseEvent('contextmenu', { bubbles: true }));
-      });
-      await act(async () => {
-        [...container.querySelectorAll('button')].find(n => n.textContent.includes('写作偏好')).click();
-      });
+      // 管理操作只作用于当前小说：写作偏好从选中后的操作组进入
+      await act(async () => container.querySelector('.header-left .novel-actions [aria-label^="设置"]').click());
       await act(async () => container.querySelector('.dialog button.primary').click());
-      if (scenario === 'switch') {
+      if ('${scenario}' === 'switch') {
         await select('B');
-        await act(async () => finishRefresh());
+        await act(async () => { if (finishRefresh) finishRefresh(); });
       }
       const result = {
         active: container.querySelector('.novel-switcher-trigger').textContent,
         tree: container.querySelector('.tree-pane').textContent,
         dialogClosed: container.querySelector('.dialog') === null,
       };
-      await act(async () => root.unmount());
-      await dom.happyDOM.close();
-      process.stdout.write(JSON.stringify(result));
-    `;
-    const proc = Bun.spawn([process.execPath, "--eval", probe], {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: { ...process.env, PREFS_SCENARIO: scenario }, stdout: "pipe", stderr: "pipe",
-    });
-    const [stdout, stderr, exit] = await Promise.all([
-      new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
-    ]);
-    expect(stderr).toBe("");
-    expect(exit).toBe(0);
-    const result = JSON.parse(stdout);
+    `);
     expect(result.dialogClosed).toBe(true);
     if (scenario === "switch") {
+      // 切换后迟到的 A 详情响应不得覆盖 B
       expect(result.active).toBe("小说B");
       expect(result.tree).toContain("地点B");
       expect(result.tree).not.toContain("地点A");
+      expect(result.lastNovelWrites).toEqual(["A", "B"]);
     } else {
+      // 保存后当前详情刷新（地点名带「更新」标记）
       expect(result.active).toBe("小说A");
-      expect(result.tree).toContain(scenario === "current" ? "地点A更新" : "地点A");
+      expect(result.tree).toContain("地点A更新");
       expect(result.tree).not.toContain("地点B");
+      expect(result.lastNovelWrites).toEqual(["A"]);
     }
   },
 );
+
+test("启动恢复上次选中的小说；记录已失效时不选中并清空记录", async () => {
+  // 无记录：不自动选中，顶栏也没有管理操作
+  const none = await probe(`
+    const result = {
+      active: container.querySelector('.novel-switcher-trigger').textContent,
+      actions: container.querySelectorAll('.header-left .novel-actions').length,
+      tree: container.querySelector('.tree-pane').textContent,
+    };
+  `);
+  expect(none.active).toBe("选择小说");
+  expect(none.actions).toBe(0);
+  expect(none.tree).toContain("选择一本小说");
+  expect(none.lastNovelWrites).toEqual([]);
+
+  // 命中列表：自动选中并加载详情，顶栏出现该小说的操作
+  const hit = await probe(`
+    const result = {
+      active: container.querySelector('.novel-switcher-trigger').textContent,
+      actions: [...container.querySelectorAll('.header-left .novel-actions button')].map(b => b.getAttribute('aria-label')),
+      tree: container.querySelector('.tree-pane').textContent,
+    };
+  `, { RESTORE_ID: "B" });
+  expect(hit.active).toBe("小说B");
+  expect(hit.tree).toContain("地点B");
+  expect(hit.actions).toEqual([
+    "重命名《小说B》", "置顶《小说B》", "收藏《小说B》",
+    "设置《小说B》的写作偏好", "删除《小说B》",
+  ]);
+  // 恢复本身不写盘（避免启动即重复写同一记录）
+  expect(hit.lastNovelWrites).toEqual([]);
+
+  // 记录指向已删除的小说：不选中，并把记录清空
+  const stale = await probe(`
+    const result = {
+      active: container.querySelector('.novel-switcher-trigger').textContent,
+      actions: container.querySelectorAll('.header-left .novel-actions').length,
+    };
+  `, { RESTORE_ID: "已删除的小说" });
+  expect(stale.active).toBe("选择小说");
+  expect(stale.actions).toBe(0);
+  expect(stale.lastNovelWrites).toEqual([null]);
+});

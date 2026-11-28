@@ -9,15 +9,14 @@ function child(script: string): ChildProcess {
 }
 
 const waitForStopScript = `
-  process.on('SIGTERM', () => setTimeout(() => process.exit(0), 40));
-  setInterval(() => {}, 1000);
+  process.stdin.on('end', () => setTimeout(() => process.exit(0), 40));
+  process.stdin.resume();
   process.stdout.write(JSON.stringify({type:'notify', text:'ready'}) + '\\n');
 `;
 
 // 复刻收尾后驻留的 headless：stdin 挂 data 监听保活 + 发出 run_finished 但不退出
 // （修复前的真实形态——宿主持有 stdin 管道不关时事件循环不会排空）
 const lingerFinishedScript = `
-  process.on('SIGTERM', () => process.exit(0));
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', () => {});
   process.stdout.write(JSON.stringify({type:'run_finished', novelId:'novel', outputPath:''}) + '\\n');
@@ -27,6 +26,8 @@ test("停止途中启动新会话会等待旧进程退出，不吞掉启动也�
   const children: ChildProcess[] = [];
   const modes: string[] = [];
   const messages: AgentMessage[] = [];
+  const firstReady = Promise.withResolvers<void>();
+  const nextReady = Promise.withResolvers<void>();
   const host = new AgentProcess({
     spawn: (options: AgentStartOptions) => {
       modes.push(options.mode);
@@ -34,11 +35,16 @@ test("停止途中启动新会话会等待旧进程退出，不吞掉启动也�
       children.push(process);
       return process;
     },
-    onMessage: (message) => messages.push(message), onExit: () => {},
+    onMessage: (message) => {
+      messages.push(message);
+      if (messages.length === 1) firstReady.resolve();
+      if (messages.length === 2) nextReady.resolve();
+    },
+    onExit: () => {},
   });
   await host.start();
-  await once(children[0]!.stdout!, "data");
   try {
+    await firstReady.promise;
     await host.start({ mode: "resume", runId: "active" });
     expect(modes).toEqual(["create"]);
     expect(children[0]!.killed).toBe(false);
@@ -48,7 +54,7 @@ test("停止途中启动新会话会等待旧进程退出，不吞掉启动也�
     await Promise.all([stopping, restarting]);
     expect(children[0]!.exitCode).toBe(0);
     expect(modes).toEqual(["create", "resume"]);
-    await once(children[1]!.stdout!, "data");
+    await nextReady.promise;
     const received = [...messages];
     // 已退出旧 child 的迟到事件不得清除或污染新会话。
     children[0]!.stdout!.emit("data", `${JSON.stringify({ type: "notify", text: "stale" })}\n`);
@@ -143,7 +149,7 @@ test("run_finished 后仍驻留的子进程在下次启动时被回收，不永�
   expect(outcome).toBe("started");
   expect(children).toHaveLength(2);
   expect(children[0]!.exitCode).toBe(0);
-  expect(children[0]!.killed).toBe(true);
+  expect(children[0]!.stdin!.writableEnded).toBe(true);
   try {
     await once(children[1]!.stdout!, "data");
     // 旧进程 exit 通知先于新会话消息（stdout 排空后发送的既有顺序）

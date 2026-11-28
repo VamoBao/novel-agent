@@ -108,7 +108,8 @@ export class AgentProcess {
   }
 
   respond(id: number, answer: string | string[] | boolean | number): void {
-    this.child?.stdin?.write(`${JSON.stringify({ type: "response", id, answer })}\n`);
+    const stdin = this.child?.stdin;
+    if (stdin?.writable) stdin.write(`${JSON.stringify({ type: "response", id, answer })}\n`);
   }
 
   async kill(): Promise<void> {

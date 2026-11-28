@@ -128,6 +128,7 @@ async function runSession(
       return (
         await writeChapter({
           channel,
+          cancellation,
           novelId: session.novelId,
           chapterNodeId: session.chapterNodeId,
           onUsage: (event) => process.stderr.write(`${JSON.stringify({ type: "chapter-writing-usage", ...event })}\n`),
@@ -172,9 +173,14 @@ async function main(): Promise<void> {
   // 统一取消出口：stdin EOF 与 SIGTERM 都走同一条取消路径（打断模型调用与工具内提问），
   // 活动链保持 pending、释放根锁，下次可从最后一致断点继续
   const cancellation = new SessionCancellation();
+  let forceExit: ReturnType<typeof setTimeout> | undefined;
   const cancel = (): void => {
+    if (cancellation.isCancelled) return;
     cancellation.cancel();
     channel.abort();
+    // 给收尾留出时间，也为无法中止的调用设置退出上限。
+    forceExit = setTimeout(() => process.exit(0), 3000);
+    forceExit.unref();
   };
   send({ type: "hello", protoVersion: PROTOCOL_VERSION, dbPath, outputDir });
 
@@ -208,15 +214,7 @@ async function main(): Promise<void> {
     }
     cancel();
   });
-  // 宿主停止（Electron stop / 进程回收）：只触发取消，让 runWorkflow 的收尾执行完毕
-  // （活动链保持 pending、释放根锁）后再退出；超时兜底防止卡死在不可中断的调用上。
-  // 此前这里是 cancel() 后同步 process.exit(0)，根锁不会释放——Windows 上 Electron
-  // 停止即强杀，每次都会留下带旧 PID 的锁记录。
-  process.on("SIGTERM", () => {
-    cancel();
-    const forceExit = setTimeout(() => process.exit(0), 3000);
-    forceExit.unref();
-  });
+  process.on("SIGTERM", cancel);
 
   try {
     // 五种会话共用同一收尾：run_finished 携带小说 ID（client 据此刷新书库/详情）；
@@ -224,7 +222,7 @@ async function main(): Promise<void> {
     const novelId = await runSession(session, channel, send, cancellation);
     send({ type: "run_finished", novelId });
   } catch (error) {
-    // 主动取消（宿主 stop / stdin EOF / Ctrl+C）：runWorkflow 已完成收尾（保持 pending、
+    // 主动取消（stdin EOF / SIGTERM）：runWorkflow 已完成收尾（保持 pending、
     // 释放根锁），这里只需安静退出，不把取消报成 fatal error
     if (error instanceof UserAbortedError || cancellation.isCancelled) {
       process.exitCode = 0;
@@ -237,6 +235,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
     }
   } finally {
+    clearTimeout(forceExit);
     channel.close();
   }
   // 会话已收尾（run_finished / fatal error 均已发出）：解除 stdin 读监听对事件循环

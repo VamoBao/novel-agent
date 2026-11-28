@@ -28,11 +28,15 @@ async function probe(body: string): Promise<Record<string, unknown>> {
     const novelId = new NovelStore(db).createNovel({ name: '中断' }).id;
     const store = new WorkflowInstanceStore(db);
     const channel = { notify: () => {}, stage: () => {} };
-    const result = await (async () => {
-      ${body}
-    })();
-    db.close();
-    process.stdout.write(JSON.stringify(result));
+    try {
+      const result = await (async () => {
+        ${body}
+      })();
+      process.stdout.write(JSON.stringify(result));
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   `;
   const proc = Bun.spawn([process.execPath, "--eval", script], {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
@@ -124,7 +128,8 @@ test("工具内用户中止不再交给模型：请求立即中止，运行保�
       return null;
     }).catch((error) => { thrown = error instanceof Error ? error.name : String(error); });
     const root = store.listPendingRoots(novelId)[0];
-    return { thrown, httpRequests, toolCalls, status: root && root.status, reason: root && root.reason };
+    const child = store.findChild(root.id, 'worldview', 'worldview');
+    return { thrown, httpRequests, toolCalls, status: root.status, reason: root.reason, messages: child.messages };
   `);
   expect(out.thrown).toBe("UserAbortedError");
   // 模型只被调用一次、工具也只执行一次（没有空转到 maxSteps）
@@ -133,6 +138,92 @@ test("工具内用户中止不再交给模型：请求立即中止，运行保�
   // 主动中止不是故障：保持 pending、reason 为空
   expect(out.status).toBe("pending");
   expect(out.reason).toBeNull();
+  expect(out.messages).toEqual([{ role: "user", content: "p" }]);
+});
+
+test.each([
+  { type: "error-text", value: "UserAbortedError: 用户终止了输入" },
+  { type: "json", value: { ok: false, answer: null, note: "用户已终止输入（EOF），请立即停止提问并结束任务" } },
+])("恢复旧断点时保留已回答的工具轮次，丢弃已取消的追问：%p", async (cancelledOutput) => {
+  const out = await probe(`
+    let request;
+    globalThis.fetch = async (_url, init) => {
+      request = JSON.parse(String(init.body));
+      return Response.json({
+        id: 'chat-1', object: 'chat.completion', created: 1, model: request.model,
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '已恢复' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      });
+    };
+    await runReactAgent({
+      system: 's', prompt: 'p', tools: {},
+      resumeMessages: [
+        { role: 'user', content: 'p' },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'answered', toolName: 'ask_user', input: { question: '已回答的问题' } }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'answered', toolName: 'ask_user', output: { type: 'text', value: '已给出的回答' } }] },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'cancelled', toolName: 'ask_user', input: { question: '未回答的问题' } }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'cancelled', toolName: 'ask_user', output: ${JSON.stringify(cancelledOutput)} }] },
+      ],
+    });
+    return { sent: JSON.stringify(request.messages) };
+  `);
+  expect(out.sent).toContain("已给出的回答");
+  expect(out.sent).not.toContain("未回答的问题");
+  expect(out.sent).not.toContain("UserAbortedError");
+});
+
+test.each([false, true])("世界观同轮追问遇 EOF 时丢弃并行提交，恢复后再向模型请求（旧断点：%s）", async (legacy) => {
+  const out = await probe(`
+    const { collectWorldview } = await import('./src/workflows/agents/worldview-agent');
+    const { FakeChannel } = await import('./src/ui/fake-channel');
+    const makeCall = (name, input) => ({
+      id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(input) },
+    });
+    let requests = 0;
+    globalThis.fetch = async (_url, init) => {
+      requests += 1;
+      const model = JSON.parse(String(init.body)).model;
+      const calls = [makeCall('submit_worldview', {
+        background: { geography: requests === 1 ? '未确认草稿' : '恢复后提交' },
+        taboos: ['不可穿越'],
+      })];
+      if (requests === 1) calls.push(makeCall('ask_user', { question: '地理细节是什么？' }));
+      return Response.json({
+        id: 'chat-1', object: 'chat.completion', created: 1, model,
+        choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: calls } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      });
+    };
+    const run = (answers, runId) => {
+      const channel = new FakeChannel(answers);
+      return runWorkflow({ store, novelId, kind: 'create', channel, runId }, (context) =>
+        context.runStage('worldview', {}, () =>
+          context.runChild({ callKey: 'worldview', kind: 'worldview' }, (child) =>
+            child.runStage('collect', {}, () => collectWorldview('初始设定', channel)))));
+    };
+    let firstError = '';
+    await run([null]).catch(error => { firstError = error.name; });
+    const root = store.listPendingRoots(novelId)[0];
+    if (${legacy}) {
+      const worldview = store.findChild(root.id, 'worldview', 'worldview');
+      const loop = store.findChild(worldview.id, 'collect', 'react-loop');
+      const lease = store.acquireRoot(root.id);
+      store.update({ id: loop.id, token: lease.token }, {
+        result: { __accepted: { background: { geography: '未确认旧草稿' }, taboos: ['不可穿越'] } },
+        messages: [
+          loop.messages[0],
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'old-ask', toolName: 'ask_user', input: { question: '旧追问' } }] },
+          { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'old-ask', toolName: 'ask_user', output: { type: 'error-text', value: 'UserAbortedError: 用户终止了输入' } }] },
+        ],
+      });
+      store.releaseRoot(root.id, lease.token);
+    }
+    const resumed = await run([], root.id);
+    return { firstError, requests, geography: resumed.result.background.geography };
+  `);
+  expect(out.firstError).toBe("UserAbortedError");
+  expect(out.requests).toBe(2);
+  expect(out.geography).toBe("恢复后提交");
 });
 
 test("无运行上下文时续跑仍带上上一轮回复与工具结果", async () => {

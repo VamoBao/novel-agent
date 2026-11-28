@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Plus, Settings } from "lucide-react";
+import { Library, Play, Plus, Settings } from "lucide-react";
 import type {
   CharacterEntry,
   NovelDetail,
@@ -9,8 +9,11 @@ import type {
 } from "@novel/shared";
 import { ChapterPlanFlow } from "./components/ChapterPlanFlow";
 import { CreationFlow } from "./components/CreationFlow";
-import { LibraryManager } from "./components/library/LibraryManager";
+import { DeleteNovelDialog } from "./components/DeleteNovelDialog";
+import { LibraryPage } from "./components/library/LibraryPage";
+import { NovelActions } from "./components/library/NovelActions";
 import { NovelSwitcher } from "./components/library/NovelSwitcher";
+import { RenameNovelDialog } from "./components/library/RenameNovelDialog";
 import { OutlineRegenDialog } from "./components/OutlineRegenDialog";
 import { OutlineRegenFlow } from "./components/OutlineRegenFlow";
 import { PreviewPane } from "./components/PreviewPane";
@@ -21,6 +24,27 @@ import "./components/library/library-workspace.css";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 「上次选中的小说」读写：界面状态属会话痕迹，读写失败只影响下次启动的默认选中，
+ * 不回显错误、不阻塞浏览（因此这里吞掉异常并回落到「无记录」）。
+ */
+async function readLastNovelId(): Promise<string | null> {
+  try {
+    const state = await window.agent.getUiState();
+    return state.lastNovelId;
+  } catch {
+    return null;
+  }
+}
+
+async function writeLastNovelId(novelId: string | null): Promise<void> {
+  try {
+    await window.agent.setLastNovelId(novelId);
+  } catch {
+    // 忽略：下次启动回到未选中，不影响任何创作数据
+  }
 }
 
 /** 单幕章节规划页目标：小说 + 幕节点定位（页面生命周期内不变） */
@@ -41,14 +65,15 @@ interface OutlineRegenTarget {
 }
 
 /**
- * 页面级切换：两栏浏览主页（顶栏左上角小说切换器 + 书库管理弹层，工作区为
- * 结构树 / 右栏内容预览）与两个独立整页会话：创作页（CreationFlow 新建小说
- * 问答流）和章节规划页（ChapterPlanFlow 单幕章节规划问答流）。会话完成后
- * 返回浏览页并刷新对应数据。
+ * 页面级切换：两栏浏览主页（顶栏左上角小说切换器 + 选中后紧随的管理操作组，
+ * 工作区为结构树 / 右栏内容预览）、书库管理整页（全部小说的统一管理入口）
+ * 与三个独立整页会话：创作页（CreationFlow 新建小说问答流）、章节规划页
+ * （ChapterPlanFlow 单幕章节规划问答流）与大纲重生成页。会话完成后返回浏览页
+ * 并刷新对应数据。
  */
 export function App() {
-  /** 顶栏弹层开合（切换下拉与书库管理互斥，null = 全收起） */
-  const [popover, setPopover] = useState<"switcher" | "manager" | null>(null);
+  /** 顶栏切换下拉开合（与设置页 / 书库页等整页互斥，null = 收起） */
+  const [popover, setPopover] = useState<"switcher" | null>(null);
   const [creating, setCreating] = useState(false);
   const [resumeRunId, setResumeRunId] = useState<string | null>(null);
   const [chapterPlan, setChapterPlan] = useState<ChapterPlanTarget | null>(null);
@@ -63,8 +88,14 @@ export function App() {
   const [outlineRegen, setOutlineRegen] = useState<OutlineRegenTarget | null>(null);
   /** 设置页（true 时整页呈现 SettingsPage：左导航分类 + 右设置项） */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** 书库管理页（true 时整页呈现 LibraryPage：全部小说的选中与统一管理） */
+  const [libraryOpen, setLibraryOpen] = useState(false);
   /** 写作偏好弹窗目标（书库右键「写作偏好」，非 null 时渲染 WritingPrefsDialog） */
   const [writingPrefs, setWritingPrefs] = useState<{ novelId: string; novelName: string } | null>(null);
+  /** 重命名弹窗目标（顶栏与书库页的操作入口共用；非 null 时渲染 RenameNovelDialog） */
+  const [renaming, setRenaming] = useState<NovelListItem | null>(null);
+  /** 删除强确认目标（顶栏与书库页的删除入口共用；非 null 时渲染 DeleteNovelDialog） */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   /** null = 列表加载中 */
   const [novels, setNovels] = useState<NovelListItem[] | null>(null);
@@ -90,17 +121,43 @@ export function App() {
     }
   }, []);
 
+  /** 上次写回记录：首次挂载不写（启动恢复正在读，避免用初始 null 覆盖记录）；
+   *  恢复路径在选中前同步该值，避免把刚读到的记录原样写回一遍 */
+  const lastPersistedRef = useRef<string | null | undefined>(undefined);
+
   useEffect(() => {
-    void refreshList();
-    // 无头冒烟钩子：AUTOSTART 等价点击「新建小说」（agent 始终由 CreationFlow 挂载时发起）；
-    // SELECT 自动选中指定小说（详情加载后自动预览首个可用节点）；SETTINGS 自动打开设置页
-    if (window.agent.isAutostart()) setCreating(true);
-    if (window.agent.isSettingsOpen()) setSettingsOpen(true);
-    const autoSelect = window.agent.autoSelectNovelId();
-    if (autoSelect) setSelectedId(autoSelect);
+    void (async () => {
+      const [list, lastNovelId] = await Promise.all([refreshList(), readLastNovelId()]);
+      // 无头冒烟钩子：AUTOSTART 等价点击「新建小说」（agent 始终由 CreationFlow 挂载时发起）；
+      // SELECT 自动选中指定小说（详情加载后自动预览首个可用节点）；SETTINGS 自动打开设置页
+      if (window.agent.isAutostart()) setCreating(true);
+      if (window.agent.isSettingsOpen()) setSettingsOpen(true);
+      const autoSelect = window.agent.autoSelectNovelId();
+      if (autoSelect) {
+        lastPersistedRef.current = autoSelect;
+        setSelectedId(autoSelect);
+        return;
+      }
+      // 启动恢复：上次选中的小说仍在库里才恢复；已被删除则清空记录（下次启动不再尝试）
+      if (!lastNovelId) return;
+      if (list?.some((novel) => novel.id === lastNovelId)) {
+        lastPersistedRef.current = lastNovelId;
+        setSelectedId(lastNovelId);
+      } else if (list !== undefined) {
+        void writeLastNovelId(null);
+      }
+    })();
   }, [refreshList]);
 
-  // 选中小说变化 → 重新加载详情；切换时清空上一次的结构树选中
+  // 选中变化即写回「上次选中的小说」：每次切换写回（含删除当前小说导致选中变 null）；
+  // 首次挂载与启动恢复本身不写（见上）
+  useEffect(() => {
+    const previous = lastPersistedRef.current;
+    lastPersistedRef.current = selectedId;
+    if (previous === undefined) return;
+    if (previous === selectedId) return;
+    void writeLastNovelId(selectedId);
+  }, [selectedId]);  // 选中小说变化 → 重新加载详情；切换时清空上一次的结构树选中
   useEffect(() => {
     selectedIdRef.current = selectedId;
     if (!selectedId) {
@@ -285,7 +342,7 @@ export function App() {
     if (selectedId) void reloadDetail(selectedId);
   };
 
-  /** 书库管理操作：失败回显到书库错误区，成功后刷新列表保持选中 */
+  /** 书库页管理操作：失败回显到书库错误区，成功后刷新列表保持选中 */
   const handleOpenWritingPrefs = (id: string): void => {
     const novel = novels?.find((item) => item.id === id);
     setWritingPrefs({ novelId: id, novelName: novel?.name ?? "未命名小说" });
@@ -306,6 +363,19 @@ export function App() {
     } catch (error) {
       setLibraryError(errorMessage(error));
     }
+  };
+
+  /** 打开重命名弹窗（顶栏与书库页操作入口共用） */
+  const handleOpenRename = (id: string): void => {
+    const novel = novels?.find((item) => item.id === id);
+    if (novel) setRenaming(novel);
+  };
+
+  /** 重命名提交：先关弹窗再落库，失败回显到书库错误区 */
+  const handleRenameConfirmed = (name: string): void => {
+    const target = renaming;
+    setRenaming(null);
+    if (target) void handleRename(target.id, name);
   };
 
   const handleSetPinned = async (id: string, pinned: boolean): Promise<void> => {
@@ -335,6 +405,12 @@ export function App() {
       setLibraryError(errorMessage(error));
     }
   };
+
+  /** 当前选中的小说条目（顶栏操作组与删除确认按它取目标；列表刷新后随列表更新） */
+  const selectedNovel = novels?.find((item) => item.id === selectedId) ?? null;
+  const confirmDeleteNovel = confirmDeleteId
+    ? novels?.find((item) => item.id === confirmDeleteId)
+    : undefined;
 
   // 会话页：独立整页呈现（不带浏览页的汉堡 / 三栏结构），与浏览页互斥
   if (creating || resumeRunId) {
@@ -385,6 +461,52 @@ export function App() {
       </div>
     );
   }
+  // 书库管理页：独立整页（全部小说在一处选中与管理），选中态与浏览页共用
+  if (libraryOpen) {
+    return (
+      <div className="app create-app">
+        <LibraryPage
+          novels={novels}
+          error={libraryError}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          onRefresh={() => void refreshList()}
+          onRename={handleOpenRename}
+          onSetPinned={(id, pinned) => void handleSetPinned(id, pinned)}
+          onSetFavorite={(id, favorite) => void handleSetFavorite(id, favorite)}
+          onSetWritingPrefs={handleOpenWritingPrefs}
+          onDelete={(id) => setConfirmDeleteId(id)}
+          onClose={() => setLibraryOpen(false)}
+        />
+        {/* 弹窗挂载在页面内：写作偏好 / 重命名 / 删除确认均从书库页发起，关闭后回到本页 */}
+        {writingPrefs ? (
+          <WritingPrefsDialog
+            novelId={writingPrefs.novelId}
+            novelName={writingPrefs.novelName}
+            onClose={() => setWritingPrefs(null)}
+            onSaved={handleWritingPrefsSaved}
+          />
+        ) : null}
+        {renaming ? (
+          <RenameNovelDialog
+            novel={renaming}
+            onConfirm={handleRenameConfirmed}
+            onCancel={() => setRenaming(null)}
+          />
+        ) : null}
+        {confirmDeleteNovel ? (
+          <DeleteNovelDialog
+            novel={confirmDeleteNovel}
+            onCancel={() => setConfirmDeleteId(null)}
+            onConfirm={(id) => {
+              setConfirmDeleteId(null);
+              void handleDelete(id);
+            }}
+          />
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="app browse-app">
@@ -399,22 +521,26 @@ export function App() {
             onSelect={setSelectedId}
             onRefresh={() => void refreshList()}
           />
-          <LibraryManager
-            novels={novels}
-            error={libraryError}
-            selectedId={selectedId}
-            open={popover === "manager"}
-            onOpenChange={(next) => setPopover(next ? "manager" : null)}
-            onSelect={setSelectedId}
-            onRefresh={() => void refreshList()}
-            onRename={(id, name) => void handleRename(id, name)}
-            onSetPinned={(id, pinned) => void handleSetPinned(id, pinned)}
-            onSetFavorite={(id, favorite) => void handleSetFavorite(id, favorite)}
-            onSetWritingPrefs={handleOpenWritingPrefs}
-            onDelete={(id) => void handleDelete(id)}
-          />
+          {selectedNovel ? (
+            <NovelActions
+              novel={selectedNovel}
+              onRename={() => handleOpenRename(selectedNovel.id)}
+              onSetPinned={(pinned) => void handleSetPinned(selectedNovel.id, pinned)}
+              onSetFavorite={(favorite) => void handleSetFavorite(selectedNovel.id, favorite)}
+              onOpenWritingPrefs={() => handleOpenWritingPrefs(selectedNovel.id)}
+              onDelete={() => setConfirmDeleteId(selectedNovel.id)}
+            />
+          ) : null}
         </div>
         <div className="header-actions">
+          <button
+            className="icon-btn"
+            onClick={() => setLibraryOpen(true)}
+            title="书库管理"
+            aria-label="书库管理"
+          >
+            <Library className="ic-btn" aria-hidden />
+          </button>
           <button className="icon-btn" onClick={() => setSettingsOpen(true)} title="设置" aria-label="设置">
             <Settings className="ic-btn" aria-hidden />
           </button>
@@ -518,6 +644,25 @@ export function App() {
           novelName={writingPrefs.novelName}
           onClose={() => setWritingPrefs(null)}
           onSaved={handleWritingPrefsSaved}
+        />
+      ) : null}
+
+      {renaming ? (
+        <RenameNovelDialog
+          novel={renaming}
+          onConfirm={handleRenameConfirmed}
+          onCancel={() => setRenaming(null)}
+        />
+      ) : null}
+
+      {confirmDeleteNovel ? (
+        <DeleteNovelDialog
+          novel={confirmDeleteNovel}
+          onCancel={() => setConfirmDeleteId(null)}
+          onConfirm={(id) => {
+            setConfirmDeleteId(null);
+            void handleDelete(id);
+          }}
         />
       ) : null}
     </div>

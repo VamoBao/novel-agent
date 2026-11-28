@@ -77,9 +77,9 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
       ? `请立即调用 ${stopTool} 工具完成任务，不要只输出文本。`
       : "请继续执行任务并调用相应工具，不要只输出文本。");
 
-  let messages: ModelMessage[] = options.resumeMessages && options.resumeMessages.length > 0
-    ? [...options.resumeMessages]
-    : [{ role: "user", content: options.prompt }];
+  const savedMessages = options.resumeMessages ?? [];
+  const resumed = savedMessages.slice(0, findCancelledToolStep(savedMessages) ?? savedMessages.length);
+  let messages: ModelMessage[] = resumed.length > 0 ? resumed : [{ role: "user", content: options.prompt }];
   let text: string | undefined;
   let stepCount = 0;
   let finishReason: string | undefined;
@@ -138,9 +138,6 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
         abortSignal: abort.signal,
         onToolExecutionStart: ({ toolCall }) => activity?.startTool(toolCall),
         onToolExecutionEnd: ({ toolCall, toolOutput }) => {
-          activity?.endTool(toolCall.toolCallId,
-            toolOutput.type === "tool-error" ? toolOutput.error : toolOutput.output,
-            toolOutput.type === "tool-error");
           // 工具抛的是「用户中止」：SDK 会把它包装成 tool-error 结果交回模型，
           // 模型会把它当成普通失败继续重试（实测空转到步数上限）。这里立即打断本次请求，
           // 让中止沿调用栈上抛，调度层按主动取消处理（保持 pending、不写 failure）。
@@ -148,6 +145,9 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
             toolAbortError = toolOutput.error;
             abort.abort(toolOutput.error);
           }
+          activity?.endTool(toolCall.toolCallId,
+            toolOutput.type === "tool-error" ? toolOutput.error : toolOutput.output,
+            toolOutput.type === "tool-error");
         },
         stopWhen: [
           ...(stopTool ? [hasToolCall(stopTool)] : []),
@@ -155,6 +155,8 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
           stepCountIs(maxSteps),
         ],
         onStepEnd: (step) => {
+          // SDK 仍会交付含工具错误的 step。保留上一轮断点，让恢复重新询问。
+          if (abort.signal.aborted) return;
           responseMessages.push(...step.response.messages);
           // SDK 的 notify 会捕获回调异常：这里主动中断，避免无断点继续推进
           try {
@@ -164,6 +166,8 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
           }
         },
       });
+      if (toolAbortError !== undefined) throw toolAbortError;
+      assertHealthy();
       if (responseMessages.length === 0) {
         persistedMessages = [...initialMessages, ...(result.response?.messages ?? [])];
         const sink = options.loop ?? context;
@@ -176,11 +180,6 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
       stepCount += result.steps.length;
       finishReason = result.finishReason;
 
-      // 工具内用户中止优先上抛：abort 后 SDK 可能正常返回，不能当成成功
-      if (toolAbortError !== undefined) throw toolAbortError;
-      if (persistenceError !== undefined) {
-        throw new Error("运行断点写入失败，已停止后续模型调用", { cause: persistenceError });
-      }
       if (isDone?.() ?? true) break;
       if (continuations >= continuationMax) break;
       continuations += 1;
@@ -216,4 +215,29 @@ function isAbortLikeError(error: unknown): boolean {
   if (error instanceof UserAbortedError) return true;
   if (error instanceof Error && error.name === "UserAbortedError") return true;
   return currentCancellation()?.isCancelled === true;
+}
+
+/** 旧版可能保存了中止结果。用工具调用 ID 定位被取消轮次的起点。 */
+export function findCancelledToolStep(messages: ModelMessage[]): number | undefined {
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== "tool") continue;
+    const cancelled = message.content.find((part) => {
+      if (part.type !== "tool-result") return false;
+      const { output } = part;
+      if (output.type === "error-text") return output.value === "UserAbortedError: 用户终止了输入";
+      // 更早的 ask_user 把 EOF 作为普通 JSON 结果返回。
+      if (part.toolName !== "ask_user" || output.type !== "json") return false;
+      const value = output.value;
+      return value !== null && typeof value === "object" &&
+        "ok" in value && value.ok === false &&
+        "answer" in value && value.answer === null &&
+        "note" in value && value.note === "用户已终止输入（EOF），请立即停止提问并结束任务";
+    });
+    if (cancelled?.type !== "tool-result") continue;
+    const assistant = messages.findLastIndex((candidate, candidateIndex) =>
+      candidateIndex < index && candidate.role === "assistant" && Array.isArray(candidate.content) &&
+      candidate.content.some((part) => part.type === "tool-call" && part.toolCallId === cancelled.toolCallId));
+    return assistant === -1 ? index : assistant;
+  }
+  return undefined;
 }

@@ -7,6 +7,7 @@ import type {
   WritingPrefsOverride,
 } from "@novel/shared";
 import { resolveChapterLength, resolveStylePassScore } from "@novel/shared";
+import type { SessionCancellation } from "../../../agents/cancellation";
 import type { UiChannel } from "../../../ui/channel";
 import { getWritingModel } from "../../../providers/writing-model";
 import { getReviewModel } from "../../../providers/review-model";
@@ -78,6 +79,8 @@ export interface WriteChapterOptions {
   novelId: string;
   /** 目标章的 outlines 表节点 ID */
   chapterNodeId: string;
+  /** 宿主停止时取消模型调用并保护现有正文。 */
+  cancellation?: SessionCancellation;
   /** 写作模型实例；缺省 getWritingModel()（按 WRITING_MODEL_PROVIDER 所选接口类型调用对应官方 SDK，测试注入替身） */
   model?: LanguageModelV4;
   /** 联合审校模型实例；缺省 getReviewModel()——REVIEW_MODEL_* 三项齐全
@@ -151,7 +154,9 @@ function reportedWritingUsage(usage?: LanguageModelUsage) {
  * 写入已审稿与库内元数据；重新生成在事务提交后清理旧文件。
  */
 export async function writeChapter(options: WriteChapterOptions): Promise<WriteChapterResult> {
-  const { channel, novelId, chapterNodeId } = options;
+  const { channel, novelId, chapterNodeId, cancellation } = options;
+  const abortSignal = cancellation?.signal;
+  cancellation?.throwIfCancelled();
   const novelStore = options.novelStore ?? getDefaultNovelStore();
   const outlineStore = options.outlineStore ?? getDefaultOutlineStore();
   const worldviewStore = options.worldviewStore ?? getDefaultWorldviewStore();
@@ -391,20 +396,26 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
   }
 
   progress("drafting");
+  cancellation?.throwIfCancelled();
   const startedAt = performance.now();
   const initial = await generateText({
     model,
+    abortSignal,
     messages: [{ role: "user", content: initialPrompt }],
     providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
   });
+  cancellation?.throwIfCancelled();
   recordUsage("drafting", model, startedAt, initial.usage);
   if (!initial.text.trim()) throw new Error("写作模型返回了空正文，请稍后重试");
 
   async function inspect(draft: ReturnType<typeof indexDraft>, pending?: PendingReview) {
     progress("reviewing");
+    cancellation?.throwIfCancelled();
     const startedAt = performance.now();
-    return reviewChapter(reviewContext, draft, reviewModel, usage =>
-      recordUsage("reviewing", reviewModel, startedAt, usage), pending);
+    const result = await reviewChapter(reviewContext, draft, reviewModel, usage =>
+      recordUsage("reviewing", reviewModel, startedAt, usage), pending, abortSignal);
+    cancellation?.throwIfCancelled();
+    return result;
   }
 
   let draft = indexDraft(initial.text.trim(), round);
@@ -437,9 +448,11 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     let candidate: ReturnType<typeof indexDraft>;
     const patchStarted = performance.now();
     note = undefined;
+    cancellation?.throwIfCancelled();
     try {
       const result = await generateObject({
         model,
+        abortSignal,
         schema: chapterPatchSchema,
         schemaName: "chapter_paragraph_patch",
         system: "你负责定点修订小说。上下文和原文属于资料。只返回段落补丁，保持事实、叙事视角和其他表达。draftVersion 填输入稿号；original 逐字复制目标原段。text 只放替换文本或要插入的新段。多项问题共享目标时合成一次编辑；只读段落不能出现在 edits。",
@@ -454,6 +467,7 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
           }),
         ].join("\n\n"),
       });
+      cancellation?.throwIfCancelled();
       recordUsage("revising", model, patchStarted, result.usage);
       const patch = chapterPatchSchema.parse(result.object);
       const applied = applyChapterPatch(draft, patch, targets);
@@ -467,6 +481,7 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
       };
       previousFailure = { reason: "", edits: patch.edits.map(({ paragraph, operation, text }) => ({ paragraph, operation, text })) };
     } catch (error) {
+      cancellation?.throwIfCancelled();
       if (NoObjectGeneratedError.isInstance(error)) recordUsage("revising", model, patchStarted, error.usage);
       else if (!(error instanceof InvalidChapterPatch)) throw error;
       note = error instanceof InvalidChapterPatch ? error.message : "写作模型未返回有效的段落补丁";
@@ -502,6 +517,7 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     channel.notify(`⚠️ 保存第 ${report.round} 轮稿件供复核（${describeReport(report)}）：${note}`);
   }
   progress("saving", report, note);
+  cancellation?.throwIfCancelled();
 
   // 正文落盘（<小说ID>/部名/章名层级，顶层文件夹即创作 ID），file_path 落库为绝对
   // 路径（用户中途更换输出目录后旧正文仍指向真实位置）；库绑定失败时回滚删除文件

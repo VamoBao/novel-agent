@@ -165,7 +165,7 @@ apps/agent/src/workflows/
   - 提交不会被否决（worldview）：`stopTool: submit_worldview` + maxSteps 16
   - 终态内含用户最终确认、可被拒需继续修订（character / outline / chapter）：不设 stopTool，maxSteps 30 / 12 / 12 + `isDone` + `continuationHint` 续跑提示
 - **确认视图原子出现**：字段摘要、角色卡汇总、大纲草稿（含新增角色清单）、章节规划一律作为 `channel.askConfirm` 的 view 载荷与提问原子绑定（并发工具调用时按通道串行化依次呈现），禁止先展示再问
-- **用户终止约定**：`ask_user` 返回「用户已终止输入」（EOF）时，Agent 须停止提问并基于已有信息提交/结束，不得拖延
+- **用户终止约定**　`ask_user` 在 EOF 时抛出中止，工作流保留最后一个完整轮次，从该断点恢复提问。世界观提交在所在模型调用成功后才接纳，避免恢复时交付与已取消追问同轮的草稿。
 - **确认循环**：用户给出修改意见 → 工具返回 `{ ok: false, feedback }` → 模型按反馈处理后重新调用终态工具，直到确认
 - **例外（auto-character-agent）**：无人值守——无确认门（清单已在大纲确认门连带确认）、不配 ask_user；`save_character` 为「多终态工具」（每卡调用一次），不能设 stopTool（hasToolCall 首次调用即停），`isDone` 按清单数量判定 + maxSteps=4+清单×2 兜底；execute 内三重守卫（清单外角色 / 重复保存 / 库内同名）返回 `{ ok: false, note }` 要求模型自行修正重试
 
@@ -202,6 +202,7 @@ writeChapter 在会话开始解析一次 stylePassScore，所有 WriteProgressEv
 - `agents/workflow-context.ts`：`WorkflowContext` 是节点运行原语。`runStage(stage, input, action, commit?)` 命中已提交结果直接复用并回退阶段指针；未命中则记录阶段入口（换阶段重置 messages）、执行、写阶段产物。提供 `commit` 时，副作用与阶段结果同事务原子提交（确定性入库与阶段推进一起成功或一起回滚）。`runChild` 按「父 ID + 父当前阶段 + 调用位置」查找或创建子实例：已 complete 返回其交付值（模型调用为零），pending 递归执行，failure 抛错交显式重试。`acceptedResult`/`acceptResult` 是终态接纳凭据——终态工具用户确认成功即落库，断电恢复不必重新确认。
 - `agents/workflow-runner.ts`：`runWorkflow` 是根调度器。查找/创建/领取同事务；已完成根返回 `final` 交付值；失败根走 `retryRoot`（只翻失败节点、清 reason、递增 attempt、重置消息）后重新领取。收尾规则：正常完成标记 complete；用户主动取消保持 pending、reason 为空、释放锁；程序或模型故障由 `failChain` 标记异常节点与待定祖先并释放锁。`classifyFailure` 在模型调用边界识别 llm error（SDK API/结构化输出错误），其余归 workflow error。
 - `agents/cancellation.ts`：`SessionCancellation` 统一取消信号（CLI Ctrl+C/Ctrl+D、协议 stdin EOF、Electron stop / SIGTERM 同一路径）。取消经 AbortSignal 打断模型调用；活动链保持 pending 供下次继续，不写 failure——避免把主动停止误报成错误。
+- Electron 通过关闭子进程 stdin 请求取消，超时才强制回收。CLI 的 SIGINT 会结束挂起的读行。正文初稿、联合审校和修订请求使用同一取消信号，保存前再次检查取消状态。
 - `agents/react.ts`：`runReactAgent` 把每个 SDK step 的已发送消息写入当前实例（`saveMessages`）；回调内的写入失败记入运行并主动中断本次请求（SDK 的 notify 会吞掉回调异常，不中断会让模型在无断点的情况下推进）。
 - `resume-workflow.ts` 只接 runId，从根行读类型/小说/目标再分发，不接受调用方另指定目标；润色的种子表单存于运行 input。
 - 升级策略：25→26 在同一 immediate 事务内建新表并删除 `agent_message_traces` / `workflow_steps` / `workflow_runs`，旧运行记录全部舍弃、已提交业务数据完整保留。v22 历史建表段保留仅为迁移链完整（低版本库先建旧表再由 25→26 删）。

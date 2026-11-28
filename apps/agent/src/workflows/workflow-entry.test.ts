@@ -97,3 +97,50 @@ test("headless resume 缺失运行报可读错误", async () => {
   expect(exit).toBe(1);
   expect(out).toContain("需要恢复的工作流不存在");
 });
+
+test.each(["cli-sigint", "headless-eof"] as const)("%s 在等待输入时停止并释放根锁", async (mode) => {
+  if (mode === "cli-sigint" && process.platform === "win32") return;
+  const dir = await mkdtemp(join(tmpdir(), "novel-stop-entry-"));
+  const dbPath = join(dir, "test.db");
+  const isCli = mode === "cli-sigint";
+  const entry = isCli ? "../index.ts" : "../headless.ts";
+  const proc = Bun.spawn([process.execPath, fileURLToPath(new URL(entry, import.meta.url))], {
+    env: { ...process.env, NOVEL_DB_PATH: dbPath, NOVEL_OUTPUT_DIR: dir, AGENT_MODEL_API_KEY: "test" },
+    stdin: "pipe", stdout: "pipe", stderr: "pipe",
+  });
+  const stdout = proc.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  const stderr = new Response(proc.stderr).text();
+  try {
+    let output = "";
+    const prompt = isCli ? "请输入小说名称" : '"type":"request"';
+    while (!output.includes(prompt)) {
+      const line = await stdout.read();
+      if (line.done) throw new Error(`进程在提问前退出：${output}`);
+      output += line.value;
+    }
+    if (isCli) proc.kill("SIGINT");
+    else proc.stdin.end();
+    const exit = await Promise.race([proc.exited, Bun.sleep(2000).then(() => "未退出")]);
+    expect(exit).toBe(0);
+    for (;;) {
+      const line = await stdout.read();
+      if (line.done) break;
+      output += line.value;
+    }
+    expect(output).not.toContain('"fatal":true');
+    expect(await stderr).toBe("");
+    const db = openDatabase(dbPath);
+    try {
+      const store = new WorkflowInstanceStore(db);
+      const roots = store.listPendingRoots();
+      expect(roots).toHaveLength(1);
+      expect(store.require(roots[0]!.id)).toMatchObject({
+        status: "pending", reason: null, ownerToken: null, ownerPid: null,
+      });
+    } finally { db.close(); }
+  } finally {
+    if (proc.exitCode === null) proc.kill("SIGKILL");
+    await proc.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
