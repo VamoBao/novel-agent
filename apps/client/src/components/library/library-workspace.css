@@ -26,7 +26,9 @@
 .switcher-option.active .novel-cover { color: var(--accent); background: var(--bg-panel); }
 .switcher-option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .switcher-check { color: var(--accent); flex: none; }
-.switcher-state { margin: 6px; }
+/* 下拉里的状态卡：与下拉边缘留出统一间距（下拉自身 6px 内边距 + 这 6px 外边距）。
+   状态卡通用规则在文件后段、同样限定 .browse-app，这里须更高优先级才保得住这组外边距 */
+.browse-app .browse-panel-state.switcher-state { margin: 6px; }
 
 /* 当前选中小说的管理操作组：顶栏紧随切换器 / 书库页跟随选中行；
    只在选中后出现，图标按钮与相邻控件同高，分隔线把删除与其余操作拉开 */
@@ -47,14 +49,16 @@
 .library-page .library-refresh { margin-left: auto; flex: none; }
 .library-page-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; max-width: 860px; width: 100%; margin: 0 auto; }
 .library-page-hint { margin: 0 0 16px; font-size: var(--font-sm); line-height: 1.8; color: var(--fg-muted); }
-.library-page-state { margin: 0 0 16px; padding: 20px 18px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); font-size: var(--font-sm); line-height: 1.9; }
-.library-page-state > svg { display: block; margin-bottom: 12px; color: var(--fg-subtle); }
-.library-page-state strong { font-size: var(--font-md); font-weight: 600; color: var(--fg-default); }
-.library-page-state p { margin: 8px 0 0; }
-.library-page-state[role="alert"] { color: var(--danger); border-color: var(--border-danger); background: var(--bg-danger-subtle); }
-.library-page-state button { margin: 12px 0 0; }
-.library-page-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 260px; }
-.library-page-empty > svg { color: var(--accent); }
+/* 书库页状态卡（加载 / 空 / 错误）：限定页面根类——元素同时挂着全局 .pane-hint / .pane-error，
+   而全局 styles.css 在入口里晚于本文件加载，同优先级时全局规则胜出 */
+.library-page .library-page-state { margin: 0 0 16px; padding: 20px 18px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); font-size: var(--font-sm); line-height: 1.9; }
+.library-page .library-page-state > svg { display: block; margin-bottom: 12px; color: var(--fg-subtle); }
+.library-page .library-page-state strong { font-size: var(--font-md); font-weight: 600; color: var(--fg-default); }
+.library-page .library-page-state p { margin: 8px 0 0; }
+.library-page .library-page-state[role="alert"] { color: var(--danger); border-color: var(--border-danger); background: var(--bg-danger-subtle); }
+.library-page .library-page-state button { margin: 12px 0 0; }
+.library-page .library-page-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 260px; }
+.library-page .library-page-empty > svg { color: var(--accent); }
 .library-page-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; }
 .library-page-item { display: flex; flex-direction: column; gap: 8px; padding: 4px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: var(--shadow-xs); }
 .library-page-item.active { border-color: color-mix(in srgb, var(--accent) 35%, var(--border-default)); background: var(--bg-accent-subtle); }
@@ -84,12 +88,15 @@
 .browse-app .novel-item .novel-name { min-width: 0; flex: 1; font-size: var(--font-md); font-weight: 500; line-height: 1.6; white-space: nowrap; }
 .novel-flags { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-muted); flex: none; }
 .browse-app .novel-item.active .novel-flags { color: var(--accent); }
-.browse-panel-state { margin: 0 12px 16px; padding: 20px 14px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); font-size: var(--font-sm); line-height: 1.9; white-space: normal; overflow-wrap: anywhere; }
-.browse-panel-state > svg { display: block; margin-bottom: 12px; color: var(--fg-subtle); }
-.browse-panel-state strong { font-size: var(--font-sm); font-weight: 500; color: var(--fg-default); }
-.browse-panel-state p { margin: 8px 0 0; }
-.browse-panel-state[role="alert"] { background: var(--bg-danger-subtle); border-color: var(--border-danger); }
-.browse-panel-state button { margin: 12px 0 0; }
+/* 浏览页面板状态卡（加载 / 空 / 错误）：限定浏览页根类。元素同时挂着全局 .pane-hint / .pane-error，
+   而全局 styles.css 在入口里晚于本文件加载——同优先级时全局规则胜出，会把这里的 padding 与
+   line-height 压成 0 12px / 1.6。限定根类后不依赖加载顺序 */
+.browse-app .browse-panel-state { margin: 0 12px 16px; padding: 20px 14px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); font-size: var(--font-sm); line-height: 1.9; white-space: normal; overflow-wrap: anywhere; }
+.browse-app .browse-panel-state > svg { display: block; margin-bottom: 12px; color: var(--fg-subtle); }
+.browse-app .browse-panel-state strong { font-size: var(--font-sm); font-weight: 500; color: var(--fg-default); }
+.browse-app .browse-panel-state p { margin: 8px 0 0; }
+.browse-app .browse-panel-state[role="alert"] { background: var(--bg-danger-subtle); border-color: var(--border-danger); }
+.browse-app .browse-panel-state button { margin: 12px 0 0; }
 .browse-spinner { animation: browse-spin 1.6s linear infinite; }
 .browse-app .structure { padding: 0 0 6px; }
 .browse-app .structure-head { position: sticky; top: 0; background: var(--bg-panel); z-index: 2; border-bottom: 1px solid var(--border-default); margin-bottom: 14px; }

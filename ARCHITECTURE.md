@@ -301,7 +301,9 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 │                        #   ——伏笔/地点/角色预览共用）；细滚动条与 0.15s 过渡；Lucide 图标
 │                        #   行内基线（.ic/.ic-after/.ic-btn——客户端图标统一 lucide-react
 │                        #   矢量图标、界面零 emoji；agent 侧 notify 与 CLI renderView 文案
-│                        #   不受影响，正文内排版箭头为标点保留）
+│                        #   不受影响，正文内排版箭头为标点保留；入口 main.tsx 先导入
+│                        #   App（带各页面样式）后导入本文件，同优先级时本文件胜出——
+│                        #   页面规则覆盖 .pane-hint 等全局工具类须限定根类提高优先级）
 └── electron.vite.config.ts
 ```
 
