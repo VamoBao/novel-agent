@@ -5,6 +5,7 @@ import {
   characterMigrationEntrySchema,
   characterMigrationPatchSchema,
   characterSchema,
+  documentStatusSchema,
   foreshadowSchema,
   newCharacterMigrationSchema,
   saveCharacterMigrationSchema,
@@ -57,6 +58,7 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  * - 管理：`rename <novelId> <name>`（连带迁移按小说名落盘的正文文件）/ `pin|unpin <novelId>`
  *   / `favorite|unfavorite <novelId>` / `delete <novelId>`（级联删除关联数据并清理
  *   output 产物——大纲 JSON 与正文文件）
+ *   / `set-document-status <novelId> <documentId> <draft|final|published>`
  *   / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max +
  *   文风合格线三项全量替换，null=清空回落系统设置）
  *   / `add-character <novelId> <角色卡JSON>`（新增角色，version=1）
@@ -126,11 +128,12 @@ export function buildNovelDetail(
     }));
   const documents: DocumentEntry[] = new DocumentStore(db)
     .listDocuments(novelId)
-    .map(({ id, chapterId, filePath, wordCount, updatedAt }) => ({
+    .map(({ id, chapterId, filePath, wordCount, status, updatedAt }) => ({
       id,
       chapterId,
       filePath,
       wordCount,
+      status,
       updatedAt,
       content: readDocumentArtifact(filePath, outputDir),
     }));
@@ -499,6 +502,13 @@ function main(argv: string[]): number {
         if (!novelId) break;
         process.stdout.write(`${JSON.stringify(buildNovelDetail(db, novelId))}\n`);
         return 0;
+      case "set-document-status": {
+        const [documentId, rawStatus] = rest;
+        if (!novelId || rest.length !== 2 || !documentId) break;
+        const status = new DocumentStore(db).setDocumentStatus(novelId, documentId, documentStatusSchema.parse(rawStatus));
+        process.stdout.write(`${JSON.stringify(status)}\n`);
+        return 0;
+      }
       case "rename":
         if (!novelId || rest.length === 0) break;
         process.stdout.write(`${JSON.stringify(renameNovel(db, novelId, rest.join(" ")))}\n`);
@@ -576,7 +586,7 @@ function main(argv: string[]): number {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | get <id> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }

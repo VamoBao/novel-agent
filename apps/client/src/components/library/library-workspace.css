@@ -131,6 +131,18 @@
 .browse-app .preview .viewcard h3, .browse-app .preview .character-form h3 { margin: 0 0 18px; font-size: var(--font-lg); line-height: 1.7; }
 .browse-app .preview .viewcard .card-label { display: flex; align-items: center; gap: 7px; margin: 0 0 14px; font-size: var(--font-sm); color: var(--fg-default); }
 .browse-app .preview .viewcard .card-label > .ic { color: var(--accent); }
+.browse-app .preview .chapter-document-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+.browse-app .preview .chapter-document-header .card-label { margin: 0; align-self: center; }
+.chapter-document-status label { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: var(--font-sm); }
+.chapter-document-status select { width: auto; }
+.chapter-document-saving { color: var(--fg-muted); font-size: var(--font-xs); }
 .browse-app .preview .migration-head { margin-bottom: 14px; }
 .browse-app .preview .migration-head .card-label { margin: 0; }
 .browse-app .preview .migration-head .tree-group-btn { margin-left: auto; flex: none; }

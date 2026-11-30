@@ -63,6 +63,7 @@ function makeDocument(chapterId: string, updatedAt: string): DocumentEntry {
     chapterId,
     filePath: `灵脉拾遗-eeeeeeee/第一部/${chapterId}.md`,
     wordCount: 38,
+    status: "draft",
     updatedAt,
     content: "正文内容。",
   };

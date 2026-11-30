@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Library, Play, Plus, Settings } from "lucide-react";
 import type {
   CharacterEntry,
+  DocumentStatus,
   NovelDetail,
   NovelListItem,
   OutlineNodeEntry,
@@ -102,6 +103,7 @@ export function App() {
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef(selectedId);
+  const savingDocumentStatuses = useRef(new Set<string>());
 
   const [detail, setDetail] = useState<NovelDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -227,6 +229,20 @@ export function App() {
   /** 章节正文生成完成：刷新详情（章节点 id 稳定，选中保持，正文随 documents 到达） */
   const handleDocumentSaved = (): void => {
     if (selectedId) void reloadDetail(selectedId);
+  };
+
+  const handleDocumentStatusChange = async (novelId: string, documentId: string, status: DocumentStatus): Promise<void> => {
+    if (savingDocumentStatuses.current.has(documentId)) throw new Error("此正文的状态正在保存，请稍后重试。");
+    savingDocumentStatuses.current.add(documentId);
+    try {
+      const saved = await window.agent.setDocumentStatus(novelId, documentId, status);
+      setDetail((current) => current?.novel.id === novelId ? {
+        ...current,
+        documents: current.documents.map((entry) => entry.id === documentId ? { ...entry, status: saved } : entry),
+      } : current);
+    } finally {
+      savingDocumentStatuses.current.delete(documentId);
+    }
   };
 
   /** 伏笔编辑提交成功：刷新详情（伏笔 id 稳定，选中与编辑态由 PreviewPane 收口） */
@@ -621,6 +637,7 @@ export function App() {
             onCharacterSaved={handleCharacterSaved}
             onForeshadowSaved={handleForeshadowSaved}
             onDocumentSaved={handleDocumentSaved}
+            onDocumentStatusChange={handleDocumentStatusChange}
             creatingStyle={creatingStyle}
             onStyleCreatedSubmitted={handleStyleCreated}
             onStyleCreatedCancelled={() => setCreatingStyle(false)}

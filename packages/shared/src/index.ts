@@ -78,7 +78,7 @@ export {
   type OutlineNode,
   type OutlineNodePatch,
 } from "./outline-node";
-export { documentSchema, type Document } from "./document";
+export { documentSchema, documentStatusSchema, type Document, type DocumentStatus } from "./document";
 export { buildChapterOrder, type ChapterOrderNode } from "./outline-order";
 export {
   reviewIssueKindSchema,

@@ -7,6 +7,7 @@ import { resolveAgentSpawnCommand } from "./agent-bin";
 import {
   characterEntrySchema,
   characterMigrationEntrySchema,
+  documentStatusSchema,
   foreshadowEntrySchema,
   novelDeletedResultSchema,
   novelDetailSchema,
@@ -18,6 +19,7 @@ import {
   type CharacterEntry,
   type CharacterMigrationEntry,
   type CharacterMigrationPatch,
+  type DocumentStatus,
   type Foreshadow,
   type ForeshadowEntry,
   type NewCharacterMigration,
@@ -441,6 +443,12 @@ ipcMain.handle("library:setPinned", (_event, novelId: string, pinned: boolean) =
 ipcMain.handle("library:setFavorite", (_event, novelId: string, favorite: boolean) =>
   handleItemMutation([favorite ? "favorite" : "unfavorite", novelId]),
 );
+
+ipcMain.handle("library:setDocumentStatus", async (_event, novelId: string, documentId: string, status: DocumentStatus) => {
+  const requested = documentStatusSchema.parse(status);
+  const saved = await runLibraryQuery(["set-document-status", novelId, documentId, requested]);
+  return documentStatusSchema.parse(saved);
+});
 
 /** 写作偏好小说级覆盖（书库右键「写作偏好」）：全量替换三项，返回更新后列表项 */
 ipcMain.handle(

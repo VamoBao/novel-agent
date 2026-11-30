@@ -841,6 +841,12 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
     "CREATE INDEX IF NOT EXISTS idx_documents_novel_id ON documents(novel_id);",
   );
   db.exec(`
+    CREATE TABLE IF NOT EXISTS document_statuses (
+      document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('draft', 'final', 'published'))
+    );
+  `);
+  db.exec(`
     CREATE TABLE IF NOT EXISTS locations (
       id TEXT PRIMARY KEY,
       novel_id TEXT NOT NULL REFERENCES novels(id),

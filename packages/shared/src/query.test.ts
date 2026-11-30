@@ -253,6 +253,7 @@ describe("novelDetailSchema", () => {
     expect(detail.documents).toHaveLength(1);
     expect(detail.documents[0]?.chapterId).toBe("0199c0de-0000-7000-8000-00000000000b");
     expect(detail.documents[0]?.filePath).toBe("灵脉拾遗/第一部/第一章.md");
+    expect(detail.documents[0]?.status).toBe("draft");
   });
 
   test("创作中途的小说：worldview 为 null、角色/大纲节点/正文为空数组仍通过", () => {

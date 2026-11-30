@@ -24,7 +24,7 @@ interface TestContext {
   chapterNodeId: string;
   secondChapterNodeId: string;
   partNodeId: string;
-  cleanup: () => Promise<void>;
+  close: () => string;
 }
 
 async function setupDb(): Promise<TestContext> {
@@ -54,22 +54,24 @@ async function setupDb(): Promise<TestContext> {
     actNodeId: act!.id,
     chapterNodeId: chapters[0]!.id,
     secondChapterNodeId: chapters[1]!.id,
-    cleanup: async () => {
+    close: () => {
       db.close();
-      await rm(dir, { recursive: true, force: true });
+      return dir;
     },
   };
 }
 
 describe("DocumentStore", () => {
-  const cleanups: (() => Promise<void>)[] = [];
+  const closeFixtures: (() => string)[] = [];
   afterAll(async () => {
-    await Promise.all(cleanups.map((fn) => fn()));
+    const dirs = closeFixtures.splice(0).map((close) => close());
+    Bun.gc(true);
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
   });
 
   test("保存元数据：单事务入库 + 章节点绑定 document_id 并置 completed", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
 
     const filePath = join("灵脉拾遗", "第一部", "第一章.md");
     const document = ctx.documentStore.saveChapterDocument(
@@ -83,6 +85,7 @@ describe("DocumentStore", () => {
     expect(document.chapterId).toBe(ctx.chapterNodeId);
     expect(document.filePath).toBe(filePath);
     expect(document.wordCount).toBe(24);
+    expect(document.status).toBe("draft");
 
     // 章节点回写：document_id 指向正文主键、状态计划中 → 写作完成
     const chapter = ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)!;
@@ -96,7 +99,7 @@ describe("DocumentStore", () => {
 
   test("一章一份：同章重复保存被拒绝（可读错误）", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "a/b/c.md", 9);
     expect(() =>
       ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "a/b/c-2.md", 9),
@@ -105,7 +108,7 @@ describe("DocumentStore", () => {
 
   test("目标校验：不存在 / 异小说 / 非章节点（幕与部）均报可读错误", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
 
     expect(() =>
       ctx.documentStore.saveChapterDocument(NOVEL_ID, "ffffffff-0000-7000-8000-0000000000f1", "a.md", 1),
@@ -125,7 +128,7 @@ describe("DocumentStore", () => {
 
   test("空路径被 schema 拒绝（file_path 必须非空）", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     expect(() => ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "", 1)).toThrow();
     // 失败后章节点不残留绑定
     const chapter = ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)!;
@@ -135,7 +138,7 @@ describe("DocumentStore", () => {
 
   test("另一章可独立保存（幕下多章各自一份正文）", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "n/p/1.md", 6);
     const second = ctx.documentStore.saveChapterDocument(
       NOVEL_ID,
@@ -149,7 +152,7 @@ describe("DocumentStore", () => {
 
   test("file_path 落库为传入原值（绝对路径语义由调用方保证），空路径被拒绝", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     const absolute = join(tmpdir(), "novel-docs", "novel-id", "部", "章.md");
     const saved = ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, absolute, 6);
     expect(saved.filePath).toBe(absolute);
@@ -162,7 +165,7 @@ describe("DocumentStore", () => {
 
   test("整本删除级联清理正文元数据（deleteNovel 单事务）", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "n/p/章.md", 8);
     ctx.novelStore.deleteNovel(NOVEL_ID);
     expect(ctx.documentStore.listDocuments(NOVEL_ID)).toHaveLength(0);
@@ -170,8 +173,16 @@ describe("DocumentStore", () => {
 
   test("replaceChapterDocument：覆盖替换旧行（行数仍 1、章节点绑定新行）", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     const old = ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "n/p/第一章.md", 30);
+    const other = ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.secondChapterNodeId, "n/p/第二章.md", 20);
+
+    expect(() => ctx.documentStore.setDocumentStatus(OTHER_NOVEL_ID, old.id, "final")).toThrow("找不到");
+    expect(ctx.documentStore.setDocumentStatus(NOVEL_ID, old.id, "final")).toBe("final");
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)).toEqual({ ...old, status: "final" });
+    expect(ctx.documentStore.setDocumentStatus(NOVEL_ID, old.id, "published")).toBe("published");
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)).toEqual({ ...old, status: "published" });
+    expect(ctx.documentStore.getDocumentByChapter(ctx.secondChapterNodeId)).toEqual(other);
 
     const replaced = ctx.documentStore.replaceChapterDocument(
       NOVEL_ID,
@@ -180,11 +191,13 @@ describe("DocumentStore", () => {
       42,
     );
 
-    // 新行替换旧行：行数仍 1，主键换新、路径与字数为新值
+    // 原章正文换成新记录，另一章仍独立存在。
     expect(replaced.id).not.toBe(old.id);
     expect(replaced.filePath).toBe("n/p/第一章-2.md");
     expect(replaced.wordCount).toBe(42);
-    expect(ctx.documentStore.listDocuments(NOVEL_ID)).toHaveLength(1);
+    expect(replaced.status).toBe("draft");
+    expect(() => ctx.documentStore.setDocumentStatus(NOVEL_ID, old.id, "published")).toThrow("找不到");
+    expect(ctx.documentStore.listDocuments(NOVEL_ID)).toHaveLength(2);
     expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!.id).toBe(replaced.id);
     // 章节点绑定指向新行、状态保持 completed
     const chapter = ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)!;
@@ -194,7 +207,7 @@ describe("DocumentStore", () => {
 
   test("replaceChapterDocument：无旧行时等同首次保存", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     const saved = ctx.documentStore.replaceChapterDocument(
       NOVEL_ID,
       ctx.chapterNodeId,
@@ -209,7 +222,7 @@ describe("DocumentStore", () => {
 
   test("replaceChapterDocument：目标校验同 save（不存在 / 异小说 / 非章节点 / 空路径）", async () => {
     const ctx = await setupDb();
-    cleanups.push(ctx.cleanup);
+    closeFixtures.push(ctx.close);
     ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.chapterNodeId, "n/p/第一章.md", 30);
 
     expect(() =>

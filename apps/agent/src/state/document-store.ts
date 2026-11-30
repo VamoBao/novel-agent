@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { documentSchema, type Document } from "@novel/shared";
+import { documentSchema, documentStatusSchema, type Document, type DocumentStatus } from "@novel/shared";
 import { DEFAULT_DB_PATH, getDefaultDatabase, openDatabase } from "./db";
 import { generateUuidV7 } from "./id";
 
@@ -17,14 +17,16 @@ interface DocumentRow {
   chapter_id: string;
   file_path: string;
   word_count: number;
+  status: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const COLUMNS = "id, novel_id, chapter_id, file_path, word_count, created_at, updated_at";
 
-const LIST_SQL = `
-  SELECT ${COLUMNS} FROM documents WHERE novel_id = ? ORDER BY chapter_id ASC;
+const SELECT_SQL = `
+  SELECT documents.*, document_statuses.status FROM documents
+  LEFT JOIN document_statuses ON document_statuses.document_id = documents.id
 `;
 
 /** 列值经 schema 还原（库内数据完整性兜底，与其他 store 的读侧校验一致） */
@@ -35,6 +37,7 @@ function rowToDocument(row: DocumentRow): Document {
     chapterId: row.chapter_id,
     filePath: row.file_path,
     wordCount: row.word_count,
+    status: row.status ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -43,7 +46,7 @@ function rowToDocument(row: DocumentRow): Document {
 /**
  * 章节正文持久化（元数据）：documents 表一章一份（chapter_id 唯一索引保证），
  * **正文内容存文件系统**（output/document-writer 写 `<output>/<小说ID>/<部名>/<章名>.md`），
- * 库内只留 file_path（绝对路径，历史旧行可能存相对路径由读取层兼容解析）与字数。
+ * 库内保存 file_path、字数和作者手动标记的状态，历史相对路径由读取层兼容。
  * `saveChapterDocument` 单事务完成「插入元数据 + 章节点回写 document_id 并置
  * status=completed」——文件先写、库后入（由工作流编排，库失败时回滚删除文件），
  * 两处指向同一份文件。
@@ -106,6 +109,18 @@ export class DocumentStore {
     return this.getDocumentByChapterOrThrow(chapterNodeId);
   }
 
+  /** 按正文 ID 保存手动状态。重生成会替换 ID，迟到的请求无法应用到新稿。 */
+  setDocumentStatus(novelId: string, documentId: string, status: DocumentStatus): DocumentStatus {
+    const value = documentStatusSchema.parse(status);
+    const { changes } = this.db.prepare(`
+      INSERT INTO document_statuses (document_id, status)
+      SELECT id, ? FROM documents WHERE novel_id = ? AND id = ?
+      ON CONFLICT (document_id) DO UPDATE SET status = excluded.status;
+    `).run(value, novelId, documentId);
+    if (changes === 0) throw new Error("找不到要更新的正文，可能已被替换。请刷新后重试。");
+    return value;
+  }
+
   /** 章节点存在性 / 归属 / 类型校验（save 与 replace 共用），返回行供错误文案取章名 */
   private requireChapter(novelId: string, chapterNodeId: string): ChapterRow {
     const chapter = this.db
@@ -151,14 +166,15 @@ export class DocumentStore {
   /** 按章节点取正文元数据；无记录返回 undefined */
   getDocumentByChapter(chapterNodeId: string): Document | undefined {
     const row = this.db
-      .prepare(`SELECT ${COLUMNS} FROM documents WHERE chapter_id = ?;`)
+      .prepare(`${SELECT_SQL} WHERE documents.chapter_id = ?;`)
       .get(chapterNodeId) as DocumentRow | null;
     return row ? rowToDocument(row) : undefined;
   }
 
   /** 某本小说的全部正文元数据（章节点预览按 chapterId 取用，内容由查询层读文件） */
   listDocuments(novelId: string): Document[] {
-    const rows = this.db.prepare(LIST_SQL).all(novelId) as DocumentRow[];
+    const rows = this.db.prepare(`${SELECT_SQL} WHERE documents.novel_id = ? ORDER BY documents.chapter_id;`)
+      .all(novelId) as DocumentRow[];
     return rows.map(rowToDocument);
   }
 

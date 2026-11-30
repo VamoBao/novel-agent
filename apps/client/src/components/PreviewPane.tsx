@@ -3,6 +3,7 @@ import { BookOpen, CircleAlert, CircleCheck, CirclePause, LoaderCircle, Pencil }
 import type { ReactElement } from "react";
 import type {
   CharacterEntry,
+  DocumentStatus,
   ForeshadowEntry,
   LocationEntry,
   NovelDetail,
@@ -43,6 +44,7 @@ interface PreviewPaneProps {
   onForeshadowSaved?: () => void;
   /** 章节正文生成完成（run_finished）后刷新详情（章节点 id 稳定，选中保持） */
   onDocumentSaved?: () => void;
+  onDocumentStatusChange?: (novelId: string, documentId: string, status: DocumentStatus) => Promise<void>;
   /** 新建文风态（App 持有，镜像新建角色）：提交 / 取消 / 改选节点时退出 */
   creatingStyle?: boolean;
   onStyleCreatedSubmitted?: (entry: StyleReferenceEntry) => void;
@@ -393,6 +395,7 @@ export function PreviewPane({
   onCharacterSaved,
   onForeshadowSaved,
   onDocumentSaved,
+  onDocumentStatusChange,
   creatingStyle = false,
   onStyleCreatedSubmitted,
   onStyleCreatedCancelled,
@@ -488,6 +491,7 @@ export function PreviewPane({
     body = <PreviewState hasNovel />;
   } else if (selection.kind === "outline") {
     const node = detail.outlineNodes.find((n) => n.id === selection.outlineNodeId);
+    const document = detail.documents.find((entry) => entry.chapterId === selection.outlineNodeId);
     body = node ? (
       <>
         <OutlineNodeCard
@@ -496,7 +500,10 @@ export function PreviewPane({
             (n) => n.parentId === node.id && n.type === "chapter",
           )}
           onPlanChapters={onPlanChapters ? () => onPlanChapters(node) : undefined}
-          document={detail.documents.find((d) => d.chapterId === node.id)}
+          document={document}
+          onChangeDocumentStatus={document && onDocumentStatusChange
+            ? (status) => onDocumentStatusChange(detail.novel.id, document.id, status)
+            : undefined}
           castNames={node.type === "chapter" ? toChapterCastNames(node, detail) : undefined}
           staleMigrations={
             node.type === "chapter" ? staleCastMigrations(node, detail) : undefined

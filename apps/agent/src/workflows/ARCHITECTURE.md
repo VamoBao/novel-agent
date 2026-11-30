@@ -145,6 +145,8 @@ apps/agent/src/workflows/
 3. **联合审校与修订**：初稿由 `generateText` 生成。 `chapter-review` 向校审模型提交静态资料和当前完整稿件，核对结构、原文短引和目标位置。文风看措辞、节奏和描写三维，按宽松档位取可评分项平均。若有局部修法，写作模型最多两次返回 `chapter_paragraph_patch`。每份合并稿整章复核，并附待验收条件和原段与新段的映射。新增或疑似新增硬错时回到修前稿；重复、未授权、陈旧或无差异补丁不产生新稿。结束时保存最后已接纳的稿件与该稿报告。
 4. **元数据入库绑定**：onProgress(saving，附最终报告) → 正文落盘（<小说ID>/部名/章名层级，同名章冲突 -N 后缀不覆盖；写失败包「输出目录不可写」上下文直达 fatal error），文件先落、库后入，库失败回滚删文件 → 元数据单事务入库（file_path 绝对路径 + 字数，内容不进库）+ 章节点回写 document_id 并置 status=completed——首次生成走 `saveChapterDocument`，isRegen 走 `replaceChapterDocument` 覆盖替换（删旧行插新行），事务提交后清理旧正文文件（新旧路径相同跳过防误删、幂等容忍缺失）→ notify 保存路径与字数；run_finished 携带小说 ID 供客户端刷新详情（headless 把 onProgress 映射为 write-progress 协议消息；审校优先独立校审模型、未配齐回落 Agent 会话模型，会话始终要求 AGENT_MODEL_API_KEY）；大纲重生成只降级归档章节点，documents 行与正文文件保留（旧正文与归档章的关联留存）
 
+正文的人工状态由 `DocumentStore` 按正文 ID 读写。首次保存与成功重生成得到新的正文 ID，默认草稿。重生成失败时原正文和人工状态一起保留。大纲归档保留关联的旧正文及其状态。
+
 ## 大纲重新生成数据流（regenerateOutline）
 
 客户端「📖 大纲」组头刷新按钮经警告弹框确认后（headless `regen-outline <novelId>` 模式）触发的独立会话，与 createNovel 共用大纲 Agent 与确认门（决策见根 DECISIONS）：

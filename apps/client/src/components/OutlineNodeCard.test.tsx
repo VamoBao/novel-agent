@@ -85,6 +85,7 @@ describe("OutlineNodeCard 迁移陈旧提示", () => {
     chapterId: "chapter-1",
     filePath: "灵脉拾遗-eeeeeeee/第一部/第一章.md",
     wordCount: 38,
+    status: "draft",
     updatedAt: "2026-10-01T00:00:00.000Z",
     content: "正文内容。",
   };

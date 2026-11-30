@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { characterSchema } from "./character";
 import { characterMigrationEntrySchema, characterMigrationVersionEntrySchema } from "./character-migration";
+import { documentSchema } from "./document";
 import { foreshadowSchema } from "./foreshadow";
 import { locationSchema } from "./location";
 import { outlineNodeTypeSchema } from "./outline-node";
@@ -82,6 +83,7 @@ export const documentEntrySchema = z.object({
   chapterId: z.string().min(1).describe("所属章（outlines 表 chapter 节点）ID"),
   filePath: z.string().min(1).describe("正文文件绝对路径（历史旧行可能存相对路径，查询时兼容解析）"),
   wordCount: z.number().int().min(0).describe("正文字数（不含空白字符）"),
+  status: documentSchema.shape.status,
   updatedAt: z.string().describe("生成时间（ISO 8601）"),
   content: z
     .string()

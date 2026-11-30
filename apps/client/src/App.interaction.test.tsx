@@ -107,6 +107,62 @@ test.each(["current", "switch"] as const)(
   },
 );
 
+test("已生成正文可切换状态，保存失败保留原值", async () => {
+  const result = await probe(`
+    const writes = [];
+    let fail = false;
+    dom.agent.getNovelDetail = async id => ({
+      ...detail(id),
+      outlineNodes: ['一', '二'].map((number, index) => ({
+        id: number, parentId: null, type: 'chapter', name: '第' + number + '章', sort: index,
+        summary: '章梗概', keyPlotPoints: null, characterIds: null,
+      })),
+      documents: [{ id: 'doc-a', chapterId: '一', filePath: 'one.md', wordCount: 2,
+        content: '有稿', updatedAt: '2026-11-30', status: 'draft' }],
+    });
+    dom.agent.setDocumentStatus = async (...args) => {
+      writes.push(args);
+      if (fail) throw new Error('暂时不可写');
+      return args[2];
+    };
+    await select('A');
+    const chapter = number => act(async () => container.querySelector('.tree-node[title="第' + number + '章"]').click());
+    const control = () => container.querySelector('.chapter-document-status select');
+    const change = status => act(async () => {
+      const select = control();
+      select.value = status;
+      select.dispatchEvent(new dom.Event('change', { bubbles: true }));
+    });
+    await chapter('二');
+    const hiddenWithoutDocument = !control();
+    await chapter('一');
+    const choices = [...control().options].map(option => option.textContent);
+    const initial = control().value;
+    await change('final');
+    const afterSave = control().value;
+    fail = true;
+    await change('published');
+    const kept = control().value;
+    const error = container.querySelector('.chapter-document-status [role="alert"]')?.textContent;
+    fail = false;
+    await change('published');
+    const published = control().value;
+    await chapter('二');
+    await chapter('一');
+    const afterSwitch = control().value;
+    const result = { hiddenWithoutDocument, choices, initial, afterSave, kept, error, published, afterSwitch, writes };
+  `);
+  expect(result.hiddenWithoutDocument).toBe(true);
+  expect(result.choices).toEqual(["草稿", "定稿", "已发布"]);
+  expect(result.initial).toBe("draft");
+  expect(result.afterSave).toBe("final");
+  expect(result.kept).toBe("final");
+  expect(result.error).toContain("暂时不可写");
+  expect(result.published).toBe("published");
+  expect(result.afterSwitch).toBe("published");
+  expect(result.writes).toEqual([["A", "doc-a", "final"], ["A", "doc-a", "published"], ["A", "doc-a", "published"]]);
+});
+
 test("启动恢复上次选中的小说；记录已失效时不选中并清空记录", async () => {
   // 无记录：不自动选中，顶栏也没有管理操作
   const none = await probe(`

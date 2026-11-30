@@ -4,7 +4,8 @@ import {
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
-import type { DocumentEntry, OutlineNodeEntry } from "@novel/shared";
+import type { DocumentEntry, DocumentStatus, OutlineNodeEntry } from "@novel/shared";
+import { ChapterDocumentStatus } from "./chapter-writing/ChapterDocumentStatus";
 import { ChapterWritingProgress } from "./chapter-writing/ChapterWritingProgress";
 import { isWriting, type ChapterWriteProgress, type ChapterWriteSession } from "./chapter-writing/write-session";
 export type { ChapterWriteProgress } from "./chapter-writing/write-session";
@@ -29,6 +30,7 @@ interface OutlineNodeCardProps {
   onPlanChapters?: () => void;
   /** 本章已生成的正文（详情 documents 按 chapterId 匹配）；无则显示生成入口 */
   document?: DocumentEntry;
+  onChangeDocumentStatus?: ((status: DocumentStatus) => Promise<void>) | undefined;
   /** 本章登场人物名（章节规划确认时绑定的 characterIds 经详情 characters 解析，
    *  未匹配兜底原 ID；未绑定（旧数据）传 null/undefined 不渲染区块） */
   castNames?: string[] | null;
@@ -67,6 +69,7 @@ export function OutlineNodeCard({
   hasChapters = false,
   onPlanChapters,
   document,
+  onChangeDocumentStatus,
   castNames,
   staleMigrations,
   writing = false,
@@ -127,7 +130,11 @@ export function OutlineNodeCard({
       ) : null}
       {node.type === "chapter" && document ? (
         <section className="viewcard">
-          <p className="card-label">正文 · 约 {document.wordCount} 字</p>
+          <div className="chapter-document-header">
+            <p className="card-label">正文 · 约 {document.wordCount} 字</p>
+            {onChangeDocumentStatus ? <ChapterDocumentStatus key={document.id}
+              status={document.status} disabled={targetActive} onChange={onChangeDocumentStatus} /> : null}
+          </div>
           {staleMigrations && staleMigrations.length > 0 ? (
             <p className="cast-stale">
               <TriangleAlert className="ic" aria-hidden />

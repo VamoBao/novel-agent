@@ -8,6 +8,7 @@ import type {
   CharacterEntry,
   CharacterMigrationEntry,
   CharacterMigrationPatch,
+  DocumentStatus,
   Foreshadow,
   ForeshadowEntry,
   NewCharacterMigration,
@@ -53,6 +54,8 @@ contextBridge.exposeInMainWorld("agent", {
   /** 写作偏好小说级覆盖（章节篇幅 + 文风合格线，null=清空回落系统设置） */
   setWritingPrefs: (novelId: string, prefs: NovelWritingPrefs): Promise<NovelListItem> =>
     ipcRenderer.invoke("library:setWritingPrefs", novelId, prefs),
+  setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus): Promise<DocumentStatus> =>
+    ipcRenderer.invoke("library:setDocumentStatus", novelId, documentId, status),
   deleteNovel: (novelId: string): Promise<{ deleted: string }> =>
     ipcRenderer.invoke("library:delete", novelId),
   /** 角色管理（新增）：返回带 version 的角色条目（version=1 即固定基准） */
