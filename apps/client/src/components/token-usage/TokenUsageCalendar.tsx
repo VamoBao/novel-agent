@@ -26,10 +26,11 @@ function buildCalendar(year: number, days: UsageDay[], today: string) {
     const value = data?.totalTokens ?? 0;
     const level = value > 0 ? 1 + thresholds.filter((threshold) => value > threshold).length : 0;
     const label = formatCount(data?.totalTokens ?? null, data?.responses ?? 0);
+    const unknown = !!data && data.knownTotalTokens === 0;
     const partial = data && data.knownTotalTokens > 0 && data.knownTotalTokens < data.responses;
-    const weekday = weekdayLabels[date.getUTCDay()];
-    const description = `${key} · ${weekday} · ${label}${label === "未上报" ? "" : " Token"}${partial ? "（部分上报）" : ""}`;
-    cells.push({ key, row, column, future, level, description, unknown: !!data && data.knownTotalTokens === 0 });
+    const dateLabel = `${key} · ${weekdayLabels[date.getUTCDay()]} · `;
+    const suffix = unknown ? "" : partial ? " Token（部分上报）" : " Token";
+    cells.push({ key, row, column, future, level, dateLabel, label, suffix, unknown });
     date.setUTCDate(date.getUTCDate() + 1);
   }
   return { cells, months };
@@ -41,7 +42,7 @@ export function TokenUsageCalendar({ year, days, today }: { year: number; days: 
   const [hovered, setHovered] = useState<string>();
   const last = cells.findLastIndex((cell) => !cell.future);
   const active = focused && cells.some((cell) => cell.key === focused && !cell.future) ? focused : cells[last]?.key;
-  const description = cells.find((cell) => cell.key === (hovered ?? active))?.description;
+  const detail = cells.find((cell) => cell.key === (hovered ?? active));
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const offset = offsets[event.key];
@@ -59,11 +60,11 @@ export function TokenUsageCalendar({ year, days, today }: { year: number; days: 
           {months.map(({ month, column }) => (
             <span key={month} className="token-usage-month" style={{ gridColumn: column }} aria-hidden>{month}月</span>
           ))}
-          {cells.map(({ key, row, column, future, level, description, unknown }, index) => {
+          {cells.map(({ key, row, column, future, level, dateLabel, label, suffix, unknown }, index) => {
             const style = { gridRow: row, gridColumn: column };
             return future
               ? <span key={key} className="token-usage-future" style={style} />
-              : <button key={key} aria-label={description} data-date={key} type="button"
+              : <button key={key} aria-label={dateLabel + label + suffix} data-date={key} type="button"
                   className={`token-usage-day${unknown ? " token-usage-unknown" : ""}`}
                   style={style} data-level={level} tabIndex={key === active ? 0 : -1}
                   onFocus={() => setFocused(key)} onPointerEnter={() => setHovered(key)}
@@ -72,7 +73,9 @@ export function TokenUsageCalendar({ year, days, today }: { year: number; days: 
         </div>
       </div>
       <div className="token-usage-calendar-footer">
-        <span className="token-usage-date-detail">{description}</span>
+        <span className="token-usage-date-detail">
+          {detail ? <>{detail.dateLabel}{detail.unknown ? detail.label : <strong>{detail.label}</strong>}{detail.suffix}</> : null}
+        </span>
         <div className="token-usage-scale" aria-label="颜色从少到多表示单日总 Token">
           <span>少</span>
           {[0, 1, 2, 3, 4].map((level) => <i key={level} data-level={level} aria-hidden />)}

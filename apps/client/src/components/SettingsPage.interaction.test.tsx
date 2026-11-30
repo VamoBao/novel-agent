@@ -71,6 +71,7 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
       const leapDay = dom.document.querySelector('[data-date="2024-02-29"]');
       await act(async () => { leapDay.focus(); });
       const focusedDetail = dom.document.querySelector('.token-usage-date-detail')?.textContent;
+      const focusedAmount = dom.document.querySelector('.token-usage-date-detail strong')?.textContent;
       const emptyDay = dom.document.querySelector('[data-date="2024-03-04"]');
       await act(async () => {
         emptyDay.dispatchEvent(new dom.PointerEvent('pointerover', { bubbles: true }));
@@ -80,7 +81,9 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
         noWeekdayColumn: !dom.document.querySelector('.token-usage-weekday'),
         leapDay: leapDay.getAttribute('aria-label'),
         focusedDetail,
+        focusedAmount,
         hoveredDetail: dom.document.querySelector('.token-usage-date-detail')?.textContent,
+        hoveredAmount: dom.document.querySelector('.token-usage-date-detail strong')?.textContent,
         zero: dom.document.querySelector('.token-usage-total strong')?.textContent,
       };
       await clickNav('模型设置');
@@ -116,7 +119,9 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
         noSave: true, noWeekdayColumn: true, zero: "0",
         leapDay: "2024-02-29 · 周四 · 19 Token",
         focusedDetail: "2024-02-29 · 周四 · 19 Token",
+        focusedAmount: "19",
         hoveredDetail: "2024-03-04 · 周一 · 0 Token",
+        hoveredAmount: "0",
       },
       draft: "临时模型名",
       // 默认分类：模型设置（Agent 会话模型 + 写作模型 + 校审模型三组）

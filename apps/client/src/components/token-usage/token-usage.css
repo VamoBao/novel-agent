@@ -147,6 +147,17 @@
   margin-top: 8px;
 }
 
+.token-usage-date-detail {
+  color: var(--fg-default);
+  font-size: var(--font-sm);
+}
+
+.token-usage-date-detail strong {
+  color: var(--accent-strong);
+  font-size: var(--font-md);
+  font-weight: 700;
+}
+
 .token-usage-models {
   display: grid;
   grid-template-columns: minmax(160px, 210px) minmax(0, 1fr);
