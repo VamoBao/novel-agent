@@ -227,3 +227,5 @@ agents/character-polish-agent/index.ts 的 polishedCharacterSchema 在 character
 联合审校每稿提交一次完整带段号正文。Claude 资料块断点在固定任务和创作资料末尾，当前稿与复核清单放在后续块。复核清单只含尚待检查的条件、本次改动前的段落及新稿段号映射。补丁请求组装本轮观察到的问题、目标段、邻段及只读证据；写作历史无需延续。
 
 `onUsage` 通过 stderr 分别记录 drafting、revising 和 reviewing 的时间、模型与计数。对应原始字段缺失时记 null。三种 SDK 的 HTTP 替身覆盖断点、每稿一次请求、独立校审端点、正常及缺失用量。对照报告见模块进度。
+
+供设置页读取的用量由入口注册的模型中间件逐响应入账，工作流内的诊断回调继续服务 stderr 日志。模型返回后即入账，因此后续取消或业务回滚仍保留该笔用量。[项目架构](../../../../ARCHITECTURE.md#设置页-token-用量2026-11-30)

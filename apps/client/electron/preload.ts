@@ -16,6 +16,7 @@ import type {
   NovelListItem,
   NovelWritingPrefs,
   StyleReferenceEntry,
+  TokenUsageSnapshot,
 } from "@novel/shared";
 
 /**
@@ -102,6 +103,7 @@ contextBridge.exposeInMainWorld("agent", {
   }> => ipcRenderer.invoke("settings:get"),
   saveSettings: (settings: AppSettings): Promise<{ settings: AppSettings; filePath: string }> =>
     ipcRenderer.invoke("settings:save", settings),
+  getTokenUsage: (year?: number): Promise<TokenUsageSnapshot> => ipcRenderer.invoke("usage:get", year),
   /** 产物输出目录选择：主进程系统目录选择器 + 可写性探针（不可写返回 error，取消 canceled） */
   pickOutputDirectory: (): Promise<PickOutputDirResult> =>
     ipcRenderer.invoke("dialog:pick-output-dir"),

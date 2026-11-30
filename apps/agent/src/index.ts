@@ -4,6 +4,7 @@ import { onPromptInterrupt } from "./cli/prompt";
 import { UserAbortedError } from "./ui/aborted";
 import { CliChannel } from "./ui/cli-channel";
 import { describeAgentModelConfigError, resolveAgentModelConfig } from "./providers/agent-model";
+import { startTokenUsageRecording } from "./token-usage";
 
 async function main(): Promise<void> {
   // provider 非法值 / 非 DeepSeek 缺模型名：启动即报错，不静默换协议
@@ -19,6 +20,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  startTokenUsageRecording();
   const channel = new CliChannel();
   // 统一取消：Ctrl+C / Ctrl+D / 输入流关闭与 stdio、Electron 走同一条路径——
   // 打断模型调用，活动链保持 pending（不写 failure），从最后一致断点继续

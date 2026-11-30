@@ -92,13 +92,16 @@ const bootstrap = `
 `;
 
 const directRun = `
+  const { startTokenUsageRecording } = await import('./src/token-usage');
   const { writeChapter } = await import('./src/workflows/agents/chapter-writing-agent');
   const { FakeChannel } = await import('./src/ui/fake-channel');
   const metrics = [];
+  startTokenUsageRecording();
   await writeChapter({ channel: new FakeChannel([]), novelId: 'sdk-novel', chapterNodeId: process.env.SDK_CHAPTER_ID, onUsage: event => metrics.push(event) });
   const verifyDb = openDatabase(process.env.NOVEL_DB_PATH);
   const doc = new DocumentStore(verifyDb).getDocumentByChapter(process.env.SDK_CHAPTER_ID);
-  console.log(JSON.stringify({ requests, metrics, chapterNodeId: process.env.SDK_CHAPTER_ID, content: readFileSync(doc.filePath, 'utf8') }));
+  const usage = verifyDb.query('SELECT * FROM llm_token_usage ORDER BY rowid').all();
+  console.log(JSON.stringify({ requests, metrics, usage, chapterNodeId: process.env.SDK_CHAPTER_ID, content: readFileSync(doc.filePath, 'utf8') }));
   verifyDb.close();
 `;
 
@@ -159,6 +162,8 @@ async function runProbe(provider: string, options: { fallback?: boolean; noUsage
         const db = openDatabase(env.NOVEL_DB_PATH);
         try {
           const documents = db.query<{ file_path: string }, []>("SELECT file_path FROM documents").all();
+          const recorded = db.query("SELECT id FROM llm_token_usage").all();
+          expect(recorded).toHaveLength({ drafting: 0, reviewing: 1, revising: 2 }[options.cancelPhase]);
           if (options.cancelPhase === "revising") {
             expect(documents).toEqual([{ file_path: env.NOVEL_OUTPUT_DIR + "-existing.md" }]);
             expect(await Bun.file(documents[0]!.file_path).text()).toBe("原有正文");
@@ -203,6 +208,12 @@ test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：局部补丁、独�
   }
   expect(result.content).toBe("第3稿写作内容。\n\n长街落雪。");
   expect(result.metrics).toHaveLength(6);
+  expect(result.usage).toHaveLength(6);
+  expect(result.usage[0]).toMatchObject({
+    model_name: provider === "claude" ? "claude-sonnet-4-5" : "test-writer",
+    input_tokens: provider === "claude" ? 2400 : 2100, output_tokens: 20,
+    cache_read_tokens: 2000, total_tokens: provider === "claude" ? 2420 : 2120,
+  });
   expect(result.metrics.map((event: { phase: string }) => event.phase)).toEqual(["drafting", "reviewing", "revising", "reviewing", "revising", "reviewing"]);
   const writingMetrics = result.metrics.filter((event: { phase: string }) => event.phase !== "reviewing");
   for (const [index, event] of writingMetrics.entries()) {
@@ -228,9 +239,10 @@ test("未配置独立写作模型时回落 Claude，初稿启用缓存且可返�
 
 test("供应商未返回 usage：写作指标保留 null，不编造零命中", async () => {
   const { stdout } = await runProbe("openai", { noUsage: true });
-  const { metrics } = JSON.parse(stdout);
+  const { metrics, usage } = JSON.parse(stdout);
   expect(metrics).toHaveLength(6);
   expect(metrics[0]).toMatchObject({ inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null });
+  expect(usage[0]).toMatchObject({ input_tokens: null, output_tokens: null, cache_rate: null, total_tokens: null });
 });
 
 test.each(["openai", "deepseek", "claude"])("%s 仅返回基本 usage 时缓存计数未知，显式零命中时保留 0", async (provider) => {
@@ -239,8 +251,10 @@ test.each(["openai", "deepseek", "claude"])("%s 仅返回基本 usage 时缓存�
     inputTokens: provider === "claude" ? 100 : 2100,
     outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null,
   });
+  expect(missing.usage[0]).toMatchObject({ cache_read_tokens: null, cache_rate: null });
   const zero = JSON.parse((await runProbe(provider, { cacheUsage: "zero" })).stdout);
   expect(zero.metrics[0]).toMatchObject({ cacheReadTokens: 0, cacheWriteTokens: provider === "claude" ? 0 : null });
+  expect(zero.usage[0]).toMatchObject({ cache_read_tokens: 0, cache_rate: 0 });
 });
 
 test.each(["openai", "deepseek"])("%s 部分 usage 或空对象不将未知输入/输出计数归零", async (provider) => {

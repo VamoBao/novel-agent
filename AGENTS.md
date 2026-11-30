@@ -22,6 +22,10 @@
 
 浏览页以 `App` 的 `browse-app` 根类承接两栏面板（结构树 + 预览），专属样式位于 `apps/client/src/components/library/library-workspace.css`；小说切换收进顶栏左上角——`NovelSwitcher.tsx` 纯切换下拉（常显当前小说名 /「选择小说」占位、当前项高亮 + 勾选、↑↓/Enter/Esc 键盘可达、空/加载/错误态面板内呈现），相邻 `NovelActions.tsx` 是**选中小说后才出现**的管理操作组（重命名 / 置顶 / 收藏 / 写作偏好 / 删除——图标按钮，标题与 aria-label 带书名，置顶与收藏以 `aria-pressed` 表达开关态，删除以分隔线区隔；重命名经 `RenameNovelDialog.tsx` 弹窗提交，Enter 提交 / Esc 取消 / trim 非空校验；写作偏好与删除沿用 `WritingPrefsDialog` 与 `DeleteNovelDialog` 强确认）。全部小说的统一管理在独立整页 `library/LibraryPage.tsx`（顶栏右上「书库」入口：返回按钮 / 计数 / 刷新 / 列表，行点击即选中，**选中行下方展开同一组操作**，空/加载/错误态页面内呈现，Esc 或返回回浏览页；与浏览页共用同一选中态）。**行内右键与「⋯」菜单已退役**（原 `LibraryManager` 弹层与 `NovelListPanel` 已移除）。选中小说记入 `userData/ui-state.json`（`electron/ui-state.ts`，明文 JSON 与 settings.json 分离，`lastNovelId` 单字段 + 归一/读/写纯函数 + `ui-state:get` / `ui-state:set-last-novel` IPC）——启动时先读书库列表与该记录，命中列表才自动选中，记录指向已删除小说则清空；每次切换写回，诊断钩子 `NOVEL_CLIENT_SELECT` 优先。顶栏以小说名替换应用名（OS 标题栏保留 novel-agent）。结构按资料类型分组并保留折叠/新增/刷新入口。`ReadOnlyProfiles.tsx` 负责浏览专用世界背景/禁忌与角色身份/内核/经历/创作方向分区，角色固定基准与迁移维护语义保持；共享 `ViewCard` 仍服务创作确认视图。正文通过主预览区完整滚动阅读，窄窗口自适应。视觉与交互约定见根 `DESIGN.md`，数据接口和 Agent 协议不受此展示优化影响。
 
+## 设置页 Token 用量（2026-11-30）
+
+「设置 → Token 用量」展示今日全模型统计、可切年的年度每日总 Token 热力图及近七日按模型名汇总的环形图。CLI/headless 统一启动 SDK 用量中间件，在每次实际响应返回时按设备本地日期写入 v27 的 SQLite 全局账本。缺失值与真实 0 分开保存，今日命中率按已知缓存读数的输入 Token 加权。Electron 通过 `query token-usage [year]` 及 shared 契约读取，ECharts 按需加载。[架构与读写边界](ARCHITECTURE.md#设置页-token-用量2026-11-30)
+
 ## 技术栈
 
 - 运行时：Bun 1.4（`bun.lock` 锁定依赖，`bun install` 安装）

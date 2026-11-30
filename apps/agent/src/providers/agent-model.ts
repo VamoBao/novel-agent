@@ -6,7 +6,7 @@ import {
   resolveAgentModelProvider,
   type ModelProvider,
 } from "@novel/shared";
-import { createProviderModel } from "./model-factory";
+import { createProviderModel, setProviderModelWrapper } from "./model-factory";
 
 /** DeepSeek 的默认模型名（其余 provider 无默认模型名——模型名按所接服务填写） */
 export const DEFAULT_DEEPSEEK_MODEL_NAME = "deepseek-flash";
@@ -65,4 +65,10 @@ export function createAgentModel(env: Readonly<NodeJS.ProcessEnv> = process.env)
 }
 
 /** 每次会话启动创建一次；无 Key 仍可导入，入口负责启动检查 */
-export const model = createAgentModel();
+export let model = createAgentModel();
+
+/** 入口在首个请求前包装已创建的单例和后续独立模型。 */
+export function instrumentSessionModels(wrapper: Parameters<typeof setProviderModelWrapper>[0]): void {
+  model = wrapper(model);
+  setProviderModelWrapper(wrapper);
+}

@@ -12,6 +12,8 @@ import {
   novelDetailSchema,
   novelListItemSchema,
   styleReferenceEntrySchema,
+  tokenUsageSnapshotSchema,
+  tokenUsageYearSchema,
   type AgentBinEntry,
   type AgentStartOptions,
   type Character,
@@ -26,6 +28,7 @@ import {
   type NovelListItem,
   type NovelWritingPrefs,
   type StyleReferenceEntry,
+  type TokenUsageSnapshot,
 } from "@novel/shared";
 import {
   readSettingsFile,
@@ -409,6 +412,11 @@ ipcMain.handle("library:list", async (): Promise<NovelListItem[]> => {
     throw new Error(`小说列表不合查询 schema：${result.error.issues[0]?.message ?? "未知错误"}`);
   }
   return result.data;
+});
+
+ipcMain.handle("usage:get", async (_event, year?: unknown): Promise<TokenUsageSnapshot> => {
+  const args = year === undefined ? ["token-usage"] : ["token-usage", String(tokenUsageYearSchema.parse(year))];
+  return tokenUsageSnapshotSchema.parse(await runLibraryQuery(args));
 });
 
 ipcMain.handle("library:get", async (_event, novelId: string): Promise<NovelDetail> => {

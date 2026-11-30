@@ -16,6 +16,7 @@ import type {
   NovelListItem,
   NovelWritingPrefs,
   StyleReferenceEntry,
+  TokenUsageSnapshot,
 } from "@novel/shared";
 
 declare global {
@@ -65,6 +66,7 @@ declare global {
         defaultOutputDir: string;
       }>;
       saveSettings: (settings: AppSettings) => Promise<{ settings: AppSettings; filePath: string }>;
+      getTokenUsage: (year?: number) => Promise<TokenUsageSnapshot>;
       /** 产物输出目录选择：主进程系统目录选择器 + 可写性探针（不可写返回 error，取消 canceled） */
       pickOutputDirectory: () => Promise<PickOutputDirResult>;
       /** 界面状态：上次选中的小说（启动恢复默认选中；null = 无记录 / 清空） */

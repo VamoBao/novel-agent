@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import {
   ArrowLeft,
+  ChartNoAxesCombined,
   Cpu,
   Palette,
   Settings,
@@ -16,6 +17,7 @@ import {
   type ModelProvider,
 } from "@novel/shared";
 import { parseWritingPrefsForm } from "../writing-prefs-form";
+import { TokenUsagePanel } from "./token-usage/TokenUsagePanel";
 
 /** 外观主题三选展示文案（Record 键穷尽：THEMES 扩值时此处编译报错，不会静默漏项） */
 const THEME_LABELS: Record<ThemeSetting, string> = {
@@ -50,12 +52,12 @@ const PROVIDER_HINTS: Record<ModelProvider, { baseUrl: string; modelName: string
   claude: { baseUrl: MODEL_PROVIDER_BASE_URLS.claude, modelName: "如 claude-sonnet-5" },
 };
 
-/** 设置导航分类（左侧栏）：模型设置 / 写作偏好 / 外观 */
-type SettingsCategory = "model" | "writing" | "appearance";
+type SettingsCategory = "model" | "usage" | "writing" | "appearance";
 
 /** 导航分类（键序即展示顺序；图标 Lucide） */
 const CATEGORIES: { id: SettingsCategory; label: string; icon: LucideIcon }[] = [
   { id: "model", label: "模型设置", icon: Cpu },
+  { id: "usage", label: "Token 用量", icon: ChartNoAxesCombined },
   { id: "writing", label: "写作偏好", icon: SlidersHorizontal },
   { id: "appearance", label: "外观", icon: Palette },
 ];
@@ -135,9 +137,8 @@ interface SettingsPageProps {
 }
 
 /**
- * 设置页（独立整页，头部「设置」入口）：左导航分类（模型设置 / 写作偏好 / 外观）
- * + 右内容区具体设置项——内容纵向铺开，不受弹窗高度局限。分类仅决定渲染哪组，
- * 表单态跨分类共享、右栏底部一次保存全部（对齐原设置弹窗语义）。
+ * 设置页左导航切换模型设置、Token 用量、写作偏好和外观。可编辑分类共享表单状态，
+ * 右栏底部一次保存全部。Token 用量分类通过独立的只读查询加载。
  *
  * 模型设置：Agent 会话模型、写作模型与校审模型三组——各含**接口类型 provider**
  * （openai / deepseek / claude，决定调用哪家官方 SDK 与协议）、API Key、模型名与
@@ -564,7 +565,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         </nav>
 
         <main className="settings-content">
-          {loading ? (
+          {category === "usage" ? <TokenUsagePanel /> : loading ? (
             <p className="settings-hint">加载中…</p>
           ) : (
             <>

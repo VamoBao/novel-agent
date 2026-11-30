@@ -27,7 +27,7 @@ export interface ModelConnection {
  * 创建官方 SDK 模型实例。`instanceName` 为 provider 实例名（OpenAI / Anthropic
  * 支持，用于错误信息与元数据区分 Agent 与写作模型实例；DeepSeek 官方包无该选项）。
  */
-export function createProviderModel(connection: ModelConnection, instanceName: string): LanguageModelV4 {
+function createSdkModel(connection: ModelConnection, instanceName: string): LanguageModelV4 {
   const baseURL = connection.baseUrl || MODEL_PROVIDER_BASE_URLS[connection.provider];
   switch (connection.provider) {
     // OpenAI 显式走 Chat Completions：provider 默认的 Responses API 不适用于自定义兼容地址
@@ -38,4 +38,15 @@ export function createProviderModel(connection: ModelConnection, instanceName: s
     case "claude":
       return createAnthropic({ name: instanceName, apiKey: connection.apiKey, baseURL })(connection.modelName);
   }
+}
+
+type ModelWrapper = (model: LanguageModelV4) => LanguageModelV4;
+let wrapModel: ModelWrapper = (model) => model;
+
+export function setProviderModelWrapper(wrapper: ModelWrapper): void {
+  wrapModel = wrapper;
+}
+
+export function createProviderModel(connection: ModelConnection, instanceName: string): LanguageModelV4 {
+  return wrapModel(createSdkModel(connection, instanceName));
 }

@@ -1,4 +1,5 @@
 import { describeAgentModelConfigError, resolveAgentModelConfig } from "./providers/agent-model";
+import { startTokenUsageRecording } from "./token-usage";
 import * as path from "node:path";
 import { characterSchema, PROTOCOL_VERSION, type AgentMessage, type Character } from "@novel/shared";
 import { createNovel, planActChapters, polishCharacter, regenerateOutline, writeChapter, resumeWorkflow } from "./workflows";
@@ -163,6 +164,7 @@ async function main(): Promise<void> {
     process.stderr.write("NOVEL_AGENT_FATAL: 未设置 AGENT_MODEL_API_KEY（兼容旧 DEEPSEEK_API_KEY）\n");
     process.exit(1);
   }
+  startTokenUsageRecording();
   const dbPath = path.resolve(process.env.NOVEL_DB_PATH ?? "data/novel.db");
   const outputDir = path.resolve(OUTPUT_DIR);
 

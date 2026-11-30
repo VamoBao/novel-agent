@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeSettings, readSettingsFile, resolveModelEnv, writeSettingsFile } from "../../electron/settings";
 
-test("设置页结构：左导航三项、默认模型设置、切换渲染对应设置项、Esc 触发返回", async () => {
+test("设置页结构：左导航四项、默认模型设置、切换渲染对应设置项、Esc 触发返回", async () => {
   const dir = mkdtempSync(join(tmpdir(), "novel-settings-page-"));
   const filePath = join(dir, "settings.json");
   try {
@@ -19,12 +19,24 @@ test("设置页结构：左导航三项、默认模型设置、切换渲染对�
       const { createRoot } = await import('react-dom/client');
       const { SettingsPage } = await import('./src/components/SettingsPage');
       const filePath = process.env.SETTINGS_PROBE_FILE;
+      let finishOldQuery;
+      const usageSnapshot = (year) => ({
+        today: { date: "2027-01-01", responses: 0, totalTokens: null, knownTotalTokens: 0,
+          inputTokens: null, knownInputTokens: 0, outputTokens: null, knownOutputTokens: 0,
+          cacheRate: null, knownCacheRates: 0 },
+        year, availableYears: [2027, 2026, 2025, 2024],
+        days: year === 2024 ? [{ date: '2024-02-29', responses: 1, totalTokens: 19, knownTotalTokens: 1 }] : [],
+        rangeStart: "2026-12-26", rangeEnd: "2027-01-01", models: [],
+      });
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
           return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, {}, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings, filePath }),
+        getTokenUsage: async (year = 2027) => year === 2026
+          ? new Promise(resolve => { finishOldQuery = () => resolve(usageSnapshot(year)); })
+          : usageSnapshot(year),
       };
       const container = dom.document.createElement('div');
       dom.document.body.append(container);
@@ -41,6 +53,28 @@ test("设置页结构：左导航三项、默认模型设置、切换渲染对�
         groups: [...dom.document.querySelectorAll('.settings-group-label')].map((p) => p.textContent),
       });
       const initial = snapshot();
+      const modelInput = dom.document.querySelector('input[placeholder="deepseek-flash"]');
+      await act(async () => {
+        const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value').set;
+        setValue.call(modelInput, '临时模型名');
+        modelInput.dispatchEvent(new dom.Event('input', { bubbles: true }));
+      });
+      await clickNav('Token 用量');
+      const select = dom.document.querySelector('select[aria-label="热力图年份"]');
+      const chooseYear = (year) => act(async () => {
+        select.value = year;
+        select.dispatchEvent(new dom.Event('change', { bubbles: true }));
+      });
+      await chooseYear('2026');
+      await chooseYear('2024');
+      await act(async () => { finishOldQuery(); });
+      const usage = {
+        noSave: dom.document.querySelector('.settings-actions') === null,
+        leapDay: dom.document.querySelector('[data-date="2024-02-29"]')?.getAttribute('aria-label'),
+        zero: dom.document.querySelector('.token-usage-total strong')?.textContent,
+      };
+      await clickNav('模型设置');
+      const draft = dom.document.querySelector('input[placeholder="deepseek-flash"]')?.value;
       await clickNav('写作偏好');
       const writing = snapshot();
       await clickNav('外观');
@@ -55,7 +89,7 @@ test("设置页结构：左导航三项、默认模型设置、切换渲染对�
       await act(async () => { dom.window.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape' })); });
       await act(async () => root.unmount());
       await dom.happyDOM.close();
-      process.stdout.write(JSON.stringify({ nav, initial, writing, appearance, themeButtons, layout, closed }));
+      process.stdout.write(JSON.stringify({ nav, initial, writing, appearance, themeButtons, layout, closed, usage, draft }));
     `;
     const proc = Bun.spawn([process.execPath, "--eval", probe], {
       cwd: fileURLToPath(new URL("../..", import.meta.url)),
@@ -67,7 +101,9 @@ test("设置页结构：左导航三项、默认模型设置、切换渲染对�
     expect(stderr).toBe("");
     expect(exit).toBe(0);
     expect(JSON.parse(stdout)).toEqual({
-      nav: ["模型设置", "写作偏好", "外观"],
+      nav: ["模型设置", "Token 用量", "写作偏好", "外观"],
+      usage: { noSave: true, leapDay: "2024-02-29 · 19 Token", zero: "0" },
+      draft: "临时模型名",
       // 默认分类：模型设置（Agent 会话模型 + 写作模型 + 校审模型三组）
       initial: {
         active: "模型设置",
