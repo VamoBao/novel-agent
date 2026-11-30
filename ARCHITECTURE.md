@@ -2,6 +2,13 @@
 
 > Bun workspaces monorepo（`apps/*` 应用 + `packages/*` 共享包）的项目级架构蓝图，维护在根目录；`apps/agent/src/workflows/` 已建立模块文档（见该目录的 `ARCHITECTURE.md` 与 `PROGRESS.md`），其余子目录仍以本文件为准。
 
+## 设置页 Token 用量（2026-11-30）
+
+- CLI 和 headless 启动时从 `apps/agent/src/token-usage.ts` 注册 AI SDK `wrapGenerate` 中间件。已有 Agent 单例在启动时包装，独立写作和校审由模型工厂包装，回落共用 Agent 实例。每次 SDK 模型响应返回即取设备本地日期并独立入账，覆盖 ReAct 每步、正文初稿与补丁、校审和其他单次模型调用。
+- `state/token-usage-store.ts` 写入本地 SQLite 的全局 `llm_token_usage`，v26→27 在同一事务创建账本、日期索引并推进版本。表保留模型名、响应时间、日期、输入 Token、输出 Token、缓存命中 Token、缓存命中率和总 Token。已知的 0 与缺失值分开保存。
+- `query token-usage [year]` 在一个读事务内聚合今日、所选年按日及近七日按模型用量。Electron 复用查询子进程，通过 `usage:get` 和 shared `token-usage.ts` 契约向「设置 → Token 用量」提供数据。
+- `apps/client/src/components/token-usage/` 负责三块用量视图。热力图用可键盘操作的 HTML 日历格，七日环形图按需加载 ECharts，HTML 图例保留完整模型名和计数。打开、刷新、重新聚焦和本地零点触发重读。[设计与边界](docs/superpowers/specs/2026-11-30-token-usage-design.md)
+
 ## 分层结构
 
 2026-11-26 的运行时改造已实施（schema v26）：运行状态由 `workflow_instances` 承载，一次逻辑调用一行，父子按 `parent_id` 递归恢复；每个 ReAct 调用是一个 `react-loop` 子实例，消息与接纳凭据落在该行。[目标架构](docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) · [实施计划](docs/superpowers/plans/2026-11-26-workflow-recovery.md) · [审核修复计划](docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)
@@ -230,7 +237,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 │   │                    #   + 模型设置 IPC（settings:get/save——settings.json 三族模型（agent /
 │   │                    #   writing / review）各含 provider 接口类型 + Key + 模型名 + Base URL，
 │   │                    #   childEnv 经 resolveModelEnv 三级优先级注入十二个模型变量；get 另回传
-│   │                    #   effectiveProviders 生效接口类型供弹窗回显）+ 主题接线：settings.theme →
+│   │                    #   effectiveProviders 与 effectiveApiKeys 供设置页回显）+ 主题接线：settings.theme →
 │   │                    #   applyTheme() → nativeTheme.themeSource（启动与 settings:save 后
 │   │                    #   各一次，主题保存即生效）；窗口 backgroundColor 随
 │   │                    #   nativeTheme.shouldUseDarkColors、updated 监听同步底色；
@@ -433,13 +440,15 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 `providers/model-factory.ts` 按所选 provider 调用对应官方 SDK：OpenAI 显式 `chat(model)` 走 Chat Completions（provider 默认的 Responses API 不适用于自定义兼容地址）、DeepSeek 用官方包（`convert-to-deepseek-chat-messages` 在 json 响应格式下自动注入 JSON 指令与 schema——通用兼容接口不注入，DeepSeek 服务端会以 400 拒绝「prompt 不含 json 字样」的 json_object 请求，即此前报错的根因）、Claude 走 Anthropic Messages 协议（鉴权 `x-api-key` + `anthropic-version`，结构化输出经 `output_config` 或强制 json 工具）。业务侧只见统一的 `LanguageModelV4`。
 
-配置解析：`resolveAgentModelConfig` 输出 `{ provider, apiKey, modelName, baseUrl }`——provider 显式值优先，缺省按有效地址迁移（`shared/model-provider.ts` 的 `resolveAgentModelProvider` / `resolveWritingModelProvider` / `resolveReviewModelProvider`，客户端设置页回显生效选项用同一组纯函数）；地址留空按 provider 取官方默认；模型名留空仅 DeepSeek 有默认值。非法 provider / 非 DeepSeek 缺模型名的可读错误由 `describeAgentModelConfigError` 交 index.ts 与 headless.ts 的启动检查打印退出（module 级 `model` 常量创建于 import 期，故解析函数本身不抛错）；写作与校审模型的非法 provider 分别在 `resolveWritingModelConfig` / `resolveReviewModelConfig` 直接抛错（启用前即报出）。客户端 settings 的 `agentModel` / `writingModel` / `reviewModel` 均为 `provider + 三字段`，provider 空串 = 历史配置未设置且**不做地址推断**（否则会遮蔽 `.env` / 继承环境里已配置的值）；`resolveModelEnv` 输出十二个模型变量供 childEnv 注入，空串键删除。设置页经 `settings:get` 回传的 `effectiveProviders`（`resolveEffectiveProviders`：先按三级优先级解析、再交 shared 同一组纯函数推断）显示**生效**接口类型；保存时，编辑该组任一连接字段（接口类型 / Key / 模型名 / Base URL）即保存当前显示的 provider，防止自定义地址再次推断为其他协议；该组连接未编辑时写回设置文件原值（空串保持「按地址迁移」），仅修改外观或写作偏好不遮蔽环境配置。校审模型已接入章节正文联合审校：REVIEW_MODEL_* 三项齐全用独立校审模型，任一未配置整体回落 Agent 会话模型。
+配置解析：`resolveAgentModelConfig` 输出 `{ provider, apiKey, modelName, baseUrl }`——provider 显式值优先，缺省按有效地址迁移（`shared/model-provider.ts` 的 `resolveAgentModelProvider` / `resolveWritingModelProvider` / `resolveReviewModelProvider`，客户端设置页回显生效选项用同一组纯函数）；地址留空按 provider 取官方默认；模型名留空仅 DeepSeek 有默认值。非法 provider / 非 DeepSeek 缺模型名的可读错误由 `describeAgentModelConfigError` 交 index.ts 与 headless.ts 的启动检查打印退出（module 级 `model` 常量创建于 import 期，故解析函数本身不抛错）；写作与校审模型的非法 provider 分别在 `resolveWritingModelConfig` / `resolveReviewModelConfig` 直接抛错（启用前即报出）。客户端 settings 的 `agentModel` / `writingModel` / `reviewModel` 均为 `provider + 三字段`，provider 空串 = 历史配置未设置且**不做地址推断**（否则会遮蔽 `.env` / 继承环境里已配置的值）；`resolveModelEnv` 输出十二个模型变量供 childEnv 注入，空串键删除。设置页经 `settings:get` 回传的 `effectiveProviders`（`resolveEffectiveModelSettings` 复用三级优先级与 shared provider 推断）显示**生效**接口类型；保存时，编辑该组任一连接字段（接口类型 / Key / 模型名 / Base URL）即保存当前显示的 provider，防止自定义地址再次推断为其他协议；该组连接未编辑时写回设置文件原值（空串保持「按地址迁移」），仅修改外观或写作偏好不遮蔽环境配置。校审模型已接入章节正文联合审校：REVIEW_MODEL_* 三项齐全用独立校审模型，任一未配置整体回落 Agent 会话模型。
 
 `@ai-sdk/openai` / `@ai-sdk/deepseek` / `@ai-sdk/anthropic` 与 `ai` 在 apps/agent 中**锁定具体版本**（不用 `^` 范围）：四者的 `@ai-sdk/provider` / `@ai-sdk/provider-utils` 依赖须落在同一副本上，且 DeepSeek 的 JSON 指令注入行为与版本绑定——升级需整组一起升并复跑 provider 协议回归。
 
+设置页默认掩码展示各模型组的生效 API Key，并在输入框内提供独立显隐按钮。生效值按设置文件、开发态 `.env`、继承环境变量依次解析。表单保留设置文件原值，只有编辑 Key 字段才修改该组保存值，环境提供的 Key 可继续由环境维护。
+
 ## 写作偏好两级配置（2026-10-14）
 
-章节篇幅与文风合格线按「小说级 > 系统级 > 内置默认」解析，正文生成（writeChapter）在组上下文前解析一次生效值：篇幅条直接进写作 prompt（`篇幅约 X~Y 字`），合格线用于 chapter-review 的评分提示和通过判定 修订块文案。各阶段进度事件携带同一 `stylePassScore`，经 headless → shared `write-progress` 协议 → PreviewPane → OutlineNodeCard → ChapterWritingProgress 传递，阶段警告与整改建议使用该会话阈值（含 0 分）；旧消息缺字段时使用内置默认 80。
+章节篇幅与文风合格线按「小说级 > 系统级 > 内置默认」解析，正文生成（writeChapter）在组上下文前解析一次生效值：篇幅条直接进写作 prompt（`篇幅约 X~Y 字`），合格线用于 chapter-review 的评分提示和通过判定。各阶段进度事件携带同一 `stylePassScore`，经 headless → shared `write-progress` 协议 → PreviewPane → OutlineNodeCard → ChapterWritingProgress 传递，阶段警告与整改建议使用该会话阈值（含 0 分）；旧消息缺字段时使用内置默认 80。
 
 - **小说级**：novels 表三可空列（chapter_length_min / chapter_length_max / style_pass_score，19→20 迁移、NULL=跟随系统设置），客户端书库管理弹层「写作偏好」经 WritingPrefsDialog → set-writing-prefs 直写库（全量替换、schema 成对校验）；小说级覆盖生效时生成前 notify 通报。
 - **系统级**：settings.json `writing` 组（normalizeSettings 逐字段校验、非法归 null），childEnv 经 resolveWritingEnv 三级优先级（设置 > .env > 继承环境变量）注入 NOVEL_CHAPTER_LENGTH_MIN/MAX + NOVEL_STYLE_PASS_SCORE；agent 侧 `providers/writing-prefs.ts` 读取（非法值静默归 null），协议宿主 / CLI 亦可直设。

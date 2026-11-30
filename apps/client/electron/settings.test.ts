@@ -7,7 +7,7 @@ import {
   DEFAULT_SETTINGS,
   normalizeSettings,
   readSettingsFile,
-  resolveEffectiveProviders,
+  resolveEffectiveModelSettings,
   resolveModelEnv,
   resolveOutputDir,
   resolveWritingEnv,
@@ -241,47 +241,61 @@ describe("resolveModelEnv provider 三级优先级与旧配置迁移", () => {
   });
 });
 
-describe("resolveEffectiveProviders（设置页回显生效接口类型）", () => {
+describe("resolveEffectiveModelSettings", () => {
+  test("API Key 与子进程优先级一致，兼容旧 DeepSeek 环境变量，各组独立", () => {
+    const settings = normalizeSettings({ agentModel: { apiKey: "file-key" } });
+    const dotenv = { DEEPSEEK_API_KEY: "legacy-env-key", WRITING_MODEL_API_KEY: "dotenv-writing-key" };
+    const inherited = { AGENT_MODEL_API_KEY: "inherited-agent-key", WRITING_MODEL_API_KEY: "inherited-writing-key",
+      REVIEW_MODEL_API_KEY: "inherited-review-key" };
+    expect(resolveEffectiveModelSettings(settings, dotenv, inherited).effectiveApiKeys).toEqual({
+      agent: "file-key", writing: "dotenv-writing-key", review: "inherited-review-key",
+    });
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, dotenv, inherited).effectiveApiKeys.agent).toBe("legacy-env-key");
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {}, {}).effectiveApiKeys).toEqual({
+      agent: "", writing: "", review: "",
+    });
+  });
+
   test("设置文件显式值胜出；留空时由 .env / 继承环境变量按地址迁移决定", () => {
     // 设置文件显式 claude → 胜出（即使 .env 说 openai）
     const explicit = normalizeSettings({ agentModel: { provider: "claude" } });
-    expect(resolveEffectiveProviders(explicit, { AGENT_MODEL_PROVIDER: "openai" }, {}).agent).toBe("claude");
+    expect(resolveEffectiveModelSettings(explicit, { AGENT_MODEL_PROVIDER: "openai" }, {}).effectiveProviders.agent).toBe("claude");
 
     // 设置文件留空 → .env 生效（这是「弹窗回显真实生效值」的关键路径）
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {
       AGENT_MODEL_PROVIDER: "claude", AGENT_MODEL_BASE_URL: "https://api.anthropic.com/v1",
-    }, {}).agent).toBe("claude");
+    }, {}).effectiveProviders.agent).toBe("claude");
 
     // 三层均无 provider → 按最终生效地址迁移（Agent 空地址 → DeepSeek 官方默认）
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {}, {}).agent).toBe("deepseek");
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {}, {
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {}, {}).effectiveProviders.agent).toBe("deepseek");
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {}, {
       AGENT_MODEL_BASE_URL: "https://api.example.com/v1",
-    }).agent).toBe("openai");
+    }).effectiveProviders.agent).toBe("openai");
   });
 
   test("写作模型独立解析：未配置 → OpenAI，官方地址 → DeepSeek，显式值优先", () => {
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {}, {}).writing).toBe("openai");
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {}, {}).effectiveProviders.writing).toBe("openai");
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {
       WRITING_MODEL_BASE_URL: "https://api.deepseek.com/v1",
-    }, {}).writing).toBe("deepseek");
-    expect(resolveEffectiveProviders(normalizeSettings({
+    }, {}).effectiveProviders.writing).toBe("deepseek");
+    expect(resolveEffectiveModelSettings(normalizeSettings({
       writingModel: { provider: "claude" },
-    }), {}, {}).writing).toBe("claude");
+    }), {}, {}).effectiveProviders.writing).toBe("claude");
   });
 
   test("校审模型独立解析（与写作同规则）：未配置 → OpenAI，官方地址 → DeepSeek，显式值优先", () => {
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {}, {}).review).toBe("openai");
-    expect(resolveEffectiveProviders(DEFAULT_SETTINGS, {
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {}, {}).effectiveProviders.review).toBe("openai");
+    expect(resolveEffectiveModelSettings(DEFAULT_SETTINGS, {
       REVIEW_MODEL_BASE_URL: "https://api.deepseek.com/v1",
-    }, {}).review).toBe("deepseek");
-    expect(resolveEffectiveProviders(normalizeSettings({
+    }, {}).effectiveProviders.review).toBe("deepseek");
+    expect(resolveEffectiveModelSettings(normalizeSettings({
       reviewModel: { provider: "claude" },
-    }), {}, {}).review).toBe("claude");
+    }), {}, {}).effectiveProviders.review).toBe("claude");
     // 三族互不影响：显式校审 provider 不改 Agent / 写作的生效值
-    const all = resolveEffectiveProviders(normalizeSettings({
+    const { effectiveProviders } = resolveEffectiveModelSettings(normalizeSettings({
       agentModel: { provider: "deepseek" }, writingModel: { provider: "deepseek" }, reviewModel: { provider: "claude" },
     }), {}, {});
-    expect([all.agent, all.writing, all.review]).toEqual(["deepseek", "deepseek", "claude"]);
+    expect(effectiveProviders).toEqual({ agent: "deepseek", writing: "deepseek", review: "claude" });
   });
 });
 

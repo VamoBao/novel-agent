@@ -1192,6 +1192,35 @@ button.danger {
   margin-bottom: 4px;
 }
 
+.settings-api-key {
+  position: relative;
+}
+
+.settings-page .settings-api-key:has(button) input {
+  padding-inline-end: calc(var(--control-h) + 4px);
+}
+
+.settings-api-key button {
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: calc(var(--control-h) - 8px);
+  height: calc(var(--control-h) - 8px);
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.settings-api-key button:focus-visible {
+  border-color: var(--accent);
+}
+
 .settings-hint {
   margin: 6px 0 0;
   font-size: var(--font-xs);

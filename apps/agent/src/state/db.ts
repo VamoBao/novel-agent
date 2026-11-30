@@ -14,7 +14,26 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 27;
+
+const CREATE_TOKEN_USAGE_SQL = `
+  CREATE TABLE IF NOT EXISTS llm_token_usage (
+    id TEXT PRIMARY KEY NOT NULL,
+    received_at_ms INTEGER NOT NULL,
+    usage_date TEXT NOT NULL,
+    model_name TEXT NOT NULL CHECK (length(trim(model_name)) > 0),
+    input_tokens INTEGER CHECK (input_tokens >= 0),
+    output_tokens INTEGER CHECK (output_tokens >= 0),
+    cache_read_tokens INTEGER CHECK (cache_read_tokens >= 0),
+    cache_rate REAL GENERATED ALWAYS AS (
+      CASE WHEN input_tokens > 0 AND cache_read_tokens <= input_tokens
+        THEN 1.0 * cache_read_tokens / input_tokens
+      END
+    ) STORED,
+    total_tokens INTEGER CHECK (total_tokens >= 0)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_llm_token_usage_date_model ON llm_token_usage(usage_date, model_name);
+`;
 
 /**
  * 分层运行实例表（v26）：一次逻辑调用一行，父子按 parent_id 组织。
@@ -705,8 +724,14 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         db.exec("DROP TABLE IF EXISTS workflow_runs;");
         db.exec("PRAGMA user_version = 26;");
       }).immediate();
+      db.transaction(() => {
+        const lockedVersion = db.query("PRAGMA user_version").get() as { user_version: number };
+        if (lockedVersion.user_version >= 27) return;
+        db.exec(CREATE_TOKEN_USAGE_SQL);
+        db.exec("PRAGMA user_version = 27;");
+      }).immediate();
     } else {
-      // 开发期旧库（<4，无客户端投产数据）或异常版本（>26 的库被旧代码打开）：重建兜底
+      // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
       db.exec("DROP TABLE IF EXISTS workflow_instances;");
       db.exec("DROP TABLE IF EXISTS agent_message_traces;");
       db.exec("DROP TABLE IF EXISTS workflow_steps;");
@@ -918,6 +943,7 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
     "CREATE INDEX IF NOT EXISTS idx_character_migration_versions_migration_id ON character_migration_versions(migration_id);",
   );
   db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
+  db.exec(CREATE_TOKEN_USAGE_SQL);
   return db;
 }
 

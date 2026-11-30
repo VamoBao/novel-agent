@@ -15,6 +15,8 @@ import {
   novelListItemSchema,
   novelWritingPrefsSchema,
   styleReferenceSchema,
+  tokenUsageSnapshotSchema,
+  tokenUsageYearSchema,
   type Character,
   type CharacterEntry,
   type CharacterMigrationEntry,
@@ -43,6 +45,7 @@ import { DocumentStore } from "./state/document-store";
 import { ForeshadowStore, type StoredForeshadow } from "./state/foreshadow-store";
 import { LocationStore } from "./state/location-store";
 import { StyleReferenceStore } from "./state/style-reference-store";
+import { queryTokenUsage } from "./state/token-usage-store";
 import { OUTPUT_DIR, outlineFilePath } from "./output/outline-writer";
 import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-writer";
 
@@ -55,7 +58,7 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  * 命令一览：
  * - 查询：`list`（全部小说，置顶优先）/ `get <novelId>`（单本全量资料，
  *   大纲读 outlines 表当前版本节点、正文读 documents 表并在查询时读文件拼
- *   content——output 产物仅供留存，不再决定浏览读取）
+ *   content——output 产物仅供留存，不再决定浏览读取）/ `token-usage [year]`
  * - 管理：`rename <novelId> <name>`（连带迁移按小说名落盘的正文文件）/ `pin|unpin <novelId>`
  *   / `favorite|unfavorite <novelId>` / `delete <novelId>`（级联删除关联数据并清理
  *   output 产物——大纲 JSON 与正文文件）
@@ -501,12 +504,22 @@ export function deleteStyleEntry(db: ReturnType<typeof openDatabase>, styleId: s
 
 function main(argv: string[]): number {
   const [command, novelId, ...rest] = argv;
+  const requestedAt = new Date();
   const db = openDatabase();
   try {
     switch (command) {
       case "list":
         process.stdout.write(`${JSON.stringify(buildNovelList(db))}\n`);
         return 0;
+      case "token-usage": {
+        if (rest.length > 0 || (novelId !== undefined && !/^\d{4}$/.test(novelId))) {
+          throw new Error("用法：token-usage [四位年份]");
+        }
+        const year = novelId === undefined ? undefined : tokenUsageYearSchema.parse(Number(novelId));
+        const snapshot = tokenUsageSnapshotSchema.parse(queryTokenUsage(db, year, requestedAt));
+        process.stdout.write(`${JSON.stringify(snapshot)}\n`);
+        return 0;
+      }
       case "list-runs":
         process.stdout.write(`${JSON.stringify(new WorkflowInstanceStore(db).listPendingRoots(novelId))}\n`);
         return 0;
@@ -602,7 +615,7 @@ function main(argv: string[]): number {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }

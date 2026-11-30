@@ -1,13 +1,16 @@
 import { useEffect, useState, type ReactElement } from "react";
 import {
   ArrowLeft,
+  ChartNoAxesCombined,
   Cpu,
+  Eye,
+  EyeOff,
   Palette,
   Settings,
   SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
-import type { AppSettings, ThemeSetting } from "../../electron/settings";
+import type { AppSettings, SettingsSnapshot, ThemeSetting } from "../../electron/settings";
 import {
   DEFAULT_CHAPTER_LENGTH_MAX,
   DEFAULT_CHAPTER_LENGTH_MIN,
@@ -16,6 +19,7 @@ import {
   type ModelProvider,
 } from "@novel/shared";
 import { parseWritingPrefsForm } from "../writing-prefs-form";
+import { TokenUsagePanel } from "./token-usage/TokenUsagePanel";
 
 /** 外观主题三选展示文案（Record 键穷尽：THEMES 扩值时此处编译报错，不会静默漏项） */
 const THEME_LABELS: Record<ThemeSetting, string> = {
@@ -50,12 +54,12 @@ const PROVIDER_HINTS: Record<ModelProvider, { baseUrl: string; modelName: string
   claude: { baseUrl: MODEL_PROVIDER_BASE_URLS.claude, modelName: "如 claude-sonnet-5" },
 };
 
-/** 设置导航分类（左侧栏）：模型设置 / 写作偏好 / 外观 */
-type SettingsCategory = "model" | "writing" | "appearance";
+type SettingsCategory = "model" | "usage" | "writing" | "appearance";
 
 /** 导航分类（键序即展示顺序；图标 Lucide） */
 const CATEGORIES: { id: SettingsCategory; label: string; icon: LucideIcon }[] = [
   { id: "model", label: "模型设置", icon: Cpu },
+  { id: "usage", label: "Token 用量", icon: ChartNoAxesCombined },
   { id: "writing", label: "写作偏好", icon: SlidersHorizontal },
   { id: "appearance", label: "外观", icon: Palette },
 ];
@@ -129,15 +133,68 @@ const PROVIDER_FORM_KEYS: Record<ProviderField, keyof FormState> = {
   review: "reviewProvider",
 };
 
+const API_KEY_FIELDS = {
+  agent: { field: "agentApiKey", modelLabel: "Agent 会话模型" },
+  writing: { field: "writingModelApiKey", modelLabel: "写作模型" },
+  review: { field: "reviewModelApiKey", modelLabel: "校审模型" },
+} as const;
+
+interface ModelApiKeyFieldProps {
+  id: string;
+  modelLabel: string;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}
+
+function ModelApiKeyField({ id, modelLabel, value, disabled, onChange }: ModelApiKeyFieldProps) {
+  const [visible, setVisible] = useState(false);
+  const hasKey = value.trim().length > 0;
+  const action = `${visible ? "隐藏" : "显示"} API Key（${modelLabel}）`;
+
+  return (
+    <div className="field">
+      <label htmlFor={id}>API Key</label>
+      <div className="settings-api-key">
+        <input
+          id={id}
+          type={visible ? "text" : "password"}
+          value={value}
+          placeholder="请输入 API Key"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (!next.trim()) setVisible(false);
+            onChange(next);
+          }}
+        />
+        {hasKey ? (
+          <button
+            type="button"
+            aria-controls={id}
+            aria-label={action}
+            title={action}
+            disabled={disabled}
+            onClick={() => setVisible((shown) => !shown)}
+          >
+            {visible ? <EyeOff className="ic" aria-hidden /> : <Eye className="ic" aria-hidden />}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 interface SettingsPageProps {
   /** 返回浏览页（返回按钮 / Esc / 取消均经此退出） */
   onClose: () => void;
 }
 
 /**
- * 设置页（独立整页，头部「设置」入口）：左导航分类（模型设置 / 写作偏好 / 外观）
- * + 右内容区具体设置项——内容纵向铺开，不受弹窗高度局限。分类仅决定渲染哪组，
- * 表单态跨分类共享、右栏底部一次保存全部（对齐原设置弹窗语义）。
+ * 设置页左导航切换模型设置、Token 用量、写作偏好和外观。可编辑分类共享表单状态，
+ * 右栏底部一次保存全部。Token 用量分类通过独立的只读查询加载。
  *
  * 模型设置：Agent 会话模型、写作模型与校审模型三组——各含**接口类型 provider**
  * （openai / deepseek / claude，决定调用哪家官方 SDK 与协议）、API Key、模型名与
@@ -145,7 +202,7 @@ interface SettingsPageProps {
  * 校审用于章节正文生成后的三段审校，保存后下一次生成正文时生效）；
  * 写作偏好：章节篇幅范围与文风合格线的系统级默认（留空 = 内置默认 2000~3000 字 /
  * 80 分；单本小说可在书库右键「写作偏好」单独覆盖，优先级更高）+ 产物输出目录；
- * 外观：主题三选（保存即生效）。Key 输入用 password 型防旁窥。
+ * 外观：主题三选（保存即生效）。已配置的 Key 默认掩码，可用眼睛按钮切换。
  *
  * provider 载入时按 agent 侧同一规则回显生效选项（历史配置缺 provider 时按
  * 有效地址迁移）；Base URL 与模型名的 placeholder 随所选 provider 变化，
@@ -164,6 +221,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   const [modelTouched, setModelTouched] = useState<Record<ProviderField, boolean>>({
     agent: false, writing: false, review: false,
   });
+  const [effectiveApiKeys, setEffectiveApiKeys] = useState<SettingsSnapshot["effectiveApiKeys"]>({
+    agent: "", writing: "", review: "",
+  });
+  const [editedApiKeys, setEditedApiKeys] = useState<Partial<Record<ProviderField, boolean>>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,7 +239,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     let cancelled = false;
     window.agent
       .getSettings()
-      .then(({ settings, effectiveProviders, defaultOutputDir: fallback }) => {
+      .then(({ settings, effectiveProviders, effectiveApiKeys, defaultOutputDir: fallback }) => {
         if (cancelled) return;
         setStoredProvider({
           agent: settings.agentModel.provider,
@@ -186,6 +247,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           review: settings.reviewModel.provider,
         });
         setDefaultOutputDir(fallback);
+        setEffectiveApiKeys(effectiveApiKeys);
         setForm({
           theme: settings.theme,
           // 下拉框回显**生效值**（含 .env / 继承环境变量的贡献），与 agent 侧同一规则
@@ -320,20 +382,28 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     </div>
   );
 
+  const renderApiKey = (group: ProviderField): ReactElement => {
+    const { field, modelLabel } = API_KEY_FIELDS[group];
+    return (
+      <ModelApiKeyField
+        id={`settings-${group}-api-key`}
+        modelLabel={modelLabel}
+        value={editedApiKeys[group] ? form[field] : effectiveApiKeys[group]}
+        disabled={saving}
+        onChange={(value) => {
+          setEditedApiKeys((previous) => ({ ...previous, [group]: true }));
+          setField(field, value);
+        }}
+      />
+    );
+  };
+
   /** Agent 会话模型组（模型设置分类） */
   const agentModelGroup = (
     <div className="settings-group">
       <p className="settings-group-label">Agent 会话模型——世界观 / 角色 / 大纲 / 章节规划 / 正文校验</p>
       {renderProviderSelect("agent")}
-      <div className="field">
-        <label>API Key</label>
-        <input
-          type="password"
-          value={form.agentApiKey}
-          disabled={saving}
-          onChange={(e) => setField("agentApiKey", e.target.value)}
-        />
-      </div>
+      {renderApiKey("agent")}
       <div className="field">
         <label>模型名（可选）</label>
         <input
@@ -374,15 +444,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           onChange={(e) => setField("writingModelName", e.target.value)}
         />
       </div>
-      <div className="field">
-        <label>API Key</label>
-        <input
-          type="password"
-          value={form.writingModelApiKey}
-          disabled={saving}
-          onChange={(e) => setField("writingModelApiKey", e.target.value)}
-        />
-      </div>
+      {renderApiKey("writing")}
       <div className="field">
         <label>Base URL</label>
         <input
@@ -413,15 +475,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           onChange={(e) => setField("reviewModelName", e.target.value)}
         />
       </div>
-      <div className="field">
-        <label>API Key</label>
-        <input
-          type="password"
-          value={form.reviewModelApiKey}
-          disabled={saving}
-          onChange={(e) => setField("reviewModelApiKey", e.target.value)}
-        />
-      </div>
+      {renderApiKey("review")}
       <div className="field">
         <label>Base URL</label>
         <input
@@ -564,7 +618,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         </nav>
 
         <main className="settings-content">
-          {loading ? (
+          {category === "usage" ? <TokenUsagePanel /> : loading ? (
             <p className="settings-hint">加载中…</p>
           ) : (
             <>
