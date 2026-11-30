@@ -29,8 +29,13 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .env.local
 
 # caches
-.eslintcache
 .cache
+.bun-cache/
+.vite/
+.vite-temp/
+.electron-cache/
+.electron-builder-cache/
+.eslintcache
 *.tsbuildinfo
 
 # IntelliJ based IDEs
