@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Blocks, BookOpen, ChevronDown, ChevronRight, Feather, FileText, Gem, Globe, Layers3, LoaderCircle, MapPin, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
+import { Blocks, BookOpen, ChevronDown, ChevronRight, Feather, FileText, Gem, Globe, Info, Layers3, LoaderCircle, MapPin, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { ForeshadowEntry, NovelDetail, OutlineNodeEntry } from "@novel/shared";
 
 export type Selection =
+  | { kind: "novel-info" }
   | { kind: "worldview" }
   | { kind: "character"; characterId: string }
   | { kind: "outline"; outlineNodeId: string }
@@ -99,6 +100,10 @@ export function StructureTreePanel({ detail, loading, error, selection, onSelect
     {!detail && !loading && error ? <p className="pane-error browse-panel-state" role="alert">{error}</p> : null}
     {!detail && !loading && !error ? <div className="pane-hint browse-panel-state"><Blocks size={24} aria-hidden /><strong>故事的脉络，在这里展开</strong><p>选择一本小说，查看它的世界、人物与章节。</p></div> : null}
     {detail ? <>
+      <section className="structure-group structure-novel-info" aria-label="小说信息">
+        <TreeNode label="小说信息" icon={<Info className="ic" aria-hidden />} depth={0}
+          active={!selection || selection.kind === "novel-info"} onClick={() => onSelect({ kind: "novel-info" })} />
+      </section>
       <section className="structure-group structure-worldview" aria-label="世界观">
         <TreeNode label={detail.worldview ? "世界观" : "世界观（未确认）"} icon={<Globe className="ic" aria-hidden />} depth={0}
           muted={!detail.worldview} active={selection?.kind === "worldview"} onClick={detail.worldview ? () => onSelect({ kind: "worldview" }) : undefined} />

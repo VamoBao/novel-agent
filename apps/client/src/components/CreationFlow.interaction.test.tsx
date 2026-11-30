@@ -85,7 +85,7 @@ test("新输入卡覆盖自定义、单选、多选、默认数字和确认修�
     await ask(1,{type:'select',prompt:'类型',options:['科幻','悬疑'],allowCustom:true});
     await click('自定义方向');
     await act(async()=>{const input=box.querySelector('textarea');Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype,'value').set.call(input,'科幻悬疑');input.dispatchEvent(new dom.Event('input',{bubbles:true}))});
-    await click('保存并继续');
+    await click('继续');
     await ask(2,{type:'select',prompt:'视角',options:['第一人称','第三人称限知'],allowCustom:false});await click('第三人称限知');
     await ask(3,{type:'multi',prompt:'受众',options:['推理爱好者','科幻读者']});
     await act(async()=>box.querySelector('.question input[type="checkbox"]').click());await click('确认选择');
@@ -93,9 +93,10 @@ test("新输入卡覆盖自定义、单选、多选、默认数字和确认修�
     const reset=!box.querySelector('.question input[type="checkbox"]').checked && box.querySelector('.question .primary').disabled;
     await act(async()=>box.querySelectorAll('.question input[type="checkbox"]')[1].click());await click('确认选择');
     await ask(5,{type:'int',prompt:'幕数',min:3,max:20,default:5});await click('继续');
-    await ask(6,{type:'confirm',prompt:'确认设定？',default:true,view:{kind:'field-summary',label:'城市',summary:'海港'}});
+    await ask(6,{type:'confirm',prompt:'确认小说的创作条件？',default:true,view:{kind:'novel-basics',genre:'科幻悬疑',narrativePov:'第三人称限知',audience:['科幻读者'],supplement:'关注时代变化'}});
     const confirmViews=box.querySelectorAll('.creation-input-card .viewcard').length;
-    await click('我想调整一下');
+    const summary=box.querySelector('.creation-input-card .viewcard')?.textContent;
+    await click('修改');
     await ask(7,{type:'line',prompt:'修改意见'});
     const emptyDisabled=box.querySelector('.question .primary').disabled;
     const stream=box.querySelector('.creation-stream');
@@ -107,7 +108,7 @@ test("新输入卡覆盖自定义、单选、多选、默认数字和确认修�
     const latest=!!box.querySelector('.creation-latest');
     await act(async()=>box.querySelector('.creation-latest').click());
     const jumped=scrolled>before;
-    const result={sent,reset,confirmViews,emptyDisabled,noForcedScroll,latest,jumped,history:box.querySelectorAll('.answer-card').length};
+    const result={sent,reset,confirmViews,summary,emptyDisabled,noForcedScroll,latest,jumped,history:box.querySelectorAll('.answer-card').length};
     await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
   `;
   const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("../..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
@@ -119,6 +120,7 @@ test("新输入卡覆盖自定义、单选、多选、默认数字和确认修�
     {id:4,answer:["科幻读者"]},{id:5,answer:5},{id:6,answer:false},
   ]);
   expect(result.reset).toBe(true);expect(result.confirmViews).toBe(1);expect(result.emptyDisabled).toBe(true);
+  expect(result.summary).toContain("关注时代变化");
   expect(result.noForcedScroll).toBe(true);expect(result.latest).toBe(true);expect(result.jumped).toBe(true);
   expect(result.history).toBe(6);
 });

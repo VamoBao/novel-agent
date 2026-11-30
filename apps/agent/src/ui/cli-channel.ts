@@ -92,6 +92,13 @@ export function renderView(view: View): string {
       return formatWorldview(view.worldview);
     case "conflict":
       return formatConflict(view.conflict);
+    case "novel-basics":
+      return [
+        `小说类型：${view.genre}`,
+        `叙事视角：${view.narrativePov}`,
+        `目标受众：${view.audience.join("、") || "未选择"}`,
+        `补充说明：${view.supplement || "无"}`,
+      ].join("\n");
   }
 }
 
@@ -237,7 +244,7 @@ function formatWorldview(wv: Worldview): string {
 
 function formatConflict(c: CoreConflict): string {
   return [
-    `✅ 核心冲突已确认：`,
+    "核心冲突",
     `  由来：${c.origin}`,
     `  影响：${c.impact}`,
     `  理想解决：${c.idealResolution}`,

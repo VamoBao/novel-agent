@@ -3,6 +3,7 @@ import { Library, Play, Plus, Settings } from "lucide-react";
 import type {
   CharacterEntry,
   DocumentStatus,
+  NovelCreationParamsPatch,
   NovelDetail,
   NovelListItem,
   OutlineNodeEntry,
@@ -224,6 +225,13 @@ export function App() {
   /** 角色编辑提交成功：刷新详情（角色 id 稳定，选中与编辑态由 PreviewPane 收口） */
   const handleCharacterSaved = (): void => {
     if (selectedId) void reloadDetail(selectedId);
+  };
+
+  const handleNovelInfoSaved = (novel: NovelListItem, patch: NovelCreationParamsPatch): void => {
+    setDetail((current) => current?.novel.id === novel.id
+      ? { ...current, novel: { ...current.novel, ...patch, updatedAt: novel.updatedAt } }
+      : current);
+    void refreshList();
   };
 
   /** 章节正文生成完成：刷新详情（章节点 id 稳定，选中保持，正文随 documents 到达） */
@@ -626,6 +634,7 @@ export function App() {
             loading={detailLoading}
             error={detailError}
             selection={selection}
+            onNovelInfoSaved={handleNovelInfoSaved}
             onPlanChapters={handlePlanChapters}
             creatingCharacter={creatingCharacter}
             {...(resumePolishRunId === null ? {} : { resumePolishRunId })}

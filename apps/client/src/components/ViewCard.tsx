@@ -43,13 +43,20 @@ export function ViewCard({ view }: { view: View }) {
           </dl>
         </section>
       );
+    case "novel-basics":
+      return (
+        <section className="viewcard">
+          <dl>
+            <dt>小说类型</dt><dd>{view.genre}</dd>
+            <dt>叙事视角</dt><dd>{view.narrativePov}</dd>
+            <dt>目标受众</dt><dd>{view.audience.join("、") || "未选择"}</dd>
+            <dt>补充说明</dt><dd>{view.supplement || "无"}</dd>
+          </dl>
+        </section>
+      );
     case "conflict":
       return (
         <section className="viewcard">
-          <h3>
-            <CircleCheck className="ic" aria-hidden />
-            核心冲突已确认
-          </h3>
           <dl>
             <dt>由来</dt>
             <dd>{view.conflict.origin}</dd>

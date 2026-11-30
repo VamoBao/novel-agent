@@ -6,7 +6,9 @@ import type {
   DocumentStatus,
   ForeshadowEntry,
   LocationEntry,
+  NovelCreationParamsPatch,
   NovelDetail,
+  NovelListItem,
   OutlineNodeEntry,
   StyleReferenceEntry,
 } from "@novel/shared";
@@ -16,6 +18,7 @@ import { ChapterRegenDialog } from "./ChapterRegenDialog";
 import { ForeshadowEditForm, recoveryLabel } from "./ForeshadowEditForm";
 import { StyleEditForm } from "./StyleEditForm";
 import { CharacterProfile, WorldviewProfile } from "./library/ReadOnlyProfiles";
+import { NovelInfo } from "./library/NovelInfo";
 import { OutlineNodeCard } from "./OutlineNodeCard";
 import type { ChapterForeshadow } from "./OutlineNodeCard";
 import { advanceWriteSession, isWriting, type ChapterWriteSession } from "./chapter-writing/write-session";
@@ -30,6 +33,7 @@ interface PreviewPaneProps {
   loading: boolean;
   error: string | null;
   selection: Selection | null;
+  onNovelInfoSaved?: (novel: NovelListItem, patch: NovelCreationParamsPatch) => void;
   /** 幕节点「规划本幕章节」入口（App 接线到独立章节规划页）；不传则幕卡不显示入口 */
   onPlanChapters?: (node: OutlineNodeEntry) => void;
   /** 新建角色态（App 持有）：右栏渲染空表单；提交 / 取消 / 改选节点时退出 */
@@ -94,12 +98,12 @@ function toChapterCastNames(node: OutlineNodeEntry, detail: NovelDetail): string
   return node.characterIds.map((id) => nameById.get(id) ?? id);
 }
 
-function PreviewState({ loading, error, hasNovel = false }: { loading?: boolean; error?: string | null; hasNovel?: boolean }) {
+function PreviewState({ loading, error }: { loading?: boolean; error?: string | null }) {
   const Icon = loading ? LoaderCircle : error ? CircleAlert : BookOpen;
   return <section className={`viewcard browse-empty${error ? " is-error" : ""}`} role={loading ? "status" : error ? "alert" : undefined}>
     <span className="browse-empty-icon"><Icon size={28} className={loading ? "browse-spinner" : undefined} aria-hidden /></span>
-    <h2>{loading ? "正在载入故事资料" : error ? "资料暂时无法加载" : hasNovel ? "选择一份故事资料" : "在这里，展开你的故事"}</h2>
-    <p>{loading ? "稍等片刻，即可继续浏览。" : error ?? (hasNovel ? "点击左侧结构中的世界、人物或章节，查看设定与正文。" : "从书库选择一本小说，让世界设定、人物与故事脉络在这里展开。")}</p>
+    <h2>{loading ? "正在载入故事资料" : error ? "资料暂时无法加载" : "在这里，展开你的故事"}</h2>
+    <p>{loading ? "稍等片刻，即可继续浏览。" : error ?? "从书库选择一本小说，让世界设定、人物与故事脉络在这里展开。"}</p>
   </section>;
 }
 
@@ -387,6 +391,7 @@ export function PreviewPane({
   loading,
   error,
   selection,
+  onNovelInfoSaved,
   onPlanChapters,
   creatingCharacter = false,
   resumePolishRunId,
@@ -487,8 +492,8 @@ export function PreviewPane({
         onCancel={onStyleCreatedCancelled ?? (() => {})}
       />
     );
-  } else if (!selection) {
-    body = <PreviewState hasNovel />;
+  } else if (!selection || selection.kind === "novel-info") {
+    body = <NovelInfo key={detail.novel.id} novel={detail.novel} onSaved={(novel, patch) => onNovelInfoSaved?.(novel, patch)} />;
   } else if (selection.kind === "outline") {
     const node = detail.outlineNodes.find((n) => n.id === selection.outlineNodeId);
     const document = detail.documents.find((entry) => entry.chapterId === selection.outlineNodeId);

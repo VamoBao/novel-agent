@@ -65,7 +65,14 @@ export {
   type ForeshadowRecoveryPlanEntry,
 } from "./foreshadow";
 export { coreConflictSchema, type CoreConflict } from "./conflict";
-export { novelCreationParamsSchema, type NovelCreationParams } from "./novel";
+export {
+  NARRATIVE_POVS,
+  NOVEL_GENRES,
+  novelCreationParamsSchema,
+  novelCreationParamsPatchSchema,
+  type NovelCreationParams,
+  type NovelCreationParamsPatch,
+} from "./novel";
 export { outlineSchema, newCharacterSchema, type Outline, type NewCharacterOutline } from "./outline";
 export { chapterPlanSchema, type ChapterPlan } from "./chapter";
 export {

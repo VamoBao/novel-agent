@@ -70,6 +70,14 @@ export const conflictViewSchema = z.object({
   conflict: coreConflictSchema,
 });
 
+export const novelBasicsViewSchema = z.object({
+  kind: z.literal("novel-basics"),
+  genre: z.string().min(1),
+  narrativePov: z.string().min(1),
+  audience: z.array(z.string().min(1)),
+  supplement: z.string(),
+});
+
 export const viewSchema = z.discriminatedUnion("kind", [
   fieldSummaryViewSchema,
   characterCardViewSchema,
@@ -77,6 +85,7 @@ export const viewSchema = z.discriminatedUnion("kind", [
   worldviewViewSchema,
   chapterPlanViewSchema,
   conflictViewSchema,
+  novelBasicsViewSchema,
 ]);
 
 export type FieldSummaryView = z.infer<typeof fieldSummaryViewSchema>;

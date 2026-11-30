@@ -330,12 +330,12 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 1. **生成 ID**：调用任何 Agent 之前 `generateNovelId()` 产出 UUIDv7，并立即写入 `novels` 表（name 用户命名或大纲标题回填，description 大纲确认后回填，author 暂未采集）；角色/世界观表经 novel_id 外键关联本表
 2. **初始化与恢复**：先创建 novels 行及持久化运行记录；按 runId 或已有小说 ID 查缓存，重建内存 state、复用完成步骤。outlined 内存状态不能跳过未完成的角色/伏笔收尾；已完成运行直接返回缓存结果
 3. **命名（可选）**：询问小说名称，可回车跳过——未命名时大纲确认后以大纲标题回填 novels.name；已命名时大纲 title 必须沿用该书名（novels 行创建时即携带）
-4. **类型**：静态热门类型菜单单选 + 自定义输入，选择完成立即保存 novels.genre
-5. **叙事视角**：静态菜单单选（第一人称 / 第三人称限知 / 第三人称全知 / 多视角轮换）+ 自定义输入，选择完成立即保存 novels.narrative_pov（第五项创作条件——大纲结构、章节规划与正文叙述全程遵循；阶段枚举 `pov` 在 `type` 之后）
-6. **受众**：LLM（generateObject）按类型推断候选 → 用户多选 + 自由补充，完成后将标签与补充说明保存为 novels.audience JSON 数组
+4. **创作条件收集**。类型与叙事视角从预设选择或自定义输入，随后模型按类型推断受众候选供多选，作者可填写补充说明。
+5. **创作条件确认**。协议 v6 的 `novel-basics` 卡片展示三项选择和补充说明。作者可逐项修改，类型变化时重新生成受众候选。
+6. **创作条件入库**。确认与三项字段更新同事务提交。会话阶段产物保留草稿，供中断后继续确认。
 7. **世界观**：独立 ReAct Agent（`worldview-agent`）——ask_user 工具多轮追问 → submit_worldview 终态提交（schema 校验），确认后按创作 ID upsert 入库（`worldview-store`）
 8. **角色**：独立 ReAct Agent（`character-agent`）——字段协议驱动（13 个扁平字段映射到角色卡 schema）：`ask_user` 征集文本 → `save_field` 逐字段「发散丰富 → 用户确认 → 保存」（标识性字段 name/gender/narrativeRole 照存用户原词不扩写，其余描述性字段以用户描述为种子扩写成 2~4 句设定文字、不照抄原话；确认与反馈在工具 execute 内代码强制）→ 必填字段（姓名、内核三维、背景、创作目的、结局方向）齐全后 `submit_character` 组装整卡并**展示给用户做最终确认**（用户确认无补充才结束；有反馈则处理后重新提交），组装由代码完成并过 schema 校验（杜绝模型漂移）；每张角色卡确认后立即按创作 ID 写入 SQLite（增量持久化，`character-store`）；外层循环支持多角色，约束至少一名主角；内核/背景/创作目的/结局方向为生成后固定不变的属性
-9. **核心冲突**：自由文本 → generateObject 归一化（由来/影响/理想解决），展示后保存为 novels.core_conflict JSON 对象；上述创作条件各自入库，不等待大纲完成
+9. **核心冲突**。自由文本经模型整理为由来、影响与理想解决结果，作者可重新输入并确认。确认后将结构化对象写入 novels.core_conflict。
 10. **大纲**：先询问幕数（askInt，3-20，直接回车默认 5）再询问部数（1~幕数，默认 1）→ ReAct Agent（`outline-agent`，配 `list_characters` 角色库查询工具——返回库内全部角色名与叙事定位，梳理新增角色须先调用；另配 `list_locations` 地点库查询工具——返回库内全部地点名与定位，梳理新增地点须先调用）基于全部参数（含叙事视角——system prompt 要求情节组织与幕结构匹配视角：限知视角注意信息遮蔽与揭示节奏、多视角轮换在幕梗概体现切换安排、全书不得漂移）生成「部 → 幕」两级大纲（用户已命名时 title 沿用书名；结构经 `outlineSchemaFor(actCount, partCount)` refine 强校验恰好 M 部共 N 幕、每部至少一幕，各部幕数由模型按剧情节奏分配；登场而角色库没有的角色列入 `newCharacters` 新增角色清单——名字 + 一句话定位，清单内名字不得重复（经 `saveOutlineInputSchemaFor` 在 save_outline 入参层强校验）、库内已有角色不得列入（提示词层约束，由编排层兜底 diff 把关）；某幕安排中若有伏笔（表面事件背后隐藏着指向后续剧情的真相）列入 `newForeshadows` 伏笔清单——表面行为 + 隐藏真相 + 读者注意度 1-10 + 服务角色名（可引用角色库或 newCharacters 清单名）+ 埋设幕名（必须为本大纲真实幕名，清单内表面行为不得重复、入参层强校验）+ 可选回收幕名 recoverActName（真相揭晓的幕——入参层 refine 强校验须为真实幕名且在埋设幕之后），伏笔挂幕不挂章——登场章在后续章节规划时绑定，回收章在该回收幕章节规划时绑定；剧情发生地的真实地理场所不在地点库中的列入 `newLocations` 新增地点清单——名字 + 一句话定位，清单内名字不得重复、库内已有地点不得列入，抽象场所与一次性路过的地点不列）→ `save_outline` 内展示「剧情梗概、主题、每部概述与每幕名称概述 + 新增角色、伏笔与新增地点清单」请用户确认——确认无修改才完成，有修改意见按反馈调整后重新提交确认（循环，清单随大纲连带确认）；确认后 `saveOutlineTree` 两级入库（部为根节点、幕为子节点，整树事务，梗概与关键情节点随节点入列——供写作期按幕内容生成章节大纲）；随后 state 收尾与回填先行完成（status → outlined；`novelStore.updateNovel`——未命名时 name = 大纲标题，description = logline，theme = 大纲主题），随后**新增地点确定性入库**（置于角色自动入库之前——毫秒级同步代码先行即「与角色同批次」，不并行避免 notify 交错；`filterNewLocations` 兜底 diff 剔除库内同名，空清单跳过，非空经 `plantNewLocations`（`workflows/location-intake.ts`）逐条 addLocation（name + description）入库并 notify），再由编排层对角色清单兜底 diff——`filterNewCharacters`（trim 全等剔除库内已有名、清单内同名去重保留首个、空名剔除，不信任模型的「新增」判定），空清单跳过（零 LLM 调用），非空经 `autoCreateCharacters`（`agents/auto-character-agent`）依据世界观与大纲自动填充角色卡并逐张入库（notify 通报进度与名单）。自动入库置于收尾回填之后；auto 块抛错时保留已确认大纲与角色清单，运行仍未完成，恢复会跳过已入库角色并继续伏笔收尾；随后**伏笔清单入库**（置于角色自动入库之后——服务角色 ID 需角色先入库，伏笔清单可能引用本轮自动入库的新角色）：非空时经 `plantOutlineForeshadows`（`workflows/foreshadow-intake.ts`）确定性创建——幕名→当前版本幕节点、回收幕名→回收幕节点（漂移不阻塞伏笔入库——回收幕留空并警告，登场幕匹配是硬条件、回收幕只是规划信息）、服务角色名→角色 ID（`resolveCharacterIds` trim 全等），幕名 / 服务角色名未匹配逐条跳过并 notify `⚠️ 伏笔跳过…`（不阻塞其余条目），入库 notify「✨ 本次大纲伏笔已入库 N 处（M 处因幕名/角色名未匹配跳过）」，空清单跳过
 11. **章节规划不自动衔接**（2026-09-25 起，决策见 DECISIONS）：大纲确认入库落盘后会话即收尾（run_finished），不自动规划第一幕章节——章节规划（章名 + 剧情概述，确认后幕下事务建章）由用户在客户端幕节点卡「规划本幕章节」入口经 `planActChapters` 单幕会话逐幕手动发起（见下节）；`chapter` 阶段枚举与 `chapter-plan` 确认视图保留，归单幕规划会话使用
 12. 全程通过 `NovelStateStore` 更新 state（initializing → gathering → outlined；写作状态流转待正文工作流）
@@ -417,7 +417,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 ## 小说创作条件持久化
 
-`packages/shared/src/novel.ts` 定义 novelCreationParamsSchema（genre / narrativePov / audience / coreConflict 可空），NovelStore 负责各列的读写校验和 JSON 编解码。数据库 15→16 在 immediate 事务内原子补 genre / audience / core_conflict 三列并更新版本、20→21 补 narrative_pov 列，均锁内复查防并发重复迁移、历史 NULL 不推断回填；新建分阶段保存，普通管理保留字段，详情 novelDetail.novel 暴露原生值（旧载荷缺省 null），书库列表契约不变。大纲重生成复用各非空条件（含叙事视角）。四条主流程（含角色润色）另经 workflow_instances 保留阶段结果与确认产物，用于跨进程分层恢复。
+`packages/shared/src/novel.ts` 定义四项可空创作条件与部分更新契约。NovelStore 负责字段校验和 JSON 编解码。数据库 15→16 补 genre / audience / core_conflict 三列，20→21 补 narrative_pov 列，历史 NULL 表示未填写。书库选中小说后默认打开「小说信息」，由 `NovelInfo` 展示详情并通过 IPC 和 `set-novel-creation-params` 保存编辑字段。创建流程在生成大纲前重新读取小说行，大纲重生成同样读取库内现值。
 
 
 ## 角色迁移修改与回归边界（2026-10-14）

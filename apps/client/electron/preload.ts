@@ -16,6 +16,7 @@ import type {
   NovelDetail,
   NovelListItem,
   NovelWritingPrefs,
+  NovelCreationParamsPatch,
   StyleReferenceEntry,
 } from "@novel/shared";
 
@@ -54,6 +55,8 @@ contextBridge.exposeInMainWorld("agent", {
   /** 写作偏好小说级覆盖（章节篇幅 + 文风合格线，null=清空回落系统设置） */
   setWritingPrefs: (novelId: string, prefs: NovelWritingPrefs): Promise<NovelListItem> =>
     ipcRenderer.invoke("library:setWritingPrefs", novelId, prefs),
+  setNovelCreationParams: (novelId: string, patch: NovelCreationParamsPatch): Promise<NovelListItem> =>
+    ipcRenderer.invoke("library:setNovelCreationParams", novelId, patch),
   setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus): Promise<DocumentStatus> =>
     ipcRenderer.invoke("library:setDocumentStatus", novelId, documentId, status),
   deleteNovel: (novelId: string): Promise<{ deleted: string }> =>

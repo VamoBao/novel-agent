@@ -216,10 +216,10 @@ export async function createOutline(
     system: SYSTEM_PROMPT,
     prompt: [
       `创作参数如下（JSON）：\n${JSON.stringify(params, null, 2)}`,
-      ...(params.genre !== undefined &&
-      params.narrativePov !== undefined &&
-      params.audience !== undefined &&
-      params.coreConflict !== undefined
+      ...(params.genre != null &&
+      params.narrativePov != null &&
+      params.audience != null &&
+      params.coreConflict != null
         ? []
         : [
             "（注：类型/叙事视角/受众/核心冲突未提供，请基于世界观、角色与小说名自行把握调性与主线，不得虚构与世界观冲突的设定）",

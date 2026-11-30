@@ -119,7 +119,7 @@
 .browse-app .tree-row { min-width: 0; align-items: center; }
 .browse-app .tree-row > .tree-node { flex: 1; width: 0; min-width: 0; margin-left: 0; }
 .tree-leaf-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--fg-subtle); }
-.structure-worldview { padding: 5px 12px; }
+.structure-novel-info, .structure-worldview { padding: 5px 12px; }
 .foreshadow-branch > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-xs); color: var(--fg-muted); padding: 7px 5px; }
 .resume-card { margin: 12px 10px; padding: 12px 10px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-sidebar); }
 .resume-card-title { margin: 0 4px 6px; font-size: var(--font-xs); font-weight: 600; color: var(--fg-muted); }
@@ -171,6 +171,9 @@
 .browse-app .preview > .pane-error { border-color: var(--border-danger); background: var(--bg-danger-subtle); }
 .browse-app .preview .profile-card-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
 .browse-app .preview .profile-card-heading h3 { margin: 0; }
+.browse-app .preview .novel-info-heading button { margin-left: auto; }
+.browse-app .preview .novel-info-conflict { min-width: 0; margin: 18px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border-default); }
+.browse-app .preview .novel-info-conflict legend { padding: 0 8px 0 0; color: var(--fg-default); font-weight: 600; }
 .profile-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; color: var(--accent); background: var(--bg-accent-subtle); flex: none; }
 .browse-app .preview .viewcard .profile-fields { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; }
 .profile-field { display: flex; flex: 1 1 240px; flex-direction: column; gap: 7px; padding: 14px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); min-width: 0; }

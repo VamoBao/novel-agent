@@ -25,6 +25,7 @@ import {
   type NewCharacterMigration,
   type SaveCharacterMigration,
   type NovelDetail,
+  type NovelCreationParamsPatch,
   type NovelListItem,
   type NovelWritingPrefs,
   type StyleReferenceEntry,
@@ -442,6 +443,10 @@ ipcMain.handle("library:setPinned", (_event, novelId: string, pinned: boolean) =
 
 ipcMain.handle("library:setFavorite", (_event, novelId: string, favorite: boolean) =>
   handleItemMutation([favorite ? "favorite" : "unfavorite", novelId]),
+);
+
+ipcMain.handle("library:setNovelCreationParams", (_event, novelId: string, patch: NovelCreationParamsPatch) =>
+  handleItemMutation(["set-novel-creation-params", novelId, JSON.stringify(patch)]),
 );
 
 ipcMain.handle("library:setDocumentStatus", async (_event, novelId: string, documentId: string, status: DocumentStatus) => {

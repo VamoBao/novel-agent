@@ -11,6 +11,7 @@ import {
   saveCharacterMigrationSchema,
   novelDeletedResultSchema,
   novelDetailSchema,
+  novelCreationParamsPatchSchema,
   novelListItemSchema,
   novelWritingPrefsSchema,
   styleReferenceSchema,
@@ -59,7 +60,7 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  *   / `favorite|unfavorite <novelId>` / `delete <novelId>`（级联删除关联数据并清理
  *   output 产物——大纲 JSON 与正文文件）
  *   / `set-document-status <novelId> <documentId> <draft|final|published>`
- *   / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max +
+ *   / `set-novel-creation-params <novelId> <创作条件JSON>` / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max +
  *   文风合格线三项全量替换，null=清空回落系统设置）
  *   / `add-character <novelId> <角色卡JSON>`（新增角色，version=1）
  *   / `update-foreshadow <novelId> <foreshadowId> <伏笔JSON>`（patch 语义编辑伏笔）
@@ -154,6 +155,7 @@ export function buildNovelDetail(
     novel: {
       ...toListItem(novel),
       genre: novel.genre,
+      narrativePov: novel.narrativePov,
       audience: novel.audience,
       coreConflict: novel.coreConflict,
       chapterLengthMin: novel.chapterLengthMin,
@@ -212,6 +214,16 @@ export function setWritingPrefs(
     );
   }
   return toListItem(new NovelStore(db).updateWritingPrefs(novelId, result.data));
+}
+
+/** 小说信息编辑只更新提交的创作条件字段。 */
+export function setNovelCreationParams(
+  db: ReturnType<typeof openDatabase>,
+  novelId: string,
+  json: string,
+): NovelListItem {
+  const patch = novelCreationParamsPatchSchema.parse(JSON.parse(json));
+  return toListItem(new NovelStore(db).updateNovel(novelId, patch));
 }
 
 /** 置顶 / 收藏载荷：置位后返回更新后列表项 */
@@ -533,6 +545,10 @@ function main(argv: string[]): number {
         if (!novelId || rest.length !== 1 || !rest[0]) break;
         process.stdout.write(`${JSON.stringify(setWritingPrefs(db, novelId, rest[0]))}\n`);
         return 0;
+      case "set-novel-creation-params":
+        if (!novelId || rest.length !== 1 || !rest[0]) break;
+        process.stdout.write(`${JSON.stringify(setNovelCreationParams(db, novelId, rest[0]))}\n`);
+        return 0;
       case "add-character":
         if (!novelId || rest.length !== 1 || !rest[0]) break;
         process.stdout.write(`${JSON.stringify(addCharacterEntry(db, novelId, rest[0]))}\n`);
@@ -586,7 +602,7 @@ function main(argv: string[]): number {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }

@@ -57,7 +57,7 @@ export type WorkflowFailureReason = z.infer<typeof workflowFailureReasonSchema>;
  * 由 checkpoint 直接复用。complete 时保留最后阶段。
  */
 export const WORKFLOW_STAGES: Record<WorkflowKind, readonly string[]> = {
-  create: ["name", "type", "pov", "audience", "worldview", "character", "conflict", "outline"],
+  create: ["name", "type", "pov", "audience", "confirm_basics", "worldview", "character", "conflict", "outline"],
   "plan-chapters": [
     "context",
     "plan",

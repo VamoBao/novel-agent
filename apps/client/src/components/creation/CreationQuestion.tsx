@@ -29,7 +29,7 @@ export function CreationQuestion({ request, onAnswer, autoFocus = true }: {
     {ask.view ? <ViewCard view={ask.view} /> : null}
     <div className="creation-question-actions">
       <span className="creation-muted">确认后将继续下一步</span>
-      <div className="row"><button onClick={() => send(false)}>我想调整一下</button>
+      <div className="row"><button onClick={() => send(false)}>{ask.view?.kind === "novel-basics" || ask.view?.kind === "conflict" ? "修改" : "我想调整一下"}</button>
         <button className="primary" onClick={() => send(true)}><CheckCheck size={16} aria-hidden />确认并继续</button></div>
     </div>
   </section>;
@@ -86,7 +86,7 @@ export function CreationQuestion({ request, onAnswer, autoFocus = true }: {
     <div className="creation-question-actions">
       {custom ? <button type="button" className="ghost" onClick={() => { setCustom(false); setText(""); }}>返回选项</button>
         : <span className="creation-muted keyboard-hint"><CornerDownLeft size={13} aria-hidden />Ctrl / ⌘ + Enter 提交</span>}
-      {submitButton(!valid, optional && !text.trim() ? "暂时跳过" : "保存并继续")}
+      {submitButton(!valid, optional && !text.trim() ? "暂时跳过" : "继续")}
     </div>
   </form>;
 }

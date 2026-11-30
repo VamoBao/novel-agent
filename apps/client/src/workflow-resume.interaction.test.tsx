@@ -120,7 +120,7 @@ test.each(["finish", "return"])("书库恢复未完成流程并在%s后刷新详
     await act(async () => container.querySelector('.switcher-option').click());
     await act(async () => [...container.querySelectorAll('.tree-row .tree-node')]
       .find(node => node.textContent === '渡河之夜').click());
-    const oldSelectionWasVisible = !!container.querySelector('.tree-node.active');
+    const oldSelectionWasVisible = !!container.querySelector('.tree-node.active[title="渡河之夜"]');
     const entryLabels = [...container.querySelectorAll('.tree-pane button')]
       .map(n => n.textContent).filter(text => text.includes('继续'));
     const resume = button('继续本幕章节规划');
@@ -141,12 +141,12 @@ test.each(["finish", "return"])("书库恢复未完成流程并在%s后刷新详
       pendingVisible: [...container.querySelectorAll('.tree-pane button')]
         .some(n => n.textContent.includes('继续')),
       oldSelectionWasVisible,
-      selectedAfter: !!container.querySelector('.tree-node.active'),
+      selectedAfter: container.querySelector('.tree-node.active')?.getAttribute('title'),
     };
   `, { RESUME_ACTION: action }) as {
     starts: unknown[]; title: string; entryLabels: string[];
     readsBefore: { listReads: number; detailReads: number }; listReads: number; detailReads: number;
-    returned: boolean; pendingVisible: boolean; selectedAfter: boolean; oldSelectionWasVisible: boolean;
+    returned: boolean; pendingVisible: boolean; selectedAfter: string | undefined; oldSelectionWasVisible: boolean;
   };
   expect(result.entryLabels).toHaveLength(3);
   expect(result.entryLabels.join(" ")).toContain("渡河之夜");
@@ -160,5 +160,5 @@ test.each(["finish", "return"])("书库恢复未完成流程并在%s后刷新详
   expect(result.detailReads).toBeGreaterThan(result.readsBefore.detailReads);
   expect(result.pendingVisible).toBe(false);
   expect(result.oldSelectionWasVisible).toBe(true);
-  expect(result.selectedAfter).toBe(false);
+  expect(result.selectedAfter).toBe("小说信息");
 });

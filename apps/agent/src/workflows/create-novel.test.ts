@@ -43,7 +43,10 @@ mock.module("ai", () => ({
     }
     return { text: "", steps: turns.map(() => ({})), finishReason: "tool-calls", response: { messages: [] } };
   },
-  generateObject: async () => ({ object: objectScript.shift() }),
+  generateObject: async () => {
+    if (!objectScript.length) throw new Error("objectScript 脚本耗尽——出现了计划外的 LLM 调用");
+    return { object: objectScript.shift() };
+  },
   hasToolCall: () => () => false,
   stepCountIs: () => () => false,
 }));
@@ -108,26 +111,19 @@ const outlineFixture = {
   ],
 };
 
-let tempDir: string;
-/** 用例内临时目录：统一在 afterAll 删除（用例作用域内连接未回收时 Windows 会 EBUSY） */
+const testDatabases: ReturnType<typeof openDatabase>[] = [];
 const deferredDirs: string[] = [];
-const originalCwd = process.cwd();
-let closeDb: () => void = () => {};
 
 afterAll(async () => {
-  process.chdir(originalCwd);
-  closeDb();
+  for (const db of testDatabases) db.close();
   Bun.gc(true);
-  if (tempDir) await rm(tempDir, { recursive: true, force: true });
   for (const dir of deferredDirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
 describe("createNovel（FakeChannel + mock LLM 集成）", () => {
   test("完整创作流：命名跳过 → 类型/受众 → 世界观 → 角色 → 冲突 → 大纲，全链路落库落盘", async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "novel-create-int-"));
-    process.chdir(tempDir);
-    const db = openDatabase(join(tempDir, "test.db"));
-    closeDb = () => db.close();
+    const db = openDatabase(":memory:");
+    testDatabases.push(db);
 
     // LLM 脚本：worldview agent 一次提交；character agent 一轮 7 个 save_field + 一轮 submit；
     // outline agent 一次 save_outline；auto-character agent 一轮入库萧无咎（章节规划不随大纲自动进行）
@@ -138,24 +134,36 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       [[{ tool: "save_character", args: autoCard }]],
     ];
     objectScript = [
-      { options: [{ label: "都市青年读者", description: "节奏明快的成长与逆袭" }] },
+      { options: [{ label: "冒险读者", description: "重视探索" }] },
+      { options: [
+        { label: "长篇读者", description: "注重世界设定" },
+        { label: "都市青年读者", description: "节奏明快的成长与逆袭" },
+      ] },
+      { origin: "草稿由来", impact: "草稿影响", idealResolution: "草稿结局" },
       { origin: "宗门垄断灵脉", impact: "散修如草芥", idealResolution: "灵脉归于众生" },
     ];
 
-    // 用户应答脚本（FIFO）：跳过命名 → 选仙侠 → 选叙事视角 → 选受众 → 跳过补充 → 世界观描述 →
-    // 首个角色描述 → 7 次字段确认 + 整卡确认 → 结束角色 → 冲突描述 → 幕数/部数 → 大纲确认
+    // 先收集三项，再逐项修改；类型变化会刷新候选，单独修改受众复用候选。
     const channel = new FakeChannel([
       "",
-      "仙侠",
-      "第三人称限知",
-      ["都市青年读者——节奏明快的成长与逆袭"],
-      "",
+      "玄幻",
+      "第一人称",
+      ["冒险读者——重视探索"],
+      "旧补充",
+      false, "小说类型", "仙侠", ["长篇读者——注重世界设定"],
+      false, "叙事视角", "第三人称限知",
+      false, "目标受众", ["都市青年读者——节奏明快的成长与逆袭"],
+      false, "补充说明", "重视人物关系",
+      true,
       "九州大陆，灵脉断绝的修仙世界",
       "林恒，十六岁散修少年，主角",
       ...characterFields.map(() => true),
       true,
       "",
+      "初始冲突描述",
+      false,
       "宗门垄断灵脉，散修如草芥",
+      true,
       5,
       1,
       true,
@@ -175,19 +183,28 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
     // 最终状态与产物：大纲只入库不落 JSON（title/logline/theme 回填 novels 行）
     expect(state.status).toBe("outlined");
     expect(state.outline?.title).toBe("灵脉遗孤");
-    expect(existsSync(join(tempDir, "output", `${state.id}.json`))).toBe(false);
+    expect(existsSync(join(process.env.NOVEL_OUTPUT_DIR ?? "output", `${state.id}.json`))).toBe(false);
 
     // 交互轨迹：视图按预期顺序（worldview 展示 → 7 字段摘要 + 整卡 → 冲突 → 大纲确认 + 全量），
     // 章节规划不再自动衔接（无 chapter-plan 视图）
     const kinds: string[] = channel.views.map((v) => v.kind);
     expect(kinds).toEqual([
+      ...Array.from({ length: 5 }, () => "novel-basics"),
       "worldview",
       ...characterFields.map(() => "field-summary"),
       "character-card",
       "conflict",
+      "conflict",
       "outline",
       "outline",
     ]);
+    expect(channel.views[0]).toMatchObject({
+      kind: "novel-basics", genre: "玄幻", narrativePov: "第一人称", audience: ["冒险读者"], supplement: "旧补充",
+    });
+    expect(channel.views[4]).toMatchObject({
+      kind: "novel-basics", genre: "仙侠", narrativePov: "第三人称限知", audience: ["都市青年读者"], supplement: "重视人物关系",
+    });
+    expect(objectScript).toHaveLength(0);
     expect(channel.views.at(-2)).toMatchObject({ kind: "outline", detail: "confirm" });
     expect(channel.views.at(-1)).toMatchObject({ kind: "outline", detail: "full" });
 
@@ -206,7 +223,7 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
     expect(novelStore.getNovel(state.id)).toMatchObject({
       genre: "仙侠",
       narrativePov: "第三人称限知",
-      audience: ["都市青年读者"],
+      audience: ["都市青年读者", "重视人物关系"],
       coreConflict: { origin: "宗门垄断灵脉", impact: "散修如草芥", idealResolution: "灵脉归于众生" },
     });
     // 视角随完整参数进内存 state（大纲 Agent 上下文同源）
@@ -262,10 +279,8 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
   });
 
   test("大纲未引入新角色时跳过自动创建（零 LLM 调用）", async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "novel-create-nonew-"));
-    process.chdir(tempDir);
-    const db = openDatabase(join(tempDir, "test.db"));
-    closeDb = () => db.close();
+    const db = openDatabase(":memory:");
+    testDatabases.push(db);
 
     // 复用主流程脚本：newCharacters 置空，textScript 不含 auto-character agent 轮次
     const outlineNoNew = { ...outlineFixture, newCharacters: [], newLocations: [] };
@@ -284,12 +299,14 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       "第三人称限知",
       ["都市青年读者——节奏明快的成长与逆袭"],
       "",
+      true,
       "九州大陆，灵脉断绝的修仙世界",
       "林恒，十六岁散修少年，主角",
       ...characterFields.map(() => true),
       true,
       "",
       "宗门垄断灵脉，散修如草芥",
+      true,
       5,
       1,
       true,
@@ -320,10 +337,8 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
   });
 
   test("UserAbortedError：任一提问通道关闭即中止全流程", async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "novel-abort-int-"));
-    process.chdir(tempDir);
-    const db = openDatabase(join(tempDir, "test.db"));
-    closeDb = () => db.close();
+    const db = openDatabase(":memory:");
+    testDatabases.push(db);
 
     // 第一个提问（命名，可选）即关闭通道
     const channel = new FakeChannel([null]);
@@ -335,22 +350,29 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
         worldviewStore: new WorldviewStore(db),
         novelStore: new NovelStore(db),
         outlineStore: new OutlineStore(db),
+        foreshadowStore: new ForeshadowStore(db),
+        locationStore: new LocationStore(db),
       }),
     ).rejects.toBeInstanceOf((await import("../ui/aborted")).UserAbortedError);
   });
 
   const audienceChoice = "都市青年读者——节奏明快的成长与逆袭";
   const conflict = { origin: "宗门垄断灵脉", impact: "散修如草芥", idealResolution: "灵脉归于众生" };
+  const empty = { genre: null, narrativePov: null, audience: null, coreConflict: null };
+  const basicsAnswers = ["", "仙侠", "第三人称限知", [audienceChoice], "重视人物关系"];
+  const savedBasics = { ...empty, genre: "仙侠", narrativePov: "第三人称限知", audience: ["都市青年读者", "重视人物关系"] };
+  const conflictAnswers = [...basicsAnswers, true, "九州大陆", "林恒", ...characterFields.map(() => true), true, "", "宗门垄断灵脉"];
   const cases = [
-    { name: "视角前中止", answers: ["", "仙侠", null], expected: { genre: "仙侠", narrativePov: null, audience: null, coreConflict: null }, withCharacter: false },
-    { name: "视角后中止", answers: ["", "仙侠", "第三人称限知", null], expected: { genre: "仙侠", narrativePov: "第三人称限知", audience: null, coreConflict: null }, withCharacter: false },
-    { name: "受众后中止", answers: ["", "仙侠", "第三人称限知", [audienceChoice], "重视人物关系", null], expected: { genre: "仙侠", narrativePov: "第三人称限知", audience: ["都市青年读者", "重视人物关系"], coreConflict: null }, withCharacter: false },
-    { name: "大纲前中止", answers: ["", "仙侠", "第三人称限知", [audienceChoice], "", "九州大陆", "林恒", ...characterFields.map(() => true), true, "", "宗门垄断灵脉", null], expected: { genre: "仙侠", narrativePov: "第三人称限知", audience: ["都市青年读者"], coreConflict: conflict }, withCharacter: true },
+    { name: "视角前中止", answers: ["", "仙侠", null], expected: empty, withCharacter: false },
+    { name: "视角后中止", answers: ["", "仙侠", "第三人称限知", null], expected: empty, withCharacter: false },
+    { name: "创作条件确认前中止", answers: [...basicsAnswers, null], expected: empty, withCharacter: false },
+    { name: "创作条件确认后中止", answers: [...basicsAnswers, true, null], expected: savedBasics, withCharacter: false },
+    { name: "冲突确认前中止", answers: [...conflictAnswers, null], expected: savedBasics, withCharacter: true },
+    { name: "冲突确认后中止", answers: [...conflictAnswers, true, null], expected: { ...savedBasics, coreConflict: conflict }, withCharacter: true },
   ];
   for (const scenario of cases) {
-    test(`${scenario.name}：已收集创作条件仍绑定小说并可重开读取`, async () => {
+    test(`${scenario.name}：重开读取时仅已确认条件入库`, async () => {
       const dir = await mkdtemp(join(tmpdir(), "novel-params-abort-"));
-      process.chdir(dir);
       const path = join(dir, "test.db");
       const db = openDatabase(path);
       const id = `params-${scenario.name}`;
@@ -374,22 +396,63 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
         expect(new NovelStore(db).getNovel(id)).toMatchObject(scenario.expected);
       } finally {
         db.close();
-        process.chdir(originalCwd);
       }
       const reopened = openDatabase(path);
       try { expect(new NovelStore(reopened).getNovel(id)).toMatchObject(scenario.expected); }
       finally {
         reopened.close();
-        await rm(dir, { recursive: true, force: true });
+        deferredDirs.push(dir);
       }
     });
   }
 });
 
+test("创作条件草稿重开库后可确认；确认事务失败时保留草稿且三项一起回滚", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "novel-basics-resume-"));
+  const path = join(dir, "test.db");
+  let db = openDatabase(path);
+  let runId = "";
+  const id = "novel-basics-resume";
+  const options = () => ({
+    novelStore: new NovelStore(db), characterStore: new CharacterStore(db),
+    worldviewStore: new WorldviewStore(db), outlineStore: new OutlineStore(db),
+    foreshadowStore: new ForeshadowStore(db), locationStore: new LocationStore(db),
+    onRun: (run: { id: string }) => { runId = run.id; },
+  });
+  const { UserAbortedError } = await import("../ui/aborted");
+  const blank = { genre: null, audience: null, narrativePov: null };
+  objectScript = [{ options: [{ label: "青年", description: "成长" }] }];
+  try {
+    await expect(createNovel({ ...options(), id, channel: new FakeChannel([
+      "", "仙侠", "第一人称", ["青年——成长"], "", false, "补充说明", "重视友情", null,
+    ]) })).rejects.toBeInstanceOf(UserAbortedError);
+    db.close();
+    db = openDatabase(path);
+    const novelStore = new NovelStore(db);
+    expect(novelStore.getNovel(id)).toMatchObject(blank);
+    const updateNovel = novelStore.updateNovel.bind(novelStore);
+    novelStore.updateNovel = (...args) => {
+      updateNovel(...args);
+      throw new Error("确认事务中断");
+    };
+    const attempt = new FakeChannel([true]);
+    await expect(createNovel({ ...options(), resumeRunId: runId, novelStore, channel: attempt })).rejects.toThrow("确认事务中断");
+    expect(attempt.calls.map(({ method }) => method)).toEqual(["askConfirm"]);
+    expect(attempt.views[0]).toMatchObject({ kind: "novel-basics", supplement: "重视友情" });
+    db.close();
+    db = openDatabase(path);
+    expect(new NovelStore(db).getNovel(id)).toMatchObject(blank);
+
+    await expect(createNovel({ ...options(), resumeRunId: runId, channel: new FakeChannel([true, null]) })).rejects.toBeInstanceOf(UserAbortedError);
+    expect(new NovelStore(db).getNovel(id)).toMatchObject({ genre: "仙侠", narrativePov: "第一人称", audience: ["青年", "重视友情"] });
+  } finally {
+    db.close();
+    deferredDirs.push(dir);
+  }
+});
 
 test("世界观确认后重开库恢复：已确认主输入与世界观不重问", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-create-resume-"));
-  process.chdir(dir);
   const path = join(dir, "test.db");
   let db = openDatabase(path);
   let runId = "";
@@ -404,7 +467,7 @@ test("世界观确认后重开库恢复：已确认主输入与世界观不重�
   textScript = [[[{ tool: "submit_worldview", args: worldviewFixture }]]];
   try {
     await expect(createNovel({ ...options(), id: "create-resume-worldview", channel: new FakeChannel([
-      "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆", null,
+      "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", null,
     ]) })).rejects.toBeInstanceOf((await import("../ui/aborted")).UserAbortedError);
     db.close();
     db = openDatabase(path);
@@ -413,7 +476,7 @@ test("世界观确认后重开库恢复：已确认主输入与世界观不重�
       [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
       [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [] } }]],
     ];
-    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", 5, 1, true]);
+    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true]);
     const state = await createNovel({ ...options(), resumeRunId: runId, channel });
     expect(state.id).toBe("create-resume-worldview");
     expect(state.status).toBe("outlined");
@@ -424,14 +487,12 @@ test("世界观确认后重开库恢复：已确认主输入与世界观不重�
     expect(objectScript).toHaveLength(0);
   } finally {
     db.close();
-    process.chdir(originalCwd);
-    await rm(dir, { recursive: true, force: true });
+    deferredDirs.push(dir);
   }
 });
 
 test("大纲确认后建卡失败：outlined 内存态仍可补完，完成后按 ID 返回完整结果", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-create-outline-resume-"));
-  process.chdir(dir);
   const db = openDatabase(join(dir, "test.db"));
   const { MemoryNovelStateStore } = await import("../state/memory-store");
   const options = {
@@ -452,8 +513,8 @@ test("大纲确认后建卡失败：outlined 内存态仍可补完，完成后�
   ];
   try {
     await expect(createNovel({ ...options, onRun: (run: { id: string }) => { runId = run.id; }, channel: new FakeChannel([
-      "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆", "林恒",
-      ...characterFields.map(() => true), true, "", "垄断灵脉", 5, 1, true,
+      "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", "林恒",
+      ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true,
     ]) })).rejects.toThrow("模拟中断");
     const nodeIds = options.outlineStore.listOutlineNodes(options.id).map((n) => n.id);
     textScript = [[[{ tool: "save_character", args: autoCard }]]];
@@ -469,14 +530,12 @@ test("大纲确认后建卡失败：outlined 内存态仍可补完，完成后�
     expect(await createNovel({ ...options, resumeRunId: runId, store: new MemoryNovelStateStore(), channel })).toEqual(state);
   } finally {
     db.close();
-    process.chdir(originalCwd);
-    await rm(dir, { recursive: true, force: true });
+    deferredDirs.push(dir);
   }
 });
 
 test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一次并补完清单", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-create-tree-tx-"));
-  process.chdir(dir);
   const db = openDatabase(join(dir, "test.db"));
   const { MemoryNovelStateStore } = await import("../state/memory-store");
   const novelStore = new NovelStore(db);
@@ -511,8 +570,8 @@ test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一
     await expect(createNovel({
       ...options, onRun: (run: { id: string }) => { runId = run.id; },
       channel: new FakeChannel([
-        "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆", "林恒",
-        ...characterFields.map(() => true), true, "", "垄断灵脉", 5, 1, true,
+        "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", "林恒",
+        ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true,
       ]),
     })).rejects.toThrow("模拟：建树后回填 novels 失败");
     expect(new OutlineStore(db).listOutlineNodes(options.id)).toHaveLength(0);
@@ -535,14 +594,12 @@ test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一
     expect(textScript).toHaveLength(0);
   } finally {
     db.close();
-    process.chdir(originalCwd);
     deferredDirs.push(dir);
   }
 });
 
 test("交互角色入库失败：恢复补写该角色，不重问已确认的卡", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-create-char-persist-"));
-  process.chdir(dir);
   const db = openDatabase(join(dir, "test.db"));
   const { MemoryNovelStateStore } = await import("../state/memory-store");
   const characterStore = new CharacterStore(db);
@@ -575,7 +632,7 @@ test("交互角色入库失败：恢复补写该角色，不重问已确认的�
     await expect(createNovel({
       ...options, onRun: (run: { id: string }) => { runId = run.id; },
       channel: new FakeChannel([
-        "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆", "林恒",
+        "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", "林恒",
         ...characterFields.map(() => true), true,
       ]),
     })).rejects.toThrow("模拟：角色入库失败");
@@ -586,24 +643,22 @@ test("交互角色入库失败：恢复补写该角色，不重问已确认的�
     textScript = [
       [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] } }]],
     ];
-    const channel = new FakeChannel(["", "垄断灵脉", 5, 1, true]);
+    const channel = new FakeChannel(["", "垄断灵脉", true, 5, 1, true]);
     const state = await createNovel({ ...options, resumeRunId: runId, channel });
     expect(state.status).toBe("outlined");
     expect(characterStore.listCharacters(options.id).map((c) => c.character.basicInfo.name)).toEqual(["林恒"]);
     // 已确认角色的问答不再出现：交互只剩「下一位角色」的空回车、冲突描述与幕数表单
     expect(channel.calls.map((call) => call.method)).toEqual([
-      "askText", "askText", "askInt", "askInt", "askConfirm",
+      "askText", "askText", "askConfirm", "askInt", "askInt", "askConfirm",
     ]);
   } finally {
     db.close();
-    process.chdir(originalCwd);
     deferredDirs.push(dir);
   }
 });
 
 test("世界观描述已提交后中断：恢复复用描述不重问，且根阶段指针与实际位置一致", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-wv-description-"));
-  process.chdir(dir);
   const db = openDatabase(join(dir, "test.db"));
   const { MemoryNovelStateStore } = await import("../state/memory-store");
   const novelStore = new NovelStore(db);
@@ -623,7 +678,7 @@ test("世界观描述已提交后中断：恢复复用描述不重问，且根�
     await expect(createNovel({
       ...options, onRun: (run: { id: string }) => { runId = run.id; },
       channel: new FakeChannel([
-        "", "仙侠", "第三人称限知", ["青年——成长"], "", "九州大陆，灵脉断绝的世界",
+        "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆，灵脉断绝的世界",
       ]),
     })).rejects.toThrow("textScript 脚本耗尽");
     // 世界观描述已作为子实例的 description 阶段产物持久化
@@ -638,7 +693,7 @@ test("世界观描述已提交后中断：恢复复用描述不重问，且根�
       [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
       [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] } }]],
     ];
-    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", 5, 1, true]);
+    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true]);
     const state = await createNovel({ ...options, resumeRunId: runId, channel });
     expect(state.status).toBe("outlined");
     expect(channel.calls.some((call) => call.prompt.includes("世界观构想"))).toBe(false);
@@ -648,7 +703,6 @@ test("世界观描述已提交后中断：恢复复用描述不重问，且根�
     expect(instances.listChildren(runId).find((c) => c.kind === "outline")?.parentStage).toBe("outline");
   } finally {
     db.close();
-    process.chdir(originalCwd);
     deferredDirs.push(dir);
   }
 });

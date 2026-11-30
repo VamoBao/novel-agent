@@ -16,6 +16,7 @@ import type {
   NovelDetail,
   NovelListItem,
   NovelWritingPrefs,
+  NovelCreationParamsPatch,
   StyleReferenceEntry,
 } from "@novel/shared";
 
@@ -33,6 +34,7 @@ declare global {
       setNovelPinned: (novelId: string, pinned: boolean) => Promise<NovelListItem>;
       setNovelFavorite: (novelId: string, favorite: boolean) => Promise<NovelListItem>;
       setWritingPrefs: (novelId: string, prefs: NovelWritingPrefs) => Promise<NovelListItem>;
+      setNovelCreationParams: (novelId: string, patch: NovelCreationParamsPatch) => Promise<NovelListItem>;
       setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus) => Promise<DocumentStatus>;
       deleteNovel: (novelId: string) => Promise<{ deleted: string }>;
       addCharacter: (novelId: string, character: Character) => Promise<CharacterEntry>;

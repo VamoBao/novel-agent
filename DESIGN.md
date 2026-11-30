@@ -19,6 +19,7 @@
 | [内容映射](apps/client/src/components/creation/creation-content.ts) | 面向作者的阶段说明、工具名称与终端文案转换参考 |
 | [书库工作区样式](apps/client/src/components/library/library-workspace.css) | 顶栏切换器与管理弹层、两栏面板、资料分组、预览卡与键盘焦点参考 |
 | [只读资料分区](apps/client/src/components/library/ReadOnlyProfiles.tsx) | 世界观背景/禁忌、角色身份/内核/经历/创作方向的内容分组参考 |
+| [小说信息](apps/client/src/components/library/NovelInfo.tsx) | 结构树默认预览、创作条件展示与原位编辑 |
 
 本文规定设计意图与使用规则，CSS 保存具体参数。调整公共令牌时同步更新本文，避免两套标准；页面专属尺寸不自动升级为全局约束。功能需求、业务确认门和数据保存规则由对应业务规格确定，外观调整须与这些规则保持一致。
 

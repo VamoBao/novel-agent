@@ -2,9 +2,7 @@ import type { Stage } from "@novel/shared";
 
 export const CREATION_STEPS: { stage: Stage | null; label: string; description: string }[] = [
   { stage: null, label: "故事起点", description: "先给故事一个名字，灵感也可以稍后再来。" },
-  { stage: "type", label: "小说类型", description: "选择故事的类型，确定它的基调与想象空间。" },
-  { stage: "pov", label: "叙事视角", description: "决定读者将透过谁的眼睛，走进这个故事。" },
-  { stage: "audience", label: "目标读者", description: "想一想，你希望这个故事打动怎样的读者。" },
+  { stage: "type", label: "创作条件", description: "选定小说类型、叙事视角与目标受众，再一起确认。" },
   { stage: "worldview", label: "世界观", description: "搭建故事发生的世界，让想象有迹可循。" },
   { stage: "character", label: "角色设定", description: "从主角开始，赋予每个人物欲望、困境与方向。" },
   { stage: "conflict", label: "核心冲突", description: "找到推动人物行动、让故事持续向前的力量。" },

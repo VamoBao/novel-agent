@@ -1,7 +1,10 @@
 import { generateObject } from "ai";
 import { model } from "../providers/agent-model";
 import type { UiChannel } from "../ui/channel";
-import { audienceSuggestionSchema, coreConflictSchema, type Character } from "@novel/shared";
+import {
+  NARRATIVE_POVS, NOVEL_GENRES, audienceSuggestionSchema, coreConflictSchema,
+  type AudienceSuggestion, type Character, type View,
+} from "@novel/shared";
 import type { NovelParams, NovelState, NovelStateStore } from "../state/types";
 import { generateNovelId } from "../state/id";
 import { memoryNovelStateStore } from "../state/memory-store";
@@ -24,30 +27,6 @@ import { SessionCancellation } from "../agents/cancellation";
 import { runWorkflow } from "../agents/workflow-runner";
 import type { WorkflowContext } from "../agents/workflow-context";
 import type { WorkflowRunNotice } from "../agents/workflow-runner";
-
-/** 常见热门类型（用户也可自定义输入） */
-const GENRES = [
-  "科幻",
-  "悬疑推理",
-  "爱情",
-  "都市",
-  "玄幻",
-  "仙侠",
-  "武侠",
-  "历史",
-  "奇幻",
-  "恐怖惊悚",
-  "青春校园",
-  "无限流",
-] as const;
-
-/** 常见叙事视角（用户也可自定义输入）：大纲结构、章节规划与正文叙述全程遵循 */
-const NARRATIVE_POVS = [
-  "第一人称",
-  "第三人称限知",
-  "第三人称全知",
-  "多视角轮换",
-] as const;
 
 export interface CreateNovelOptions {
   /** 交互通道（终端 / 协议 / 测试替身），业务交互的唯一出口 */
@@ -80,8 +59,7 @@ export interface CreateNovelOptions {
 /**
  * 小说创作主工作流：生成 ID → 收集创作参数 → 生成大纲 → 收尾入库。
  *
- * 分层恢复（v26）：整个流程是一个 `create` 根实例，八个阶段
- * name / type / pov / audience / worldview / character / conflict / outline。
+ * 分层恢复（v26）：整个流程是一个 `create` 根实例，创作条件确认前仅保存会话草稿。
  * 世界观、逐位角色、大纲各作为子实例挂到对应阶段——子节点完成即交付结果，
  * 父级恢复时直接消费，不重新执行。确定性入库走 runStageTx：
  * 副作用与阶段推进同事务，中途失败整块回滚。
@@ -155,7 +133,7 @@ interface CreateStageOptions {
   existing: NovelState | undefined;
 }
 
-/** 八个阶段的推进主体；每段都能从自身入口重跑。 */
+/** 主流程推进；每段都能从自身入口重跑。 */
 async function runCreate(context: WorkflowContext, options: CreateStageOptions): Promise<NovelState> {
   const {
     id, channel, stateStore, characterStore, worldviewStore, novelStore,
@@ -187,49 +165,13 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   channel.notify("✅ 新小说已初始化\n");
   const novelName = named.novelName ?? undefined;
 
-  // 2. 类型
+  // 类型、视角与受众连续收集，统一确认后写入 novels。
   channel.stage("type");
-  const genre = await context.runStage("type", {},
-    () => channel.askSelect("【1/6】选择小说类型", GENRES, { allowCustom: true }),
-    (value) => { novelStore.updateNovel(id, { genre: value }); });
-
-  // 3. 叙事视角（选完即存；大纲 / 章节规划 / 正文全程遵循）
-  channel.stage("pov");
-  const narrativePov = await context.runStage("pov", {},
-    () => channel.askSelect(
-      "【2/6】选择叙事视角（正文的叙述人称与信息范围）",
-      NARRATIVE_POVS,
-      { allowCustom: true },
-    ),
-    (value) => { novelStore.updateNovel(id, { narrativePov: value }); });
-
-  // 4. 受众（LLM 根据类型推断候选，用户多选 + 可补充）
-  channel.stage("audience");
-  channel.notify("\n【3/6】目标受众");
-  const audience = await context.runStage("audience", {}, async () => {
-    channel.notify("正在根据类型推断典型受众群体…");
-    const suggestion = await runAgentActivity(
-      { channel, name: "受众分析", input: `小说类型：${genre}` },
-      async () => (await generateObject({
-        model,
-        schema: audienceSuggestionSchema,
-        // 取消信号透传：宿主停止时打断这次单轮调用，而不是等它跑完
-        abortSignal: currentAbortSignal(),
-        prompt: `小说类型：${genre}。请列出该类型小说常见且典型的目标受众群体（5-8 个），每个附一句话阅读偏好说明。`,
-      })).object,
-    );
-    const choices = suggestion.options.map((o) => `${o.label}——${o.description}`);
-    const chosen = await channel.askMultiSelect("请选择目标受众（可多选）", choices);
-    const supplement = await channel.askText("补充说明（可直接回车跳过）> ", { optional: true });
-    const labels = chosen.map(
-      (display) => suggestion.options[choices.indexOf(display)]?.label ?? display,
-    );
-    return [...labels, ...(supplement.length > 0 ? [supplement] : [])];
-  }, (value) => { novelStore.updateNovel(id, { audience: value }); });
+  await collectNovelBasics(context, { id, channel, novelStore });
 
   // 5. 世界观（独立 ReAct 子实例）
   channel.stage("worldview");
-  channel.notify("\n【4/6】世界观设定");
+  channel.notify("\n【2/4】世界观设定");
   // 初始描述、多轮收集与入库都在 worldview 子实例内：描述作为 description 阶段产物提交，
   // 恢复时复用已提交的描述（不重复重问），收集完成后由 persist 阶段与入库同事务收尾
   const worldview = await context.runStage("worldview", {}, () =>
@@ -252,7 +194,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
 
   // 6. 角色设定（每位角色一个子实例，逐字段确认，至少一名主角）
   channel.stage("character");
-  channel.notify("\n【5/6】角色设定");
+  channel.notify("\n【3/4】角色设定");
   // 先进入 character 阶段：角色子节点按「父当前阶段」定位调用位置，
   // 阶段指针不推进会让所有角色挂到上一阶段下（恢复时找不到）。
   // 该阶段产物是角色名单，恢复时直接复用，不再逐个询问。
@@ -262,28 +204,34 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
 
   // 7. 核心冲突（自由文本 → schema 归一化）
   channel.stage("conflict");
-  channel.notify("\n【6/6】核心冲突");
-  const conflict = await context.runStage("conflict", {}, async () => {
-    const description = await channel.askText(
-      "请描述核心冲突（由来 / 对角色的影响 / 理想的解决结果，写个大概即可）> ",
-    );
-    channel.notify("正在整理核心冲突…");
-    return runAgentActivity(
-      { channel, name: "核心冲突整理", input: description },
-      async () => (await generateObject({
-        model,
-        abortSignal: currentAbortSignal(),
-        schema: coreConflictSchema,
-        prompt: `小说类型：${genre}。用户对核心冲突的描述：\n${description}\n\n请整理为结构化核心冲突，三项均需基于用户描述提炼，可合理细化但不得虚构冲突主轴。`,
-      })).object,
-    );
+  channel.notify("\n【4/4】核心冲突");
+  await context.runStage("conflict", {}, async () => {
+    let prompt = "请描述核心冲突（由来 / 对角色的影响 / 理想的解决结果，写个大概即可）> ";
+    const genre = novelStore.getNovel(id)?.genre ?? "未设置";
+    for (;;) {
+      const description = await channel.askText(prompt);
+      const conflict = await runAgentActivity(
+        { channel, name: "核心冲突整理", input: description },
+        async () => (await generateObject({
+          model,
+          abortSignal: currentAbortSignal(),
+          schema: coreConflictSchema,
+          prompt: `小说类型：${genre}。用户对核心冲突的描述：\n${description}\n\n请整理为结构化核心冲突，三项均需基于用户描述提炼，可合理细化但不得虚构冲突主轴。`,
+        })).object,
+      );
+      if (await channel.askConfirm("确认核心冲突？", { view: { kind: "conflict", conflict } })) return conflict;
+      prompt = "请重新描述核心冲突，包含你想保留和修改的内容 > ";
+    }
   }, (value) => { novelStore.updateNovel(id, { coreConflict: value }); });
-  channel.present({ kind: "conflict", conflict });
 
   // 8. 大纲：根在 outline 阶段内挂大纲子实例（阶段指针与实际执行位置一致，
   // 恢复列表展示的阶段即真实位置）
   channel.stage("outline");
-  const params: NovelParams = { genre, narrativePov, audience, worldview, characters, coreConflict: conflict };
+  // 恢复时可能已在书库编辑过小说信息，以库内现值为准。
+  const saved = novelStore.getNovel(id);
+  if (!saved) throw new Error(`小说不存在：${id}`);
+  const { genre, narrativePov, audience, coreConflict } = saved;
+  const params: NovelParams = { genre, narrativePov, audience, coreConflict, worldview, characters };
   await stateStore.update(id, { status: "gathering", params });
 
   return context.runStage("outline", {}, () =>
@@ -291,6 +239,75 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
       id, channel, stateStore, characterStore, worldviewStore, novelStore,
       outlineStore, foreshadowStore, locationStore, params, novelName,
     }));
+}
+
+type NovelBasicsDraft = Omit<Extract<View, { kind: "novel-basics" }>, "kind"> & {
+  audienceOptions: AudienceSuggestion["options"];
+};
+async function collectNovelBasics(
+  context: WorkflowContext,
+  { id, channel, novelStore }: Pick<CreateStageOptions, "id" | "channel" | "novelStore">,
+): Promise<void> {
+  const selectGenre = () => channel.askSelect("选择小说类型", NOVEL_GENRES, { allowCustom: true });
+  const selectPov = () => channel.askSelect("选择叙事视角（正文的叙述人称与信息范围）", NARRATIVE_POVS, { allowCustom: true });
+  const inputSupplement = () => channel.askText("补充说明（留空表示无）> ", { optional: true });
+  const collectAudience = async (genre: string) => {
+    const { options: audienceOptions } = await runAgentActivity(
+      { channel, name: "受众分析", input: `小说类型：${genre}` },
+      async () => (await generateObject({
+        model, schema: audienceSuggestionSchema, abortSignal: currentAbortSignal(),
+        prompt: `小说类型：${genre}。请列出该类型小说常见且典型的目标受众群体（5-8 个），每个附一句话阅读偏好说明。`,
+      })).object,
+    );
+    return { audienceOptions, audience: await selectAudience(channel, audienceOptions) };
+  };
+
+  channel.notify("\n【1/4】创作条件");
+  const genre = await context.runStage("type", {}, selectGenre);
+  const narrativePov = await context.runStage("pov", {}, selectPov);
+  let draft = await context.runStage<NovelBasicsDraft | string[]>("audience", {}, async () => ({
+    genre, narrativePov, ...await collectAudience(genre), supplement: await inputSupplement(),
+  }));
+  // 旧版数组代表三项已逐项入库，恢复时继续后续阶段。
+  if (Array.isArray(draft)) return;
+
+  for (;;) {
+    const { genre, narrativePov, audience, supplement } = draft;
+    const basics = { genre, narrativePov, audience: supplement ? [...audience, supplement] : audience };
+    const accepted = await context.runStage(
+      "confirm_basics", {},
+      () => channel.askConfirm("确认小说的创作条件？", {
+        view: { kind: "novel-basics", genre, narrativePov, audience, supplement },
+      }),
+      (accepted) => { if (accepted) novelStore.updateNovel(id, basics); },
+      { restart: context.stageResult("confirm_basics") === false },
+    );
+    if (accepted) return;
+    const field = await channel.askSelect("要修改哪一项？", ["小说类型", "叙事视角", "目标受众", "补充说明", "返回确认"]);
+    const previous: NovelBasicsDraft = draft;
+    draft = await context.runStage("audience", {}, async () => {
+      switch (field) {
+        case "小说类型": {
+          const genre = await selectGenre();
+          return genre === previous.genre ? previous : { ...previous, genre, ...await collectAudience(genre) };
+        }
+        case "叙事视角":
+          return { ...previous, narrativePov: await selectPov() };
+        case "目标受众":
+          return { ...previous, audience: await selectAudience(channel, previous.audienceOptions) };
+        case "补充说明":
+          return { ...previous, supplement: await inputSupplement() };
+        default:
+          return previous;
+      }
+    }, undefined, { restart: true });
+  }
+}
+
+async function selectAudience(channel: UiChannel, options: AudienceSuggestion["options"]): Promise<string[]> {
+  const choices = new Map(options.map(({ label, description }) => [`${label}——${description}`, label]));
+  const selected = await channel.askMultiSelect("请选择目标受众（可多选）", [...choices.keys()]);
+  return [...new Set(selected.map((choice) => choices.get(choice) ?? choice))];
 }
 
 /** 角色阶段：逐位角色一个子实例；恢复时按已完成子节点重建名单。 */

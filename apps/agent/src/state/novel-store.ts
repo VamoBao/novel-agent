@@ -40,8 +40,8 @@ export interface NovelInput extends Partial<NovelCreationParams> {
 export type NovelPatch = Partial<Pick<NovelInput, "name" | "author" | "description" | "theme" | keyof NovelCreationParams>>;
 
 const INSERT_SQL = `
-  INSERT INTO novels (id, name, author, description, genre, audience, core_conflict, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+  INSERT INTO novels (id, name, author, description, genre, narrative_pov, audience, core_conflict, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 `;
 
 const SELECT_SQL = `
@@ -94,6 +94,7 @@ export class NovelStore {
         input.author ?? null,
         input.description ?? null,
         params.genre,
+        params.narrativePov,
         encodeJson(params.audience),
         encodeJson(params.coreConflict),
         now,

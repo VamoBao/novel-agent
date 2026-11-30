@@ -21,8 +21,9 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
     }));
     let saved = false;
     let finishRefresh;
+    const infoEdits = [];
     const detail = id => ({
-      novel: { ...novels.find(n => n.id === id), genre: null, audience: null,
+      novel: { ...novels.find(n => n.id === id), genre: null, narrativePov: null, audience: null,
         coreConflict: null, chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
       worldview: null, characters: [], migrations: [], migrationVersions: [], outlineNodes: [],
       documents: [], foreshadows: [], styleReferences: [],
@@ -41,6 +42,10 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
         return detail(id);
       },
       setWritingPrefs: async id => { saved = true; return novels.find(n => n.id === id); },
+      setNovelCreationParams: async (id, patch) => {
+        infoEdits.push({ id, patch });
+        return novels.find(n => n.id === id);
+      },
       getUiState: async () => ({ lastNovelId: process.env.RESTORE_ID || null }),
       setLastNovelId: async id => { lastNovelWrites.push(id); return { lastNovelId: id }; },
       onMessage: () => () => {}, onExit: () => () => {}, stop: async () => {},
@@ -106,6 +111,41 @@ test.each(["current", "switch"] as const)(
     }
   },
 );
+
+test("小说信息可从结构返回，验证后保存且只提交编辑字段", async () => {
+  const result = await probe(`
+    await select('A');
+    const preview = container.querySelector('.preview');
+    const initiallyVisible = !!preview.querySelector('[aria-label="小说信息"]');
+    await act(async () => container.querySelector('.tree-node[title="地点A"]').click());
+    await act(async () => container.querySelector('.tree-node[title="小说信息"]').click());
+    await act(async () => preview.querySelector('button').click());
+    const enter = async (field, value) => act(async () => {
+      const input = preview.querySelector('#novel-info-' + field);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
+      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    });
+    const save = () => act(async () => preview.querySelector('button[type="submit"]').click());
+    await enter('pov', '第三人称限知');
+    await enter('origin', '线索遗失');
+    await save();
+    const incomplete = preview.querySelector('[role="alert"]')?.textContent;
+    const writesBeforeValid = infoEdits.length;
+    await enter('impact', '主角失去同伴信任');
+    await enter('idealResolution', '查明真相');
+    await save();
+    const result = { initiallyVisible, incomplete, writesBeforeValid, infoEdits, preview: preview.textContent };
+  `);
+  expect(result.initiallyVisible).toBe(true);
+  expect(result.incomplete).toContain("填完核心冲突");
+  expect(result.writesBeforeValid).toBe(0);
+  expect(result.infoEdits).toEqual([{
+    id: "A",
+    patch: { narrativePov: "第三人称限知", coreConflict: { origin: "线索遗失", impact: "主角失去同伴信任", idealResolution: "查明真相" } },
+  }]);
+  expect(result.preview).toContain("第三人称限知");
+  expect(result.preview).toContain("主角失去同伴信任");
+});
 
 test("已生成正文可切换状态，保存失败保留原值", async () => {
   const result = await probe(`
