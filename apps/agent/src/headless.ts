@@ -18,10 +18,11 @@ import { OUTPUT_DIR } from "./output/outline-writer";
  * `resume <runId>` = 按已保存的模式、小说与目标继续未完成主流程；
  * `polish-character <novelId> [characterId] <formJson>` = 角色 AI 润色（编辑流传角色 ID，
  * 新建流缺省；formJson 为表单当前值 JSON——argv 传参，结果经 polish-result 消息回传）；
- * `write-chapter <novelId> <chapterNodeId>` = 章节正文生成（写作模型持续追加对话修订，
- * 三段独立校验 + 修订循环后入库；流程经 write-progress 消息实时回传；
- * 写作调用用量经 stderr JSON 记录，不进入 stdout 协议；
- * 校验优先独立校审模型（REVIEW_MODEL_* 三项齐全时启用），未配齐整体回落
+ * `write-chapter <novelId> <chapterNodeId>` = 章节正文生成（写作模型以单条 user message
+ * 生成初稿，校审模型每稿一次联合审校（内容约束 / 文风 / 章内自洽），写作模型最多
+ * 两次返回定点段落补丁、整章复核后入库；流程经 write-progress 消息实时回传；
+ * 各次模型调用用量经 stderr JSON 记录，不进入 stdout 协议；
+ * 审校优先独立校审模型（REVIEW_MODEL_* 三项齐全时启用），未配齐整体回落
  * Agent 会话模型，故本会话与其余会话同样需要 AGENT_MODEL_API_KEY）。
  */
 
