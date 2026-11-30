@@ -273,26 +273,38 @@ export type PickOutputDirResult =
   | { ok: true; dir: string }
   | { ok: false; canceled: boolean; error?: string };
 
-/** 三族模型各自最终生效的接口类型（设置页回显用——与 agent 侧同一对纯函数，所见即所用） */export interface EffectiveProviders {
+/** 三族模型各自最终生效的接口类型。 */
+export interface EffectiveProviders {
   agent: ModelProvider;
   writing: ModelProvider;
   review: ModelProvider;
 }
 
-/**
- * 解析三族模型**生效**的接口类型：先按三级优先级解析模型变量（与 childEnv 同一
- * 函数），再交 shared 的生效 provider 纯函数推断——因此弹窗回显的是 agent 子进程
- * 真正会用的接口类型（可能来自 `.env` / 继承环境变量），而不只是设置文件里的值。
- */
-export function resolveEffectiveProviders(
+export interface SettingsSnapshot {
+  settings: AppSettings;
+  filePath: string;
+  effectiveProviders: EffectiveProviders;
+  effectiveApiKeys: Record<keyof EffectiveProviders, string>;
+  defaultOutputDir: string;
+}
+
+/** 通过与子进程共用的优先级回显各模型组的接口类型和 API Key。 */
+export function resolveEffectiveModelSettings(
   settings: AppSettings,
   dotenv: Readonly<Record<string, string>>,
   inherited: NodeJS.ProcessEnv,
-): EffectiveProviders {
+): Pick<SettingsSnapshot, "effectiveProviders" | "effectiveApiKeys"> {
   const env = resolveModelEnv(settings, dotenv, inherited);
   return {
-    agent: resolveAgentModelProvider(env.AGENT_MODEL_PROVIDER, env.AGENT_MODEL_BASE_URL ?? ""),
-    writing: resolveWritingModelProvider(env.WRITING_MODEL_PROVIDER, env.WRITING_MODEL_BASE_URL ?? ""),
-    review: resolveReviewModelProvider(env.REVIEW_MODEL_PROVIDER, env.REVIEW_MODEL_BASE_URL ?? ""),
+    effectiveProviders: {
+      agent: resolveAgentModelProvider(env.AGENT_MODEL_PROVIDER, env.AGENT_MODEL_BASE_URL ?? ""),
+      writing: resolveWritingModelProvider(env.WRITING_MODEL_PROVIDER, env.WRITING_MODEL_BASE_URL ?? ""),
+      review: resolveReviewModelProvider(env.REVIEW_MODEL_PROVIDER, env.REVIEW_MODEL_BASE_URL ?? ""),
+    },
+    effectiveApiKeys: {
+      agent: env.AGENT_MODEL_API_KEY ?? "",
+      writing: env.WRITING_MODEL_API_KEY ?? "",
+      review: env.REVIEW_MODEL_API_KEY ?? "",
+    },
   };
 }

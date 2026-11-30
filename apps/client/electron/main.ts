@@ -32,14 +32,14 @@ import {
 } from "@novel/shared";
 import {
   readSettingsFile,
-  resolveEffectiveProviders,
+  resolveEffectiveModelSettings,
   resolveModelEnv,
   resolveOutputDir,
   resolveWritingEnv,
   writeSettingsFile,
   type AppSettings,
-  type EffectiveProviders,
   type PickOutputDirResult,
+  type SettingsSnapshot,
 } from "./settings";
 import { readUiStateFile, writeUiStateFile, type UiState } from "./ui-state";
 
@@ -95,6 +95,10 @@ function loadEnvFile(file: string): Record<string, string> {
   }
 }
 
+function loadDevEnv(): Record<string, string> {
+  return app.isPackaged ? {} : loadEnvFile(path.join(resolveRepoRoot(), ".env"));
+}
+
 /** SQLite 库文件的场景默认：打包态 userData 标准数据目录（安装目录如 Program Files
  *  不可写，数据不随应用走），开发态仓库 data/novel.db（开发体验不变） */
 function defaultDbPath(): string {
@@ -131,7 +135,7 @@ function agentSpawnCommand(entry: AgentBinEntry) {
  *  （设置文件 > .env > 继承环境变量）；模型空串键删除——provider 侧据此走
  *  「未配置回落」与默认值逻辑；写作偏好只输出已解析到值的键 */
 function childEnv(): NodeJS.ProcessEnv {
-  const dotenv = app.isPackaged ? {} : loadEnvFile(path.join(resolveRepoRoot(), ".env"));
+  const dotenv = loadDevEnv();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...dotenv,
@@ -349,20 +353,15 @@ ipcMain.handle("agent:stop", async () => {
 
 /**
  * 模型设置读写（设置页）：明文 JSON 于 userData，保存结果原样回传（含规范化后的值）。
- * 读取时一并回传三族模型**生效**的接口类型（经 `.env` / 继承环境变量的三级优先级解析，
- * 与子进程注入同源）——弹窗回显真实生效值，且未触碰下拉框时保存不把推断值固化进设置文件。
+ * 读取时一并回传三族模型生效的接口类型和 API Key，供表单按实际配置回显。
  */
-ipcMain.handle("settings:get", (): {
-  settings: AppSettings;
-  filePath: string;
-  effectiveProviders: EffectiveProviders;
-  defaultOutputDir: string;
-} => {
-  const settings = readSettingsFile(settingsFilePath());
+ipcMain.handle("settings:get", (): SettingsSnapshot => {
+  const filePath = settingsFilePath();
+  const settings = readSettingsFile(filePath);
   return {
     settings,
-    filePath: settingsFilePath(),
-    effectiveProviders: resolveEffectiveProviders(settings, loadEnvFile(path.join(resolveRepoRoot(), ".env")), process.env),
+    filePath,
+    ...resolveEffectiveModelSettings(settings, loadDevEnv(), process.env),
     defaultOutputDir: defaultOutputDir(),
   };
 });

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AppSettings, EffectiveProviders, PickOutputDirResult } from "./settings";
+import type { AppSettings, PickOutputDirResult, SettingsSnapshot } from "./settings";
 import type { UiState } from "./ui-state";
 import type {
   AgentMessage,
@@ -93,14 +93,8 @@ contextBridge.exposeInMainWorld("agent", {
     ipcRenderer.invoke("library:updateStyle", novelId, styleId, style),
   deleteStyle: (styleId: string): Promise<{ deleted: string }> =>
     ipcRenderer.invoke("library:deleteStyle", styleId),
-  /** 模型设置读写（设置页）：明文 JSON 于 userData（优先级 设置 > .env > 继承环境变量）；
-   *  读取一并回传三族模型生效的接口类型（弹窗回显真实生效值）与产物目录的场景默认值 */
-  getSettings: (): Promise<{
-    settings: AppSettings;
-    filePath: string;
-    effectiveProviders: EffectiveProviders;
-    defaultOutputDir: string;
-  }> => ipcRenderer.invoke("settings:get"),
+  /** 读取设置文件、模型生效值和产物目录默认值。 */
+  getSettings: (): Promise<SettingsSnapshot> => ipcRenderer.invoke("settings:get"),
   saveSettings: (settings: AppSettings): Promise<{ settings: AppSettings; filePath: string }> =>
     ipcRenderer.invoke("settings:save", settings),
   getTokenUsage: (year?: number): Promise<TokenUsageSnapshot> => ipcRenderer.invoke("usage:get", year),

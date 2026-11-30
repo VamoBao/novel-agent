@@ -12,7 +12,7 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
     writeSettingsFile(filePath, normalizeSettings({}));
     const probe = `
       import { Window } from 'happy-dom';
-      import { readSettingsFile, resolveEffectiveProviders } from './electron/settings';
+      import { readSettingsFile, resolveEffectiveModelSettings } from './electron/settings';
       const dom = new Window({ url: 'http://localhost' });
       Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
       const { act, createElement } = await import('react');
@@ -31,7 +31,7 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
-          return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, {}, {}), defaultOutputDir: "/default/output" };
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, {}, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings, filePath }),
         getTokenUsage: async (year = 2027) => year === 2026
@@ -160,7 +160,7 @@ test.each(["agent", "writing", "review"])("%s 只编辑连接字段后仍使用�
     }));
     const probe = `
       import { Window } from 'happy-dom';
-      import { readSettingsFile, writeSettingsFile, resolveEffectiveProviders, resolveModelEnv } from './electron/settings';
+      import { readSettingsFile, writeSettingsFile, resolveEffectiveModelSettings, resolveModelEnv } from './electron/settings';
       const dom = new Window({ url: 'http://localhost' });
       Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
       const { act, createElement } = await import('react');
@@ -170,7 +170,7 @@ test.each(["agent", "writing", "review"])("%s 只编辑连接字段后仍使用�
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
-          return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, {}, {}), defaultOutputDir: "/default/output" };
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, {}, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings: writeSettingsFile(filePath, settings), filePath }),
       };
@@ -200,7 +200,7 @@ test.each(["agent", "writing", "review"])("%s 只编辑连接字段后仍使用�
       const saved = readSettingsFile(filePath);
       const env = resolveModelEnv(saved, {}, {});
       process.stdout.write(JSON.stringify({
-        shown, afterEdit, effective: resolveEffectiveProviders(saved, {}, {})[group],
+        shown, afterEdit, effective: resolveEffectiveModelSettings(saved, {}, {}).effectiveProviders[group],
         injected: env[group === 'agent' ? 'AGENT_MODEL_PROVIDER' : group === 'writing' ? 'WRITING_MODEL_PROVIDER' : 'REVIEW_MODEL_PROVIDER'],
       }));
       await act(async () => root.unmount());
@@ -241,7 +241,7 @@ test("Agent Base URL 从设置加载，编辑保存后重读并注入通用环�
     // ReactDOM 必须在 DOM 建立后加载才启用文本 input 事件；独立进程隔离其他测试的模块缓存。
     const probe = `
       import { Window } from 'happy-dom';
-      import { readSettingsFile, resolveEffectiveProviders, writeSettingsFile } from './electron/settings';
+      import { readSettingsFile, resolveEffectiveModelSettings, writeSettingsFile } from './electron/settings';
       const dom = new Window({ url: 'http://localhost' });
       Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
       const { act, createElement } = await import('react');
@@ -253,7 +253,7 @@ test("Agent Base URL 从设置加载，编辑保存后重读并注入通用环�
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
-          return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, dotenv, {}), defaultOutputDir: "/default/output" };
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, dotenv, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings: writeSettingsFile(filePath, settings), filePath }),
       };
@@ -353,7 +353,7 @@ test("产物输出目录：浏览回填经探针验证的目录并保存落盘�
     writeSettingsFile(filePath, normalizeSettings({}));
     const probe = `
       import { Window } from 'happy-dom';
-      import { readSettingsFile, resolveEffectiveProviders, writeSettingsFile } from './electron/settings';
+      import { readSettingsFile, resolveEffectiveModelSettings, writeSettingsFile } from './electron/settings';
       const dom = new Window({ url: 'http://localhost' });
       Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
       const { act, createElement } = await import('react');
@@ -365,7 +365,7 @@ test("产物输出目录：浏览回填经探针验证的目录并保存落盘�
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
-          return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, {}, {}), defaultOutputDir: "/default/output" };
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, {}, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings: writeSettingsFile(filePath, settings), filePath }),
         pickOutputDirectory: async () => {
@@ -438,7 +438,7 @@ test("历史配置（无 provider，DeepSeek 官方地址）在设置页中回�
     }));
     const probe = `
       import { Window } from 'happy-dom';
-      import { readSettingsFile, resolveEffectiveProviders, writeSettingsFile } from './electron/settings';
+      import { readSettingsFile, resolveEffectiveModelSettings, writeSettingsFile } from './electron/settings';
       const dom = new Window({ url: 'http://localhost' });
       Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
       const { act, createElement } = await import('react');
@@ -450,7 +450,7 @@ test("历史配置（无 provider，DeepSeek 官方地址）在设置页中回�
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
-          return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, dotenv, {}), defaultOutputDir: "/default/output" };
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, dotenv, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings: writeSettingsFile(filePath, settings), filePath }),
       };
@@ -500,14 +500,14 @@ test("历史配置（无 provider，DeepSeek 官方地址）在设置页中回�
   }
 });
 
-test("只改主题时保留 .env 的 provider，不固化回显值", async () => {
+test("API Key 默认掩码，可独立显隐，空值有占位，保存主题时保留环境来源", async () => {
   const dir = mkdtempSync(join(tmpdir(), "novel-settings-ui-dotenv-"));
   const filePath = join(dir, "settings.json");
   try {
-    writeFileSync(filePath, JSON.stringify({ agentModel: { apiKey: "sk-env" } }));
+    writeFileSync(filePath, JSON.stringify({ reviewModel: { apiKey: "review-file-key" } }));
     const probe = `
       import { Window } from 'happy-dom';
-      import { readSettingsFile, resolveEffectiveProviders, writeSettingsFile } from './electron/settings';
+      import { readSettingsFile, resolveEffectiveModelSettings, writeSettingsFile } from './electron/settings';
       const dom = new Window({ url: 'http://localhost' });
       Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
       const { act, createElement } = await import('react');
@@ -518,7 +518,7 @@ test("只改主题时保留 .env 的 provider，不固化回显值", async () =>
       dom.agent = {
         getSettings: async () => {
           const settings = readSettingsFile(filePath);
-          return { settings, filePath, effectiveProviders: resolveEffectiveProviders(settings, dotenv, {}), defaultOutputDir: "/default/output" };
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, dotenv, {}), defaultOutputDir: "/default/output" };
         },
         saveSettings: async (settings) => ({ settings: writeSettingsFile(filePath, settings), filePath }),
       };
@@ -534,14 +534,28 @@ test("只改主题时保留 .env 的 provider，不固化回显值", async () =>
         agentOptions: [...agentSelect.options].map((option) => option.value),
         urlPlaceholder: groups[0].querySelectorAll('input')[2].placeholder,
       };
+      const keys = [...dom.document.querySelectorAll('.settings-api-key input')];
+      const buttons = [...dom.document.querySelectorAll('.settings-api-key button')];
+      const defaults = keys.map(({ type, value, placeholder }) => ({ type, value, placeholder }));
+      const types = () => keys.map(({ type }) => type);
+      await act(async () => { buttons[0].click(); });
+      const revealed = { types: types(), action: buttons[0].getAttribute('aria-label') };
+      await act(async () => { buttons[0].click(); });
+      const hidden = types();
+      await act(async () => { buttons[1].click(); });
+      const reviewRevealed = types();
       // 切到外观分类改主题后保存
       const appearanceNav = [...dom.document.querySelectorAll('.settings-nav button')].find((b) => b.textContent.includes('外观'));
+      await act(async () => { appearanceNav.click(); });
+      const modelNav = [...dom.document.querySelectorAll('.settings-nav button')].find((b) => b.textContent.includes('模型设置'));
+      await act(async () => { modelNav.click(); });
+      const reopened = [...dom.document.querySelectorAll('.settings-api-key input')].map(({ type }) => type);
       await act(async () => { appearanceNav.click(); });
       await act(async () => { dom.document.querySelectorAll('.theme-options button')[2].click(); });
       await act(async () => { dom.document.querySelector('.settings-actions button.primary').click(); });
       await act(async () => root.unmount());
       await dom.happyDOM.close();
-      process.stdout.write(JSON.stringify({ shown }));
+      process.stdout.write(JSON.stringify({ shown, defaults, revealed, hidden, reviewRevealed, reopened, buttonCount: buttons.length }));
     `;
     const proc = Bun.spawn([process.execPath, "--eval", probe], {
       cwd: fileURLToPath(new URL("../..", import.meta.url)),
@@ -549,7 +563,7 @@ test("只改主题时保留 .env 的 provider，不固化回显值", async () =>
         ...process.env,
         SETTINGS_PROBE_FILE: filePath,
         SETTINGS_PROBE_DOTENV: JSON.stringify({
-          AGENT_MODEL_PROVIDER: "claude", AGENT_MODEL_BASE_URL: "https://api.anthropic.com/v1",
+          AGENT_MODEL_PROVIDER: "claude", AGENT_MODEL_BASE_URL: "https://api.anthropic.com/v1", AGENT_MODEL_API_KEY: "agent-env-key",
         }),
       },
       stdout: "pipe", stderr: "pipe",
@@ -566,11 +580,23 @@ test("只改主题时保留 .env 的 provider，不固化回显值", async () =>
         agentOptions: ["openai", "deepseek", "claude"],
         urlPlaceholder: "https://api.anthropic.com/v1",
       },
+      defaults: [
+        { type: "password", value: "agent-env-key", placeholder: "请输入 API Key" },
+        { type: "password", value: "", placeholder: "请输入 API Key" },
+        { type: "password", value: "review-file-key", placeholder: "请输入 API Key" },
+      ],
+      buttonCount: 2,
+      revealed: { types: ["text", "password", "password"], action: "隐藏 API Key（Agent 会话模型）" },
+      hidden: ["password", "password", "password"],
+      reviewRevealed: ["password", "password", "text"],
+      reopened: ["password", "password", "password"],
     });
     // 保存只落用户实际编辑的字段：provider 仍为空串，.env 的 claude 继续生效
     const saved = readSettingsFile(filePath);
     expect(saved.theme).toBe("dark");
     expect(saved.agentModel.provider).toBe("");
+    expect(saved.agentModel.apiKey).toBe("");
+    expect(saved.reviewModel.apiKey).toBe("review-file-key");
     const env = resolveModelEnv(saved, { AGENT_MODEL_PROVIDER: "claude", AGENT_MODEL_BASE_URL: "https://api.anthropic.com/v1" }, {});
     expect(env.AGENT_MODEL_PROVIDER).toBe("claude");
   } finally {
