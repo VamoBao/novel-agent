@@ -68,9 +68,19 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
       await chooseYear('2026');
       await chooseYear('2024');
       await act(async () => { finishOldQuery(); });
+      const leapDay = dom.document.querySelector('[data-date="2024-02-29"]');
+      await act(async () => { leapDay.focus(); });
+      const focusedDetail = dom.document.querySelector('.token-usage-date-detail')?.textContent;
+      const emptyDay = dom.document.querySelector('[data-date="2024-03-04"]');
+      await act(async () => {
+        emptyDay.dispatchEvent(new dom.PointerEvent('pointerover', { bubbles: true }));
+      });
       const usage = {
         noSave: dom.document.querySelector('.settings-actions') === null,
-        leapDay: dom.document.querySelector('[data-date="2024-02-29"]')?.getAttribute('aria-label'),
+        noWeekdayColumn: !dom.document.querySelector('.token-usage-weekday'),
+        leapDay: leapDay.getAttribute('aria-label'),
+        focusedDetail,
+        hoveredDetail: dom.document.querySelector('.token-usage-date-detail')?.textContent,
         zero: dom.document.querySelector('.token-usage-total strong')?.textContent,
       };
       await clickNav('模型设置');
@@ -102,7 +112,12 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
     expect(exit).toBe(0);
     expect(JSON.parse(stdout)).toEqual({
       nav: ["模型设置", "Token 用量", "写作偏好", "外观"],
-      usage: { noSave: true, leapDay: "2024-02-29 · 19 Token", zero: "0" },
+      usage: {
+        noSave: true, noWeekdayColumn: true, zero: "0",
+        leapDay: "2024-02-29 · 周四 · 19 Token",
+        focusedDetail: "2024-02-29 · 周四 · 19 Token",
+        hoveredDetail: "2024-03-04 · 周一 · 0 Token",
+      },
       draft: "临时模型名",
       // 默认分类：模型设置（Agent 会话模型 + 写作模型 + 校审模型三组）
       initial: {

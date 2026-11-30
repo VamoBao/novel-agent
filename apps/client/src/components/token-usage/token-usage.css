@@ -87,23 +87,20 @@
 
 .token-usage-calendar {
   display: grid;
-  grid-template-columns: 31px repeat(54, 11px);
+  grid-template-columns: repeat(54, 11px);
   grid-template-rows: 18px repeat(7, 11px);
   column-gap: 3px;
   row-gap: 4px;
   width: max-content;
 }
 
-.token-usage-month,
-.token-usage-weekday {
+.token-usage-month {
+  grid-row: 1;
   color: var(--fg-muted);
   font-size: var(--font-xs);
   white-space: nowrap;
   line-height: 1;
 }
-
-.token-usage-month { grid-row: 1; }
-.token-usage-weekday { grid-column: 1; }
 
 .token-usage-day,
 .token-usage-future,

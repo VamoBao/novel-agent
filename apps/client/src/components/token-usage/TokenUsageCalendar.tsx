@@ -2,7 +2,7 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import type { TokenUsageSnapshot } from "@novel/shared";
 import { formatCount } from "./token-usage-format";
 
-const weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"];
+const weekdayLabels = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const offsets: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 };
 
 type UsageDay = TokenUsageSnapshot["days"][number];
@@ -19,7 +19,7 @@ function buildCalendar(year: number, days: UsageDay[], today: string) {
   for (let index = padding; date.getUTCFullYear() === year; index++) {
     const key = date.toISOString().slice(0, 10);
     const row = index % 7 + 2;
-    const column = Math.floor(index / 7) + 2;
+    const column = Math.floor(index / 7) + 1;
     if (date.getUTCDate() === 1) months.push({ month: date.getUTCMonth() + 1, column });
     const data = byDate.get(key);
     const future = key > today && !data;
@@ -27,7 +27,8 @@ function buildCalendar(year: number, days: UsageDay[], today: string) {
     const level = value > 0 ? 1 + thresholds.filter((threshold) => value > threshold).length : 0;
     const label = formatCount(data?.totalTokens ?? null, data?.responses ?? 0);
     const partial = data && data.knownTotalTokens > 0 && data.knownTotalTokens < data.responses;
-    const description = `${key} · ${label}${label === "未上报" ? "" : " Token"}${partial ? "（部分上报）" : ""}`;
+    const weekday = weekdayLabels[date.getUTCDay()];
+    const description = `${key} · ${weekday} · ${label}${label === "未上报" ? "" : " Token"}${partial ? "（部分上报）" : ""}`;
     cells.push({ key, row, column, future, level, description, unknown: !!data && data.knownTotalTokens === 0 });
     date.setUTCDate(date.getUTCDate() + 1);
   }
@@ -57,9 +58,6 @@ export function TokenUsageCalendar({ year, days, today }: { year: number; days: 
         <div className="token-usage-calendar" role="group" aria-label={`${year} 年每日总 Token，用方向键选择日期`}>
           {months.map(({ month, column }) => (
             <span key={month} className="token-usage-month" style={{ gridColumn: column }} aria-hidden>{month}月</span>
-          ))}
-          {weekdayLabels.map((label, index) => (
-            <span key={label} className="token-usage-weekday" style={{ gridRow: index + 2 }} aria-hidden>周{label}</span>
           ))}
           {cells.map(({ key, row, column, future, level, description, unknown }, index) => {
             const style = { gridRow: row, gridColumn: column };
