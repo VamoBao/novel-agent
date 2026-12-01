@@ -97,6 +97,121 @@
 - NovelState 内存接口保留；主流程已由 workflow_steps 重建状态并恢复，不再依赖内存常驻。更细的子 Agent 内部现场恢复留待后续设计
 - 未来写作工作流：按章节概述生成正文并经 `document_id` 关联（documents 表落地后补外键）
 
+### 流程审核登记（2026-11-30，只登记、暂不修复）
+
+- **背景**：用户要求通读代码审核小说 Agent 流程的重大缺陷与可优化流程，口径为「先不管小 bug、正文生成流程尚无稳定方案可先忽略」；结论按用户指示登记于此，**暂不开始代码修复**。
+- **范围**：新建小说 `create`、单幕章节规划 `plan-chapters`、大纲重新生成 `regen-outline`、角色润色 `polish-character` 四条可恢复流程及其恢复基础设施（`agents/workflow-context.ts`、`agents/workflow-runner.ts`、`agents/react.ts`、`state/workflow-instance-store.ts`），以及直接影响流程的客户端触点（恢复入口、停止语义、确认后的可编辑性、大纲重生成弹窗）。正文生成（`write-chapter`、联合审校、段落补丁）不在本次范围。
+- **验证口径**：标「已复现」的两项（缺陷 3a、缺陷 5）用仓库外脚本沿真实代码路径跑通；其余为代码路径阅读结论——**未在 Electron 中实跑，也未用真实模型验证触发概率**。审核基线为 `3b2fe9a`；2026-12-01 提交前按 `857abf1` 之后的 `master`（`1d35f0b`）逐项复核并刷新了行号，其中缺陷 1b 已被该提交解决。agent 侧路径相对 `apps/agent/src/`，客户端路径相对 `apps/client/src/`。
+- **编号与状态**：「缺陷 N」「优化 N」只在本小节内唯一，引用时带「流程审核登记」前缀。除注明已解决者外全部未开始；「完成判断条件」是审核给出的建议口径，开工前仍按需求指南确认任务包。
+- **总体判断**：主干是扎实的——分层恢复、确定性入库与阶段推进同事务、确认即接纳。问题集中在三处：设定层写一次即冻结、以自由文本名字做关联键、全链路没有增量修订。
+
+#### 缺陷（按影响排序）
+
+- [ ] 缺陷 1a：世界观加确认门，并提供事后编辑入口｜状态：未开始｜业务目的：世界观被下游全程引用之前，用户能看到并能否决，发现错误后能更正｜涉及模块：`workflows/agents/worldview-agent`、`workflows/create-novel.ts`、`state/worldview-store.ts`、`query.ts`、客户端 `ReadOnlyProfiles`
+  - 现状：世界观 Agent 的 `submit_worldview` 被调用即记录为结果，没有用户确认（`workflows/agents/worldview-agent/index.ts:59-62`）；随后 `persist` 阶段直接入库，`present` 展示发生在入库之后（`workflows/create-novel.ts:186-193`）。事后没有任何修改途径：`saveWorldview` 全仓唯一调用点是 `workflows/create-novel.ts:187`，`query.ts` 没有世界观命令，客户端 `components/library/ReadOnlyProfiles.tsx:52-67` 只读。
+  - 后果：世界观（尤其禁忌 taboos）是大纲、章节规划与正文全程遵循的硬约束，模型整理出错即成为不可更正的设定；也与根 ARCHITECTURE「确认后 upsert 入库」的表述不一致。
+  - 建议方向：`persist` 前增加携带 worldview 视图的 `askConfirm`（拒绝 → 反馈 → 重新整理）；增加 `update-worldview` 查询命令与客户端编辑入口（store 已是 upsert）。修改世界观后对下游的失效规则与「优化 2」一并设计。
+  - 完成判断条件：世界观入库前必经用户确认，拒绝后可按反馈重新整理；已入库小说可在客户端查看并修改世界观，修改后的值进入大纲重生成、章节规划与正文生成的上下文。
+- [x] 缺陷 1b：核心冲突加确认门；类型 / 视角 / 受众 / 核心冲突可查看、可编辑｜状态：已由 `857abf1` 解决（2026-12-01 复核）
+  - 审核时的现状（基线 `3b2fe9a`）：核心冲突经 `generateObject` 归一化后由阶段 `commit` 直接保存，没有确认门，与根 DECISIONS 2026-09-15 的记载不一致；类型、叙事视角、受众、核心冲突四项在客户端零展示、零编辑，详情查询也没有回传 `narrativePov`——第一题选错类型后既改不了也看不见，而重生成大纲读取的正是这几项。
+  - 现状（`857abf1`）：新建会话把类型、视角、受众与补充说明合并为 `novel-basics` 卡片确认，可逐项重选后再确认（`workflows/create-novel.ts:265-304`）；核心冲突归一化后经 `conflict` 视图确认，拒绝则重新描述（同文件 208-225 行）；`query.ts:161` 已回传 `narrativePov`；书库「小说信息」可查看并编辑四项（客户端 `components/library/NovelInfo.tsx`，经 `set-novel-creation-params` 部分更新）。
+  - 遗留：在书库修改创作条件后，既有大纲、已规划的章节与已写正文不受影响也没有提示；此后发起的章节规划（叙事视角）与大纲重生成（四项）会读取新值，新旧内容之间没有一致性检查——归入「优化 2」。
+- [ ] 缺陷 1c：自动建卡加批量过目，未绑定章节前允许删除或修正｜状态：未开始｜业务目的：模型代写的角色卡不应未经审阅就成为不可改的永久设定｜涉及模块：`workflows/agents/auto-character-agent`、`state/character-store.ts`、`query.ts`、客户端角色预览
+  - 现状：大纲确认门与章节规划确认门展示的只是「名字 + 一句话定位」（大纲侧 `newCharacters`，章节侧由逐章登场清单派生）；`autoCreateCharacters` 把模型补齐的完整卡经 `characterStore.addCharacter` 直接入库（`workflows/agents/auto-character-agent/index.ts:116-138`，入库在 131 行），即成为「只增不改」的固定基准。全仓没有删除或修改角色的路径：`query.ts` 只有 `add-character`，`update-character` 显式拒绝，`DELETE FROM characters` 只出现在删除整本小说的级联里（`state/novel-store.ts:143`）。
+  - 后果：一次大纲通常引入多名新角色，渴望 / 恐惧 / 背景 / 结局方向全部由模型代写；任何一张写歪都是永久设定，并被 `list_characters`、章节规划登场名单与正文角色参考持续引用。角色迁移表达的是剧情中的变化且需要绑定章节，不能用来更正基准。
+  - 建议方向：自动建卡完成后增加一道批量过目（逐卡确认 / 修改 / 合并到已有角色 / 删除）；或至少对尚未被任何章节点 `character_ids` 绑定、且无迁移记录的角色开放删除与基准修正。
+  - 完成判断条件：自动入库的角色卡在进入下游前被用户过目，或存在可用的删除 / 修正路径；删除不留下悬空的章节点绑定、伏笔服务角色与迁移记录（或明确拒绝并提示）。
+- [ ] 缺陷 2a：大纲确认视图展示每幕关键情节点｜状态：未开始｜业务目的：情节点是章节规划的主要输入，用户不应在没看到它的情况下确认大纲｜涉及模块：`workflows/agents/outline-agent`、`workflows/regen-outline.ts`、`ui/cli-channel.ts`、客户端 `ViewCard`
+  - 现状：`save_outline` 的确认视图用 `detail: "confirm"`（`workflows/agents/outline-agent/index.ts:195-198`）；客户端 `components/ViewCard.tsx:102` 只在 `detail === "full"` 时渲染 `keyPlotPoints`，CLI 的 `formatOutlineForConfirm` 同样不输出。新建流程要等确认完成、`createOutline` 返回之后才以 full 视图展示（`workflows/create-novel.ts:443`，此时接纳凭据已落库）；大纲重新生成流程确认后直接换版入库，没有 full 展示（`workflows/regen-outline.ts:128-184`）。
+  - 后果：用户是在没有看到情节点的情况下确认了大纲；想改情节点只能在入库后到结构树里看，而结构树里改不了（见缺陷 4a）。
+  - 建议方向：确认视图携带情节点（客户端 confirm 分支渲染 `keyPlotPoints`，CLI 文本同步），或在确认前先 `present` full 视图。
+  - 完成判断条件：新建与重生成两条流程的大纲确认门都能看到每幕情节点；确认视图与提问保持原子绑定。
+- [ ] 缺陷 2b：幕数 / 部数在看到初稿后仍可调整｜状态：未开始｜业务目的：结构不满意时不必确认一份不想要的大纲｜涉及模块：`workflows/create-novel.ts`、`workflows/regen-outline.ts`、`workflows/agents/outline-agent`
+  - 现状：`size` 阶段在生成前提问并缓存（`workflows/create-novel.ts:420-429`、`workflows/regen-outline.ts:131-140`），`saveOutlineInputSchemaFor` 强校验恰好 N 部 M 幕（`workflows/agents/outline-agent/index.ts:101-106`）。用户看过初稿后说「太多了，压成 3 幕」，模型受 schema 约束无法执行；阶段结果已缓存，恢复也不会重问。
+  - 建议方向：确认门的反馈阶段允许改变结构（识别到数量变化意图时以 `restart` 重入 `size` 阶段），或提供「换幕数 / 部数重新生成」入口。
+  - 完成判断条件：在大纲确认循环内可以改变幕数 / 部数并重新生成；重入 `size` 阶段后旧提案作废，恢复不产生重复建树。
+- [ ] 缺陷 3a：幕名 / 章名唯一性改为 schema 硬校验，数据类校验失败直接告知用户【已复现】｜状态：未开始｜业务目的：一份能通过确认门的大纲不应让后续章节规划无解｜涉及模块：`workflows/agents/outline-agent`、`workflows/agents/chapter-agent`、shared `outline.ts` / `chapter.ts`
+  - 现状：`saveOutlineInputSchemaFor`（`workflows/agents/outline-agent/index.ts:77-107`）校验部 / 幕数量、三组清单的内部去重与伏笔引用的幕顺序，但不校验幕名唯一；幕名全书唯一只靠 system prompt（同文件 26 行）。伏笔引用了重名幕时 `actOrderIndex`（70-74 行）返回 undefined 才会被拒绝，没有被伏笔引用的重名幕可以通过。
+  - 复现结果：两部各含「第一幕 / 第二幕」的大纲（2 部 4 幕、无伏笔）通过 `save_outline` 入参校验；入库后对「第一幕」「第二幕」任一幕做章节规划，`validateChapterForeshadowPlan` 在入口处即返回「全书大纲中的目标幕必须真实且名字唯一，无法验证歧义引用」（`workflows/agents/chapter-agent/index.ts:119-120`），与规划内容无关。只有一处重名时，未重名的幕不受影响。
+  - 后果：该错误经 `save_chapters` 的工具返回值交回模型（`workflows/agents/chapter-agent/index.ts:270-271`），模型无法通过修改规划修复，重试到步数耗尽后以 `ReactTerminalError`「章节 Agent 未能在 N 步内完成规划」失败。用户看到的错误与真实原因无关，重试必然再失败，唯一出路是整本重新生成大纲。多部大纲时这种命名并不违反 schema，是否常见取决于模型——未用真实模型验证。
+  - 同类隐患：同一幕内章名唯一同样只靠 prompt（`workflows/agents/chapter-agent/index.ts:29`），`chapterPlanSchema` 与 `saveChaptersInputSchema` 都不校验；章名是伏笔登场 / 回收绑定与正文文件路径的匹配键，重名章未被伏笔引用时可以入库。
+  - 建议方向：两个入参 schema 各增加名称唯一 refine（硬拒绝，模型可自行改名重试）；`validateChapterForeshadowPlan` 中针对库内数据、模型无法修复的错误改为直接抛可读错误给用户。
+  - 完成判断条件：重名幕 / 重名章无法通过各自的入参校验；存量含重名幕的库在章节规划入口得到指向真实原因的可读错误，而不是模型步数耗尽。
+  - 复现步骤：临时环境直接调用 `saveOutlineInputSchemaFor(4, 2).safeParse(outline)` 与 `validateChapterForeshadowPlan(plan, input, { unboundForeshadows: [], recoverableForeshadows: [] })`，`input.fullOutline` 按入库后的幕 ID 组装；不需要模型调用。审核时的脚本在仓库外 `/tmp/novel-agent-audit/verify-dup-acts.ts`（临时目录，可能已不存在）。
+- [ ] 缺陷 3b：登场名单的名字匹配增加近似确认，避免错字自动建出重复角色｜状态：未开始｜业务目的：已有角色名字写错一个字不应产生一张新的永久角色卡｜涉及模块：`workflows/agents/chapter-agent`、`workflows/agents/auto-character-agent`、`workflows/plan-act-chapters.ts`、客户端 `ViewCard`
+  - 现状：章节规划的「本次规划新增角色」由逐章登场名单对角色库做 trim 全等 diff 派生（`workflows/agents/chapter-agent/index.ts:274-277` → `filterNewCharacters`），确认后经 `autoCreateCharacters` 入库（`workflows/plan-act-chapters.ts:257-295`）。已有角色的名字写错即被当作新角色：模型据一句 role 补齐整卡，入库后成为不可改、不可删的基准（见缺陷 1c）。
+  - 后果：用户只能在确认视图的「本次规划新增角色」里靠肉眼发现错字，拒绝一次即整份规划重新生成。
+  - 建议方向：对未匹配的名字做近似匹配（编辑距离 / 去掉称谓后缀），命中已有角色时在确认视图标出「未匹配：X（最接近：Y）」并由用户选择归并或确认新建；或在入库前要求模型用 `list_characters` 的真名复核。
+  - 完成判断条件：错字的已有角色名不会静默产生新角色卡；用户在确认门即可完成归并或确认新建。
+- [ ] 缺陷 3c：新建流程中同名角色不得静默复用旧行｜状态：未开始｜业务目的：用户确认的角色卡与实际入库的内容必须一致｜涉及模块：`workflows/create-novel.ts`、`state/character-store.ts`
+  - 现状：角色 `persist` 阶段按姓名 trim 全等查找库内已有角色，命中则保留旧行、不写新卡，却把用户刚确认的新卡作为交付值返回并放进后续大纲参数（`workflows/create-novel.ts:356-361`：`saved = existing ?? addCharacter(...)`，返回 `{ character, id: saved.id }`，其中 `character` 是新卡）。`characters` 表对 `(novel_id, name)` 没有唯一约束。
+  - 后果：大纲 Agent 的 `list_characters` 返回旧卡，而 prompt 里的 `characters` 是新卡；恢复时名单由交付值重建，两者继续分叉。这个分支的用意是恢复时幂等，但把「恢复同一张卡」与「另一张同名卡」混为一谈。
+  - 建议方向：恢复幂等改由 `runChild` 对已完成子实例的直接交付来保证，同名的新卡应拒绝保存并提示改名或选择沿用已有角色。
+  - 完成判断条件：同名角色不会出现「确认内容 ≠ 入库内容」；恢复路径仍不重复提问已确认的角色。
+- [ ] 缺陷 4a：大纲节点、章节节点与章节规划的修订流｜状态：未开始｜业务目的：改一个章名、一处概述不应迫使整本重生成大纲｜涉及模块：`state/outline-store.ts`、`query.ts`、`workflows/plan-act-chapters.ts`、客户端 `OutlineNodeCard` / `PreviewPane`
+  - 现状：部 / 幕节点与章节点在客户端全部只读（`components/OutlineNodeCard.tsx:100-121`），agent 侧 `updateOutlineNode` 除登场角色绑定（`state/outline-store.ts:419`）外没有调用方，`query.ts` 没有节点编辑命令。一幕的章节规划确认后即锁定：`workflows/plan-act-chapters.ts:162-168` 拒绝再次规划，客户端对已有章节的幕隐藏入口（`components/OutlineNodeCard.tsx:27-28`）。地点同样只读。与本节既有的「章节规划修订流」待办是同一问题。
+  - 建议方向：分三层——① 节点内容就地编辑（改名、概述、情节点），写入前校验名称唯一并同步伏笔引用；② 幕级「重新规划章节」，把该幕旧章降级归档（复用大纲换版的 `is_current_version` 机制）后重走 `plan-chapters`，旧章正文与伏笔绑定的去向需明确；③ 单章修订（改名 / 改概述 / 调整登场角色）。
+  - 完成判断条件：不重新生成整本大纲即可修改幕 / 章节点内容，并可对已规划的幕重新规划；归档章节的正文与伏笔绑定有明确去向并告知用户；修订后该幕已有的未完成 `plan-chapters` 根不被静默悬挂。
+- [ ] 缺陷 4b：大纲重生成的警告如实说明已写正文的去向｜状态：未开始｜业务目的：用户在换版前应知道已写正文会从界面消失｜涉及模块：`workflows/regen-outline.ts`、`state/outline-store.ts`、`query.ts`、客户端 `OutlineRegenDialog` / `PreviewPane`
+  - 现状：换版只把 `outlines` 行降级归档（`state/outline-store.ts:297-312`），`documents` 行与正文文件保留并仍指向归档章节点；但 `query.ts:121-122` 只返回当前版本节点，正文按章节点 ID 匹配（`components/PreviewPane.tsx:499`），归档章的正文在界面上不可达，也没有历史版本查看 / 回切（本节既有待办）。弹窗只说明「已生成的章节数据将随旧大纲一并清空（…归档为历史版本，库中保留）；世界观与角色不受影响」（`components/OutlineRegenDialog.tsx:39-42`），没有提到正文；agent 侧前置校验只检查小说、世界观与角色（`workflows/regen-outline.ts:107-121`），不检查是否已有正文。旧伏笔行与旧章节的角色迁移同样留在旧版本上。
+  - 后果：写了若干章之后点「重新生成大纲」，全部已写正文从界面消失，事前没有任何提示。
+  - 建议方向：弹窗列出受影响的章节数与正文数量，并明确「正文将从界面不可见（文件仍在输出目录）」；有正文时要求二次确认，或提供可回切的历史版本；与「历史版本浏览 / 切换 UI」待办一并推进。
+  - 完成判断条件：重生成前用户能看到将受影响的已写正文数量与后果；存在历史版本的查看与回切路径，或明确记录为暂不提供并在弹窗中如实说明。
+- [ ] 缺陷 5：润色每次点击应为新请求，或校验表单后再复用未完成根【已复现】｜状态：未开始｜业务目的：用户改了表单再点润色，得到的必须是基于当前表单的结果｜涉及模块：`workflows/agents/character-polish-agent`、`agents/workflow-runner.ts`、`state/db.ts`、客户端 `CharacterEditForm`
+  - 现状：`polishCharacter` 的注释写明「每次点击都新建根」（`workflows/agents/character-polish-agent/index.ts:67-73`），但它把 `targetId` 设为 `characterId ?? null`（97-99 行）后交给 `runWorkflow`；`runWorkflow` 在未传 `resumeRunId` 时一律先按「小说 + kind + 目标」查找未完成根并接续（`agents/workflow-runner.ts:91-99`），唯一索引 `idx_workflow_instances_root_target` 也只保证同目标至多一个未完成根（`state/db.ts:88-90`）。接续时 `validate_form` 阶段结果里缓存的 `seedForm` 被直接复用（`workflows/agents/character-polish-agent/index.ts:119`）。
+  - 复现结果：第一次以表单 A 点击润色、在模型调用前停止（等价于 Electron 关闭 stdin），根保持 pending；第二次以表单 B 点击，`onRun` 回报同一个 runId，根上 `validate_form.seedForm` 与 `polish` 阶段的 `input.form` 仍是 A。把根标成 `failure` 后再点，结果相同。
+  - 后果：用户停止或失败后修改了表单再点润色，得到的是旧表单的润色结果，并按该 runId 回填进当前表单。新建角色表单的 `characterId` 为空、`targetId` 为 null，同小说所有新建角色表单共用一个槽位——可能用角色 A 的旧表单润色结果覆盖角色 B 的新表单。
+  - 建议方向：润色属于单次表单请求，不应参与「同目标未完成根」的接续——点击时总是新建根（`runWorkflow` 增加「不接续」选项，或润色走独立入口），恢复列表里的润色根只在客户端仍持有对应表单时可续；或至少把种子表单的指纹纳入复用条件，指纹不同即作废旧根。
+  - 完成判断条件：连续两次以不同表单点击润色得到两个不同的根，各自结果基于各自的表单；恢复入口不会把 A 表单的结果回填到 B 表单。
+  - 复现步骤：临时库建小说与世界观；自定义 `FakeChannel` 在收到含「润色中」的通知时调用 `cancellation.cancel()`（发生在 `generateObject` 之前，无网络调用）；连续两次调用 `polishCharacter` 传入不同表单，比较两次 `onRun` 的 runId 与根行的 `result.validate_form.seedForm`。审核时的脚本在仓库外 `/tmp/novel-agent-audit/verify-polish.ts`（临时目录，可能已不存在）。
+- [ ] 缺陷 6：中途退出的「未命名小说」有标识、可清理，并提供放弃运行｜状态：未开始｜业务目的：试一下就退出的新建流程不应在书库里持续累积垃圾，确定性失败的运行不应永久挂在恢复列表｜涉及模块：`workflows/create-novel.ts`、`query.ts`、客户端 `NovelSwitcher` / `LibraryPage` / `App`
+  - 现状：`createNovel` 在第一条提问之前就创建 novels 行（`workflows/create-novel.ts:99`），任何一次中途退出都会在书库留下一条记录。名称为空时客户端显示「未命名小说」（`components/library/NovelSwitcher.tsx:162`、`components/library/LibraryPage.tsx:120`），没有「未完成」标识，唯一的线索是选中后的「继续上次创作」卡片（`App.tsx:580-621`）；`pendingRuns` 只在浏览页读取，书库整页看不到哪本小说有未完成运行。
+  - 关联：「没有放弃运行入口」已在「已知 Bug」登记为后续需求——确定性失败的根（幕已被大纲换版归档，`workflows/plan-act-chapters.ts:155`；新建任务的树已被其他流程写入等）永久留在恢复列表。它与本条的半成品小说叠加，是用户最先撞到的墙。
+  - 建议方向：列表项标注「未完成」并显示所处阶段；对尚未到达大纲阶段的 `create` 运行提供超时清理或「放弃并删除」；novels 行的创建可推迟到首个有效回答之后（需同步调整根实例引用 novels 外键的建行时序）；新增「放弃运行」动作，放弃时一并判断该小说是否已无任何有效进展。
+  - 完成判断条件：书库列表能区分未完成与已完成的小说；放弃一条未到达大纲的新建运行后不残留无主 novels 行；放弃任意根运行后它从恢复列表消失且不影响其他小说数据。
+- [ ] 缺陷 7：恢复入口按运行类型进入对应页面并显示阶段｜状态：未开始｜业务目的：用户能看出自己在继续哪一条流程、到了哪一步｜涉及模块：客户端 `App.tsx`、`CreationFlow`、`ChapterPlanFlow`、`OutlineRegenFlow`
+  - 现状：恢复卡片对 `create` / `plan-chapters` / `regen-outline` 三类一律 `setResumeRunId(run.id)`（`App.tsx:608`），而 `App.tsx:439-450` 在 `resumeRunId` 存在时只渲染 `CreationFlow`（标题「继续创作流程」）。agent 侧 `workflows/resume-workflow.ts` 按根类型分发本身是正确的。章节规划恢复时 agent 发出 `stage: "chapter"`，`CreationFlow` 退化为单步侧栏，但没有 `ChapterPlanFlow` 的本幕资料栏；大纲重生成恢复时侧栏显示的是新建小说的阶段列表。卡片不显示运行所处阶段，而 `pendingRuns` 摘要里已有 `stage`。
+  - 建议方向：卡片按 `run.kind` 路由到 `CreationFlow` / `ChapterPlanFlow` / `OutlineRegenFlow`，并展示阶段。
+  - 完成判断条件：三类未完成运行各自在对应页面恢复，页面头部显示类型与所处阶段。
+- [ ] 缺陷 8：主角判定不再是无出口的必填循环｜状态：未开始｜业务目的：任何措辞下用户都能结束角色阶段｜涉及模块：`workflows/create-novel.ts`
+  - 现状：`hasProtagonist` 用 `narrativeRole.includes("主角")` 判断（`workflows/create-novel.ts:377`），`narrativeRole` 是模型照存用户原词的自由文本：「主人公」「女主」「反派」判否，「主角的师父」判是。判否时进入不带 `optional` 的必填提问（384-386 行），没有结束分支；正常分支才有「直接回车结束」（387-392 行）。恢复时角色阶段结果尚未提交，会原样重进该循环。
+  - 后果：首位角色的叙事定位不含「主角」二字的用户无法结束角色阶段，只能中断并放弃整本。
+  - 建议方向：改为可选提问并允许用户确认「就此结束」；主角判定改用受控枚举，或由用户在整卡确认时指定，而不是子串匹配。
+  - 完成判断条件：任意叙事定位措辞下用户都可以结束角色阶段；缺少主角时给出警告而不是强制循环（或由用户确认是否强制）。
+
+#### 流程优化（可与上述缺陷合并推进）
+
+- [ ] 优化 1：确认门支持就地修改或结构化补丁｜状态：未开始｜业务目的：小改动不需要模型整体重生成｜涉及模块：`ui/channel.ts`、shared `protocol.ts`、大纲与章节两个 Agent、客户端 `ViewCard`
+  - 现状：`UiChannel` 的确认只有「确认 / 文本反馈」两种应答；任何修改意见都由模型重新生成整份产物（`save_outline`、`save_chapters` 均为全量入参）再整体确认。改一处会连带重写其他部分，每次往返都是一次完整生成。
+  - 建议方向：确认视图可就地编辑后回传，或给模型一个结构化 patch 工具（只改命中的部 / 幕 / 章 / 清单项）。与缺陷 2a、2b 同属「把确认门做成真正的评审」。
+  - 完成判断条件：对大纲或章节规划的小改动不需要模型整体重生成，未改动部分逐字保持。
+- [ ] 优化 2：分层修订的失效规则｜状态：未开始｜业务目的：设定被修改后，界面能指出受影响的范围并给出下一步｜涉及模块：缺陷 1a / 1c 的编辑入口、缺陷 4a 的修订流、书库「小说信息」（`857abf1`）
+  - 现状：缺陷 4a 是「完全没有修订路径」；本条指修订的规则设计——设定层（创作条件、世界观、角色基准）在尚未规划章节前应当可改，改动后使下游阶段失效并明确告知；已规划章节后则需要显式的失效与重建流程。创作条件已可在书库编辑（`857abf1`），但修改后既有大纲、已规划的章节与已写正文不受影响也没有提示；此后发起的章节规划（`workflows/plan-act-chapters.ts:180` 读取叙事视角）与大纲重生成（`workflows/regen-outline.ts:147-150` 读取四项）会直接使用新值，新旧内容之间没有一致性检查。
+  - 建议方向：以大纲版本为界——未规划任何章节时，设定修改只使大纲失效（提示重新生成）；已有章节规划后，设定修改提示影响范围并要求确认。
+  - 完成判断条件：任一设定被修改后，界面指出受影响的大纲 / 章节 / 正文范围，并给出下一步操作。
+  - 附带：根 DECISIONS 2026-10-15 仍记载叙事视角「不做事后编辑入口」，与 `857abf1` 的实现不一致，开工时一并补决策记录。
+- [ ] 优化 3：用稳定标识替代名字匹配｜状态：未开始｜业务目的：从根上消除缺陷 3 一类问题｜涉及模块：shared `outline.ts` / `chapter.ts` / `foreshadow.ts`、大纲与章节两个 Agent、`workflows/foreshadow-intake.ts`、`workflows/agents/chapter-agent/chapter-cast-intake.ts`
+  - 说明：缺陷 3a / 3b / 3c 是名字作关联键的三个具体后果，本条是系统性方案——生成阶段由模型给角色、幕、章分配短键，清单与绑定指令一律引用短键，名字只在最终展示时出现，入库时由代码解析为 ID。改动面覆盖四个 schema、两个 Agent 的 prompt 与校验、伏笔与登场角色两个入库模块；在落地之前先做缺陷 3 的硬校验。
+  - 完成判断条件：清单与绑定指令不再以名字作为匹配键；缺陷 3 的三类场景在新方案下不可触发。
+- 优化 4：自动建卡后的批量过目——与缺陷 1c 同一项，不重复登记。
+- [ ] 优化 5：章节规划拆分载荷，并补齐规划上下文｜状态：未开始｜业务目的：降低章节规划因校验退回而空转的概率，让章节概述有禁忌与角色内核可依｜涉及模块：`workflows/agents/chapter-agent`、`workflows/plan-act-chapters.ts`
+  - 现状：`save_chapters` 一次调用要返回章节规划（含逐章登场名单）、新伏笔及其多幕回收计划、登场绑定、回收绑定、新增地点五组数据，`validateChapterForeshadowPlan` 对其中多类交叉引用做强校验，任何一条不满足都整份退回模型重试（`workflows/agents/chapter-agent/index.ts:92-207`），步数预算为 12（同文件 358 行）。规划上下文只有书名、主题、视角、部幕梗概与情节点、全书大纲、角色名与叙事定位；世界观与禁忌不进章节规划的 prompt（只用于自动建角），回传的伏笔清单只有表面行为与隐藏真相（同文件 323-355 行，不含注意度）。
+  - 建议方向：规划本体与伏笔绑定分两步提交（或伏笔绑定改为确定性匹配加少量选择）；校验失败区分「模型可修」与「数据不可满足」，后者直接告知用户；prompt 补充禁忌与角色内核摘要，伏笔清单带上注意度。
+  - 完成判断条件：章节规划一次会话中因校验退回导致的模型重试次数可观测且下降；章节概述不与世界观禁忌冲突（以真实模型抽样验收）。
+- 优化 6：运行生命周期的其余项——与缺陷 5 / 6 / 7 合并推进：恢复列表显示阶段（缺陷 7）、放弃运行与未到达大纲的新建运行清理（缺陷 6）、润色总是新根或校验表单指纹（缺陷 5）。
+- [ ] 优化 7：设定回写｜状态：未开始｜业务目的：大纲与章节规划中定下的非角色、非地点设定有处可查，并进入后续规划的上下文｜涉及模块：shared `worldview.ts`、大纲与章节两个 Agent、`query.ts`、客户端结构树
+  - 现状：大纲与章节规划产生的新设定里，只有新角色与新地点会入库；势力、物品、功法规则、历史事件等没有归宿。世界观本身只有地理位置、架空属性、现实映射、禁忌四项（shared `worldviewSchema`），且写一次即冻结（缺陷 1a）。后续幕的章节规划只能通过全书大纲的概述文字间接了解前面定下的设定。
+  - 建议方向：新增「设定集」一类可增补的资料，或把世界观扩展为可追加的条目；大纲与章节规划的确认门连带一份「新增设定」清单，随确认入库并进入后续规划的上下文。与缺陷 1a 的编辑入口一并设计。
+  - 完成判断条件：大纲 / 章节规划中出现的非角色、非地点设定有结构化的存放位置，并进入后续章节规划的上下文。
+- [ ] 优化 8：确认产品的规模假设｜状态：未开始（待用户定方向）｜业务目的：在投入结构性调整前，先确认目标是中短篇还是长篇｜涉及模块：shared `outline.ts` / `chapter.ts`、章节规划上下文
+  - 现状：幕数 3~20（默认 5）、每幕 1~12 章（提示通常 3~8）、每章默认 2000~3000 字——默认 5 幕时一本约 3 万~12 万字（按每幕 5 章、每章 2500 字估算约 6 万字）。两级大纲一次成稿、章节规划每步全量 JSON、`fullOutline` 随规划进度线性增长（`workflows/plan-act-chapters.ts:57-71`）的做法，在 20 幕 × 12 章的上限会同时遇到上下文长度与单次结构化输出可靠性的问题。
+  - 待确认：产品目标是中短篇还是长篇网文。若为长篇，需要三级结构（部 → 卷 / 幕 → 章）与按部滚动规划，属于结构性调整，应先定方向再排期。
+
+#### 次要观察（未列入正式结论，备查）
+
+- 大纲重生成的根阶段指针停在 `load_context`：`runRegen` 在该阶段之后直接 `runChild`，没有包进 `outline` 阶段（`workflows/regen-outline.ts:107-128`），大纲子实例挂在 `load_context` 下。接续能找到子实例（每次都落在同一阶段下），只是恢复摘要里的阶段失真；当前客户端不显示阶段，暂无用户可见影响。做缺陷 7（显示阶段）时需一并处理。
+- ReAct 续跑指纹只比对首条 user 消息（`agents/workflow-context.ts:344-355`），不含 system prompt 与工具 schema：安装包升级改变了 prompt 或工具入参后接续旧对话，可能带着旧的工具调用继续。目前没有用户可见故障的证据，登记备查。
+
 
 ## 流程复盘记录
 
