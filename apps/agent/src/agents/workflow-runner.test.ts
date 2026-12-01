@@ -183,6 +183,47 @@ describe("根调度器", () => {
     }
   });
 
+  test("reusePending: false 时不接续未完成根，每次都是新根", async () => {
+    const { store, novelId, channel } = fixture();
+    await runWorkflow(
+      { store, novelId, kind: "polish-character", channel, reusePending: false },
+      async () => {
+        throw new Error("模拟中断");
+      },
+    ).catch(() => undefined);
+    const [failed] = store.listPendingRoots(novelId);
+    expect(failed!.status).toBe("failure");
+
+    const second = await runWorkflow(
+      { store, novelId, kind: "polish-character", channel, reusePending: false },
+      async () => ({}),
+    );
+    const third = await runWorkflow(
+      { store, novelId, kind: "polish-character", channel, reusePending: false },
+      async () => ({}),
+    );
+    // 旧根不被接续：既有 pending/failure 根保持原状态，新请求各自建根
+    expect(second.runId).not.toBe(failed!.id);
+    expect(second.resumed).toBe(false);
+    expect(third.runId).not.toBe(second.runId);
+    expect(store.require(failed!.id).status).toBe("failure");
+    expect(store.require(failed!.id).attempt).toBe(1);
+  });
+
+  test("reusePending 缺省仍按同目标接续未完成根", async () => {
+    const { store, novelId, channel } = fixture();
+    await runWorkflow({ store, novelId, kind: "create", channel }, async (context) => {
+      await context.runStage("type", {}, async () => "玄幻");
+      throw new Error("模拟中断");
+    }).catch(() => {});
+
+    const interrupted = store.listPendingRoots(novelId)[0]!;
+    const resumed = await runWorkflow({ store, novelId, kind: "create", channel }, async () => ({}));
+    expect(resumed.resumed).toBe(true);
+    expect(resumed.runId).toBe(interrupted.id);
+    expect(store.require(interrupted.id).status).toBe("complete");
+  });
+
   test("恢复记录与小说/目标不匹配时拒绝", async () => {
     const { store, novelId, channel } = fixture();
     await runWorkflow({ store, novelId, kind: "plan-chapters", channel, targetId: "act1" }, async () => {

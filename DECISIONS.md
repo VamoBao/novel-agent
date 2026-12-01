@@ -1,3 +1,11 @@
+## 2026-12-01 角色润色不复用未完成根（runWorkflow 增 reusePending）
+
+- **背景**：`runWorkflow` 在未传 `resumeRunId` 时一律先按「kind + 小说 + 目标」接续未完成根，润色的目标是 `characterId ?? null`。于是用户停止或失败后改了表单再点润色，会接上旧根并复用 `validate_form` 已提交的 `seedForm`，拿回旧表单的润色结果；新建角色（`characterId` 为空）时同小说所有新建表单共用一个槽位，可能用角色 A 的结果覆盖角色 B 的表单。
+- **备选方案**：①把种子表单指纹并入润色的 `targetId`，靠唯一索引自然区分（无需迁移，但根 `input` 被各阶段覆写会丢 `characterId`，恢复只能靠 `targetId` 兜底，指纹会污染这层语义）；②复用同一根、按指纹 `restart` 重跑（重复根为零，但与缺陷登记的验收「两次不同表单得到两个不同的根」冲突）；③**采用**：`runWorkflow` 增 `reusePending?: boolean`（默认 `true` 保持既有隐式接续语义），润色传 `false`；schema 升 28 把润色排除在「同目标至多一个未完成根」之外。
+- **为什么不加「不接续」开关就够**：唯一索引 `idx_workflow_instances_root_target` 会让第二个未完成润色根直接插入失败，必须同时放宽索引谓词（`AND kind != 'polish-character'`）。27→28 段先 DROP 再按基线 DDL 重建，语义只放宽不收紧，旧记录保留。
+- **代价**：中断的润色根会留在恢复列表里累积，且每条各自绑定 runId（客户端 `polishRunRef` 只应用匹配结果，不会串表单）。批量清理随「放弃运行」一并归入缺陷 6 处理。
+- **验证**：中断后以新表单再点润色 → 新 runId、prompt 含新种子、旧根 `seedForm` 不变；`reusePending: false` 不接续 / 缺省仍接续；v27 升 28 后润色根可并存而 create 仍唯一。移除开关后新用例即失败，确认复现缺陷。typecheck / lint / 全量 818 项通过。
+
 ## 2026-11-30 Token 用量采用 SQLite 逐响应账本
 
 在模型响应返回处即时保存独立事件，可以按响应时的本地自然日归档，也能覆盖正文修订、校审退回和后续取消。记录同时保存命中 Token 和缓存率，汇总时可按输入量计算加权比例，并保留未上报字段的状态。Electron 沿现有查询子进程读取，年度日历用原生 HTML 支持键盘定位，环形图按需加载 ECharts。[设计与验收口径](docs/superpowers/specs/2026-11-30-token-usage-design.md)

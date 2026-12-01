@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-12-01 [fix] 缺陷 5「润色复用旧根」修复（问题与方案见「流程审核登记」同名条目）：`runWorkflow` 新增 `reusePending`（默认 `true`），角色润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根（`agents/workflow-runner.ts`、`workflows/agents/character-polish-agent/index.ts`）。schema 升 28：`idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；27→28 迁移段 DROP 后按基线 DDL 重建，语义只放宽不收紧（`state/db.ts`）。回归用例四处：中断后以新表单再点润色得到新 runId 且旧根 seedForm 不变、`reusePending: false` 不接续 / 缺省仍接续、v27 升 28 后润色根可并存而 create 仍唯一。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过；移除 `reusePending: false` 后新用例即失败，确认可复现缺陷。
+
 - 2026-11-30 [feat] 新建小说连续采集类型、视角和受众并进行一次汇总确认。修改类型时刷新候选，修改其余项保留同组草稿的其他字段。新确认和三项写入同事务，旧版运行可继续恢复。核心冲突支持重填确认。集成测试覆盖确认前后中止、关闭连接后恢复草稿、提交故障回滚和修改后入库。
 
 - 2026-11-27 [fix] 分层恢复审核修复（14 项，问题与修法见 [`docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md`](../../../../docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)）：对 2026-11-26 分层恢复实现逐文件审核后逐项修复，每项独立提交并带回归用例（`5beb448`…）。要点——**F3** 建树/建章/地点/绑定/伏笔改 `runStageTx`，业务写与阶段推进同事务（此前中断后续恢复永久失败）；**F1** 伏笔细化循环整体作为一个阶段，`restart` 重进 + 每轮必须收敛（此前会死循环、饿死事件循环）；**F4** 角色入库进 `character.persist` 阶段（此前入库失败后已确认角色永久丢失）；**F7** 每次 ReAct 调用一个 `react-loop` 子实例、提示词未变才续跑（此前消息从不被读取）；**F5/F6/F8** 快照写失败与工具内用户中止都立即打断请求、CLI 的 EOF 接统一取消、SIGTERM 不再同步退出（此前 EOF 后模型空转到步数上限、根锁不释放）；复审追修 `be35135`——CLI 的 SIGINT 结束挂起的读行、工具中止保留上一完整轮次并在恢复时裁掉旧断点里的取消轮次、Electron 主动关闭 stdin 释放根锁、世界观只在 ReAct 调用成功后接纳，正文初稿 / 联合审校 / 修订传递同一取消信号并在保存前检查取消（中断的重生成保留旧正文）；**F2** 润色每次点击新请求 + 种子表单持久化 + `polish-result` 带 `runId` 且协议升 v5（此前同小说第二次润色返回旧结果、重试入口必报错）；**F9/F10/F11/F12** 根阶段指针、续跑消息回归、失败摘要与 `llm error` 归类、世界观描述持久化；**E1/C1** 内存库路径与死代码清理。AC：typecheck / lint 通过；全量真实失败集相对修复前无新增（环境类失败从 163 降至 114，另有 61 项因 E1 转绿）；新增/改动的测试文件在本机全绿。审核期间发现的已知限制见「已知 Bug」。
@@ -157,13 +159,11 @@
   - 后果：写了若干章之后点「重新生成大纲」，全部已写正文从界面消失，事前没有任何提示。
   - 建议方向：弹窗列出受影响的章节数与正文数量，并明确「正文将从界面不可见（文件仍在输出目录）」；有正文时要求二次确认，或提供可回切的历史版本；与「历史版本浏览 / 切换 UI」待办一并推进。
   - 完成判断条件：重生成前用户能看到将受影响的已写正文数量与后果；存在历史版本的查看与回切路径，或明确记录为暂不提供并在弹窗中如实说明。
-- [ ] 缺陷 5：润色每次点击应为新请求，或校验表单后再复用未完成根【已复现】｜状态：未开始｜业务目的：用户改了表单再点润色，得到的必须是基于当前表单的结果｜涉及模块：`workflows/agents/character-polish-agent`、`agents/workflow-runner.ts`、`state/db.ts`、客户端 `CharacterEditForm`
-  - 现状：`polishCharacter` 的注释写明「每次点击都新建根」（`workflows/agents/character-polish-agent/index.ts:67-73`），但它把 `targetId` 设为 `characterId ?? null`（97-99 行）后交给 `runWorkflow`；`runWorkflow` 在未传 `resumeRunId` 时一律先按「小说 + kind + 目标」查找未完成根并接续（`agents/workflow-runner.ts:91-99`），唯一索引 `idx_workflow_instances_root_target` 也只保证同目标至多一个未完成根（`state/db.ts:88-90`）。接续时 `validate_form` 阶段结果里缓存的 `seedForm` 被直接复用（`workflows/agents/character-polish-agent/index.ts:119`）。
-  - 复现结果：第一次以表单 A 点击润色、在模型调用前停止（等价于 Electron 关闭 stdin），根保持 pending；第二次以表单 B 点击，`onRun` 回报同一个 runId，根上 `validate_form.seedForm` 与 `polish` 阶段的 `input.form` 仍是 A。把根标成 `failure` 后再点，结果相同。
-  - 后果：用户停止或失败后修改了表单再点润色，得到的是旧表单的润色结果，并按该 runId 回填进当前表单。新建角色表单的 `characterId` 为空、`targetId` 为 null，同小说所有新建角色表单共用一个槽位——可能用角色 A 的旧表单润色结果覆盖角色 B 的新表单。
-  - 建议方向：润色属于单次表单请求，不应参与「同目标未完成根」的接续——点击时总是新建根（`runWorkflow` 增加「不接续」选项，或润色走独立入口），恢复列表里的润色根只在客户端仍持有对应表单时可续；或至少把种子表单的指纹纳入复用条件，指纹不同即作废旧根。
-  - 完成判断条件：连续两次以不同表单点击润色得到两个不同的根，各自结果基于各自的表单；恢复入口不会把 A 表单的结果回填到 B 表单。
-  - 复现步骤：临时库建小说与世界观；自定义 `FakeChannel` 在收到含「润色中」的通知时调用 `cancellation.cancel()`（发生在 `generateObject` 之前，无网络调用）；连续两次调用 `polishCharacter` 传入不同表单，比较两次 `onRun` 的 runId 与根行的 `result.validate_form.seedForm`。审核时的脚本在仓库外 `/tmp/novel-agent-audit/verify-polish.ts`（临时目录，可能已不存在）。
+- [x] 缺陷 5：润色每次点击应为新请求｜状态：已解决（2026-12-01）｜业务目的：用户改了表单再点润色，得到的必须是基于当前表单的结果｜涉及模块：`workflows/agents/character-polish-agent`、`agents/workflow-runner.ts`、`state/db.ts`
+  - 审核时的现状（基线 `c8d0e34`）：`polishCharacter` 注释写明「每次点击都新建根」，但它把 `targetId` 设为 `characterId ?? null` 后交给 `runWorkflow`；`runWorkflow` 在未传 `resumeRunId` 时一律先按「小说 + kind + 目标」查找未完成根并接续，唯一索引 `idx_workflow_instances_root_target` 也只保证同目标至多一个未完成根。接续时 `validate_form` 阶段结果里缓存的 `seedForm` 被直接复用，于是第二次点击沿用第一次的表单。
+  - 现状（2026-12-01 修复）：`runWorkflow` 新增 `reusePending?: boolean`（默认 `true`，保持 create / plan-chapters / regen-outline 的隐式接续语义），润色传 `false`——只有显式 `resumeRunId` 才复用既有根（`agents/workflow-runner.ts`）；schema 升 28，唯一索引谓词增加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根（`state/db.ts`，27→28 迁移段先 DROP 再按基线 DDL 重建）。恢复入口不受影响：`resume-workflow.ts` 仍按 runId 精确恢复并读该根自己的 `validate_form.seedForm`。
+  - 验证：新增用例覆盖「中断后以新表单再点润色 → 新 runId、prompt 含新种子、旧根 seedForm 未被改写」（`workflows/agents/character-polish-agent/index.test.ts`）、「`reusePending: false` 不接续未完成根 / 缺省仍接续」（`agents/workflow-runner.test.ts`）、「v27 升 28 后润色根可并存，create 仍受唯一约束」（`state/db.test.ts`）。修复前该润色用例第二次点击得到同一 runId（已实测复现）。
+  - 遗留：多个未完成润色根会留在恢复列表累积，其清理与「放弃运行」一并归缺陷 6。
 - [ ] 缺陷 6：中途退出的「未命名小说」有标识、可清理，并提供放弃运行｜状态：未开始｜业务目的：试一下就退出的新建流程不应在书库里持续累积垃圾，确定性失败的运行不应永久挂在恢复列表｜涉及模块：`workflows/create-novel.ts`、`query.ts`、客户端 `NovelSwitcher` / `LibraryPage` / `App`
   - 现状：`createNovel` 在第一条提问之前就创建 novels 行（`workflows/create-novel.ts:99`），任何一次中途退出都会在书库留下一条记录。名称为空时客户端显示「未命名小说」（`components/library/NovelSwitcher.tsx:162`、`components/library/LibraryPage.tsx:120`），没有「未完成」标识，唯一的线索是选中后的「继续上次创作」卡片（`App.tsx:580-621`）；`pendingRuns` 只在浏览页读取，书库整页看不到哪本小说有未完成运行。
   - 关联：「没有放弃运行入口」已在「已知 Bug」登记为后续需求——确定性失败的根（幕已被大纲换版归档，`workflows/plan-act-chapters.ts:155`；新建任务的树已被其他流程写入等）永久留在恢复列表。它与本条的半成品小说叠加，是用户最先撞到的墙。
@@ -198,7 +198,7 @@
   - 现状：`save_chapters` 一次调用要返回章节规划（含逐章登场名单）、新伏笔及其多幕回收计划、登场绑定、回收绑定、新增地点五组数据，`validateChapterForeshadowPlan` 对其中多类交叉引用做强校验，任何一条不满足都整份退回模型重试（`workflows/agents/chapter-agent/index.ts:92-207`），步数预算为 12（同文件 358 行）。规划上下文只有书名、主题、视角、部幕梗概与情节点、全书大纲、角色名与叙事定位；世界观与禁忌不进章节规划的 prompt（只用于自动建角），回传的伏笔清单只有表面行为与隐藏真相（同文件 323-355 行，不含注意度）。
   - 建议方向：规划本体与伏笔绑定分两步提交（或伏笔绑定改为确定性匹配加少量选择）；校验失败区分「模型可修」与「数据不可满足」，后者直接告知用户；prompt 补充禁忌与角色内核摘要，伏笔清单带上注意度。
   - 完成判断条件：章节规划一次会话中因校验退回导致的模型重试次数可观测且下降；章节概述不与世界观禁忌冲突（以真实模型抽样验收）。
-- 优化 6：运行生命周期的其余项——与缺陷 5 / 6 / 7 合并推进：恢复列表显示阶段（缺陷 7）、放弃运行与未到达大纲的新建运行清理（缺陷 6）、润色总是新根或校验表单指纹（缺陷 5）。
+- 优化 6：运行生命周期的其余项——与缺陷 5 / 6 / 7 合并推进：恢复列表显示阶段（缺陷 7）、放弃运行与未到达大纲的新建运行清理（缺陷 6）、润色总是新根或校验表单指纹（缺陷 5，2026-12-01 已取「总是新根」路线落地）。
 - [ ] 优化 7：设定回写｜状态：未开始｜业务目的：大纲与章节规划中定下的非角色、非地点设定有处可查，并进入后续规划的上下文｜涉及模块：shared `worldview.ts`、大纲与章节两个 Agent、`query.ts`、客户端结构树
   - 现状：大纲与章节规划产生的新设定里，只有新角色与新地点会入库；势力、物品、功法规则、历史事件等没有归宿。世界观本身只有地理位置、架空属性、现实映射、禁忌四项（shared `worldviewSchema`），且写一次即冻结（缺陷 1a）。后续幕的章节规划只能通过全书大纲的概述文字间接了解前面定下的设定。
   - 建议方向：新增「设定集」一类可增补的资料，或把世界观扩展为可追加的条目；大纲与章节规划的确认门连带一份「新增设定」清单，随确认入库并进入后续规划的上下文。与缺陷 1a 的编辑入口一并设计。

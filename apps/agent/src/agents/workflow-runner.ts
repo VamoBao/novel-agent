@@ -19,10 +19,18 @@ export interface RunWorkflowOptions {
   /** 目标定位（章节规划为幕节点 ID）；根级其余不传 */
   targetId?: string | null;
   /**
-   * 恢复指定根；省略时按 kind + novelId + targetId 查找未完成根，
-   * 都没有则新建。调用方（headless resume）只传 runId。
+   * 恢复指定根；省略时按 kind + novelId + targetId 查找未完成根（`reusePending: false`
+   * 时不查找），都没有则新建。调用方（headless resume）只传 runId。
    */
   resumeRunId?: string;
+  /**
+   * 是否接续「同 kind + novelId + targetId」的未完成根（默认 true）。
+   *
+   * 单次请求型编排（角色润色）必须传 false：否则用户停止或失败后改了输入再点，
+   * 会接上旧根并复用其已提交的阶段结果（旧表单的种子）。传 false 时只按
+   * resumeRunId / resumeCompleted 恢复，其余情况一律新建根。
+   */
+  reusePending?: boolean;
   /**
    * 显式恢复入口（headless `resume <runId>` / 客户端恢复卡片）：允许复用已完成根的结果。
    * 普通新建入口为 false——同目标重复发起视为新一次调用。
@@ -88,7 +96,10 @@ export async function runWorkflow<T>(
       };
     }
 
-    const pending = store.findPendingRoot(options.kind, novelId, targetId);
+    // 单次请求型编排不参与隐式接续：只有显式 resume 才复用既有根
+    const pending = options.reusePending === false
+      ? undefined
+      : store.findPendingRoot(options.kind, novelId, targetId);
     if (pending) {
       if (pending.status === "failure") store.retryRoot(pending.id);
       return {

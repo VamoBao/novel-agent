@@ -66,7 +66,8 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
 
   // 润色是单次表单请求：只按 runId 恢复（由客户端经 resume 入口显式发起）。
   // 每次点击「AI 润色」都新建根——按「小说 + 角色」复用最近一次根会让第二次点击
-  // 直接返回上一次的结果，用户改了表单也拿不到新润色。
+  // 直接返回上一次的结果，用户改了表单也拿不到新润色。`reusePending: false` 关掉
+  // 调度器的隐式接续，唯一索引也已把润色排除在「同目标至多一个未完成根」之外。
   if (options.resumeRunId && !instanceStore.get(options.resumeRunId)) {
     throw new Error("需要恢复的工作流不存在");
   }
@@ -76,6 +77,7 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
       novelId,
       kind: "polish-character",
       targetId: polyTargetKey(characterId),
+      reusePending: false,
       channel,
       ...(options.resumeRunId === undefined
         ? {}
@@ -92,7 +94,8 @@ export async function polishCharacter(options: PolishCharacterOptions): Promise<
 
 /**
  * 润色请求的定位键：编辑流用角色 ID，新建流用固定占位。
- * 仅用于运行行上的目标标识（恢复摘要展示），不再参与「复用哪一次请求」的判断。
+ * 仅用于运行行上的目标标识（恢复摘要展示与恢复时的角色归属校验）；
+ * 是否复用既有根由调度器的 reusePending 决定，不参与本键比较。
  */
 function polyTargetKey(characterId: string | undefined): string | null {
   return characterId === undefined ? null : characterId;

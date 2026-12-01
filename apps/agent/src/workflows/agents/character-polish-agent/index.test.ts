@@ -11,6 +11,7 @@ import { WorldviewStore } from "../../../state/worldview-store";
 import { CharacterStore } from "../../../state/character-store";
 import { WorkflowInstanceStore } from "../../../state/workflow-instance-store";
 import { FakeChannel } from "../../../ui/fake-channel";
+import { UserAbortedError } from "../../../ui/aborted";
 import type { Character, Worldview } from "@novel/shared";
 
 /**
@@ -22,6 +23,8 @@ import type { Character, Worldview } from "@novel/shared";
 type GenerateObjectArgs = { model: unknown; schema: unknown; prompt: string };
 let generateObjectCalls: GenerateObjectArgs[] = [];
 let generateObjectResult: Character | undefined;
+/** 非空时 generateObject 直接抛该错误（模拟用户中断前的模型调用失败） */
+let generateObjectFailure: Error | undefined;
 
 const sdkModelMessageSchema = modelMessageSchema;
 mock.module("ai", () => ({
@@ -32,6 +35,7 @@ mock.module("ai", () => ({
   },
   generateObject: async (args: GenerateObjectArgs) => {
     generateObjectCalls.push(args);
+    if (generateObjectFailure) throw generateObjectFailure;
     return { object: generateObjectResult };
   },
 }));
@@ -323,6 +327,41 @@ test("同一小说连续两次润色各自新建请求：模型各调用一次�
   // 结果跟随第二次的种子，不再返回第一次的结果
   expect(second.character.basicInfo.name).toBe("乙不成");
   expect(second.character).toEqual(secondForm);
+});
+
+test("中断后以新表单再点润色：新建根、结果基于新表单，旧根不被改写", async () => {
+  const ctx = await setupDb({ withWorldview: true });
+  extraCleanup.push(ctx.cleanup);
+  generateObjectCalls = [];
+  generateObjectResult = polishedFixtureFor("乙不成");
+
+  // 第一次：模型调用前中断（等价用户点停止 / 关闭窗口），根保持 pending
+  generateObjectFailure = new UserAbortedError();
+  let firstRunId = "";
+  await polishCharacter({
+    channel: new FakeChannel([]), novelId: NOVEL_ID, form: formFixTureSeed("甲当归"),
+    onRun: (run) => { firstRunId = run.id; }, ...ctx,
+  }).catch(() => undefined);
+  const store = new WorkflowInstanceStore(ctx.novelStore.database);
+  expect(store.require(firstRunId).status).toBe("pending");
+
+  // 第二次：换了表单，必须得到新根，而不是接续上面那个 pending 根
+  generateObjectFailure = undefined;
+  let secondRunId = "";
+  const second = await polishCharacter({
+    channel: new FakeChannel([]), novelId: NOVEL_ID, form: formFixTureSeed("乙不成"),
+    onRun: (run) => { secondRunId = run.id; }, ...ctx,
+  });
+  expect(secondRunId).not.toBe(firstRunId);
+  expect(generateObjectCalls.at(-1)!.prompt).toContain("乙不成");
+  expect(second.character.basicInfo.name).toBe("乙不成");
+
+  // 旧根保留自己的种子表单，没有被第二次请求刷掉
+  const firstStages = (store.require(firstRunId).result ?? {}) as {
+    validate_form?: { seedForm?: { basicInfo?: { name?: string } } };
+  };
+  expect(firstStages.validate_form?.seedForm?.basicInfo?.name).toBe("甲当归");
+  expect(store.require(secondRunId).status).toBe("complete");
 });
 
 test("恢复：种子表单已随 validate_form 阶段持久化，缺失客户端表单也能续跑", async () => {

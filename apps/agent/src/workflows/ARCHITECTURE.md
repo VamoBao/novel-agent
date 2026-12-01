@@ -200,11 +200,12 @@ writeChapter 在会话开始解析一次 stylePassScore，所有 WriteProgressEv
 
 - `state/workflow-instance-store.ts`：`workflow_instances` 一次逻辑调用一行，父子按 `parent_id` 组织。根四类（create / plan-chapters / regen-outline / polish-character），子七类（worldview / character / outline / chapter-plan / auto-characters / refine-recoveries / react-loop）。`kind` 决定阶段枚举与合法子类型；`status` 三态（pending / complete / failure）与 `reason` 两值由 DB CHECK 联合约束。`(parent_id, parent_stage, call_key)` 唯一保证同一调用位置只有一个子节点；`UNIQUE(id, novel_id)` + 复合自引用外键禁止跨小说挂接。执行权只在根（`owner_pid` / `owner_token`），后代写入校验根 token；死进程可接管，活进程拒绝第二执行者。同步业务写入可经 update commit 完成，`record` 记录各阶段产物、`readCheckpoint`/`writeCheckpoint` 承载跨阶段业务数据。
 - `agents/workflow-context.ts`：`WorkflowContext` 是节点运行原语。`runStage(stage, input, action, commit?)` 命中已提交结果直接复用并回退阶段指针；未命中则记录阶段入口（换阶段重置 messages）、执行、写阶段产物。提供 `commit` 时，副作用与阶段结果同事务原子提交（确定性入库与阶段推进一起成功或一起回滚）。`runChild` 按「父 ID + 父当前阶段 + 调用位置」查找或创建子实例：已 complete 返回其交付值（模型调用为零），pending 递归执行，failure 抛错交显式重试。`acceptedResult`/`acceptResult` 是终态接纳凭据——终态工具用户确认成功即落库，断电恢复不必重新确认。
-- `agents/workflow-runner.ts`：`runWorkflow` 是根调度器。查找/创建/领取同事务；已完成根返回 `final` 交付值；失败根走 `retryRoot`（只翻失败节点、清 reason、递增 attempt、重置消息）后重新领取。收尾规则：正常完成标记 complete；用户主动取消保持 pending、reason 为空、释放锁；程序或模型故障由 `failChain` 标记异常节点与待定祖先并释放锁。`classifyFailure` 在模型调用边界识别 llm error（SDK API/结构化输出错误），其余归 workflow error。
+- `agents/workflow-runner.ts`：`runWorkflow` 是根调度器。查找/创建/领取同事务；已传 `resumeRunId` 时按该根恢复；未传时先按「kind + 小说 + 目标」接续未完成根，`reusePending: false` 关闭这一步（单次请求型编排如角色润色必须关闭——用户停止或失败后改了输入再点，接上旧根会复用其已提交的阶段结果，即旧表单的种子）。已完成根返回 `final` 交付值；失败根走 `retryRoot`（只翻失败节点、清 reason、递增 attempt、重置消息）后重新领取。收尾规则：正常完成标记 complete；用户主动取消保持 pending、reason 为空、释放锁；程序或模型故障由 `failChain` 标记异常节点与待定祖先并释放锁。`classifyFailure` 在模型调用边界识别 llm error（SDK API/结构化输出错误），其余归 workflow error。
 - `agents/cancellation.ts`：`SessionCancellation` 统一取消信号（CLI Ctrl+C/Ctrl+D、协议 stdin EOF、Electron stop / SIGTERM 同一路径）。取消经 AbortSignal 打断模型调用；活动链保持 pending 供下次继续，不写 failure——避免把主动停止误报成错误。
 - Electron 通过关闭子进程 stdin 请求取消，超时才强制回收。CLI 的 SIGINT 会结束挂起的读行。正文初稿、联合审校和修订请求使用同一取消信号，保存前再次检查取消状态。
 - `agents/react.ts`：`runReactAgent` 把每个 SDK step 的已发送消息写入当前实例（`saveMessages`）；回调内的写入失败记入运行并主动中断本次请求（SDK 的 notify 会吞掉回调异常，不中断会让模型在无断点的情况下推进）。
-- `resume-workflow.ts` 只接 runId，从根行读类型/小说/目标再分发，不接受调用方另指定目标；润色的种子表单存于运行 input。
+- `resume-workflow.ts` 只接 runId，从根行读类型/小说/目标再分发，不接受调用方另指定目标；润色的种子表单存于运行 `result.validate_form.seedForm`。
+- 润色根排除在「同目标至多一个未完成根」之外：`idx_workflow_instances_root_target` 的谓词带 `AND kind != 'polish-character'`（schema 28），允许多个未完成润色根并存——每次点击就是一次新请求，旧的未完成根只能经恢复列表按各自 runId 显式续跑。
 - 升级策略：25→26 在同一 immediate 事务内建新表并删除 `agent_message_traces` / `workflow_steps` / `workflow_runs`，旧运行记录全部舍弃、已提交业务数据完整保留。v22 历史建表段保留仅为迁移链完整（低版本库先建旧表再由 25→26 删）。
 
 ## 伏笔多幕回收规划（2026-10-16）

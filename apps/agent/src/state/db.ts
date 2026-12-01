@@ -14,7 +14,7 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 const CREATE_TOKEN_USAGE_SQL = `
   CREATE TABLE IF NOT EXISTS llm_token_usage (
@@ -85,9 +85,11 @@ const CREATE_WORKFLOW_INSTANCES_SQL = `
     ON workflow_instances(parent_id);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_call_slot
     ON workflow_instances(parent_id, parent_stage, call_key) WHERE parent_id IS NOT NULL;
+  -- 「同目标至多一个未完成根」只适用于可接续的根类型；润色是单次表单请求，
+  -- 每次点击都是新根（互不接续），多个未完成润色根各自绑定自己的种子表单。
   CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_root_target
     ON workflow_instances(novel_id, kind, COALESCE(target_id, ''))
-    WHERE parent_id IS NULL AND status != 'complete';
+    WHERE parent_id IS NULL AND status != 'complete' AND kind != 'polish-character';
 `;
 
 /**
@@ -729,6 +731,15 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         if (lockedVersion.user_version >= 27) return;
         db.exec(CREATE_TOKEN_USAGE_SQL);
         db.exec("PRAGMA user_version = 27;");
+      }).immediate();
+      // 27→28：润色根改为「每次点击新根」，唯一索引需把润色排除在「同目标至多一个
+      // 未完成根」之外，否则第二次润色会撞索引。旧索引先删后建，语义仅放宽不收紧。
+      db.transaction(() => {
+        const lockedVersion = db.query("PRAGMA user_version").get() as { user_version: number };
+        if (lockedVersion.user_version >= 28) return;
+        db.exec("DROP INDEX IF EXISTS idx_workflow_instances_root_target;");
+        db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
+        db.exec("PRAGMA user_version = 28;");
       }).immediate();
     } else {
       // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底

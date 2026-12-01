@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-12-01 [fix] 角色润色不再复用未完成的旧根（流程审核缺陷 5）。`runWorkflow` 增 `reusePending` 选项（默认 `true`），润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根。schema 升 28：唯一索引 `idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根（27→28 迁移段 DROP 后按基线 DDL 重建，只放宽不收紧）。回归用例覆盖中断后换表单再点润色、`reusePending` 开 / 关两种接续语义、v27 升 28 后润色根并存而 create 仍唯一；移除开关后新用例即失败，确认可复现缺陷。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过。
+
 - 2026-11-30 [fix] 修复模型设置仅回显设置文件中的 API Key 导致环境配置显示为空。Agent、写作和校审模型的 Key 按设置文件 > 开发态 .env > 继承环境变量回显，默认掩码，输入框内的眼睛可独立切换显隐，空值显示占位。保存其他设置保留 Key 的环境来源。交互测试、808 项全量测试、typecheck、lint 和客户端构建通过。macOS Electron 验证浅暗主题、宽窄窗口、键盘显隐及保存。
 
 - 2026-11-30 [feat] 设置页 Token 用量已实现。CLI 与 headless 在每次模型响应返回时按本地日期写入 SQLite v27 全局账本。设置页展示今日输入、输出、加权缓存命中率和总 Token，支持切换年份查看每日总 Token，以及近七日按模型名汇总的 ECharts 环形图。热力图在悬停与键盘聚焦的日期明细中展示星期，并以粗体和主题强调色突出 Token 数字。Electron 已验证浅暗主题与宽窄布局。AC 覆盖 v26 迁移中断与数据保留、三家 SDK 响应用量、ReAct 跨零点、正文请求取消、并发写入、跨年聚合、换年竞态和闰日。typecheck、lint、807 项测试、客户端构建及本机 Agent 编译通过。macOS Electron 实测浅暗主题 × 1100/640px、精确图例、键盘定位与年度切换。SDK 验证使用 HTTP 响应替身。[设计与边界](docs/superpowers/specs/2026-11-30-token-usage-design.md)
