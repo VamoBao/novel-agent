@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-12-01 [docs] 工作流新增「编码前同步上游远程分支」规则（用户直接指令）。`AGENTS.md` 工作流第 1 步改为远程分支同步强制项：`git fetch` + `git status -sb` / `git rev-list --left-right --count @{u}...HEAD` 比较上游，工作区干净时 `git pull --ff-only` 后继续；本地有未提交改动或已分叉时不强行 pull / rebase / merge，由用户选择「先提交或暂存再同步 / 新分支继续 / 独立 worktree 继续」；无 pull 权限时停止编码、如实报告错误并请用户决定是否改在新分支或 worktree 继续。`docs/feature-check-guide.md` 工作流程新增第 0 步同款规则（含基线提交记录要求），`docs/bug-fix-guide.md` 类别 A 修复流程前置引用该步。AC：文档中的检查命令在本仓库实测可用（含上游已同步与未设置上游两种情形）。
+
 - 2026-12-01 [fix] 角色润色不再复用未完成的旧根（流程审核缺陷 5）。`runWorkflow` 增 `reusePending` 选项（默认 `true`），润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根。schema 升 28：唯一索引 `idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根（27→28 迁移段 DROP 后按基线 DDL 重建，只放宽不收紧）。回归用例覆盖中断后换表单再点润色、`reusePending` 开 / 关两种接续语义、v27 升 28 后润色根并存而 create 仍唯一；移除开关后新用例即失败，确认可复现缺陷。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过。
 
 - 2026-11-30 [fix] 修复模型设置仅回显设置文件中的 API Key 导致环境配置显示为空。Agent、写作和校审模型的 Key 按设置文件 > 开发态 .env > 继承环境变量回显，默认掩码，输入框内的眼睛可独立切换显隐，空值显示占位。保存其他设置保留 Key 的环境来源。交互测试、808 项全量测试、typecheck、lint 和客户端构建通过。macOS Electron 验证浅暗主题、宽窄窗口、键盘显隐及保存。
