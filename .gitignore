@@ -44,10 +44,23 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Finder (MacOS) folder config
 .DS_Store
 
-# Agents
+# Agents（各 coding agent 的工具目录与产物，均为本地环境痕迹、不属项目代码）
 .claude
 .zcode
 .codex
+.agents/
+.superpowers/
+.cursor/
+.windsurf/
+.continue/
+.gemini/
+.kiro/
+.opencode/
+.roo/
+.claude-flow/
+.aider*
+# skills 安装锁文件（skills 目录由工具按锁文件还原，不入库）
+skills-lock.json
 
 # 文件目录
 files/*
