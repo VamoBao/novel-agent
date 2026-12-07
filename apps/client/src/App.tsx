@@ -22,6 +22,7 @@ import { PreviewPane } from "./components/PreviewPane";
 import { SettingsPage } from "./components/SettingsPage";
 import { StructureTreePanel, type Selection } from "./components/StructureTreePanel";
 import { WritingPrefsDialog } from "./components/WritingPrefsDialog";
+import { flushAllEditDrafts } from "./components/chapter-writing/edit-drafts";
 import "./components/library/library-workspace.css";
 
 function errorMessage(error: unknown): string {
@@ -110,6 +111,10 @@ export function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
+  /** 最新详情与「换小说后要定位到的节点」（关窗前保存失败时回到浏览页定位到该章） */
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+  const pendingSelectionRef = useRef<Selection | null>(null);
 
   const refreshList = useCallback(async (): Promise<NovelListItem[] | undefined> => {
     setLibraryError(null);
@@ -190,11 +195,15 @@ export function App() {
                 : null,
           );
         } else {
-          setSelection(null);
+          // 换小说前约定的定位（关窗前保存失败 → 定位到该章）在此落实，否则清空选中
+          const pending = pendingSelectionRef.current;
+          pendingSelectionRef.current = null;
+          setSelection(pending ?? null);
         }
       })
       .catch((error: unknown) => {
         if (cancelled) return;
+        pendingSelectionRef.current = null;
         setDetail(null);
         setDetailError(errorMessage(error));
       })
@@ -252,6 +261,65 @@ export function App() {
       savingDocumentStatuses.current.delete(documentId);
     }
   };
+
+  /** 正文手动编辑保存成功：原地更新字数与内容（正文 ID 不变，编辑器不重挂载、选中保持） */
+  const handleDocumentContentSave = async (novelId: string, documentId: string, content: string): Promise<void> => {
+    const saved = await window.agent.saveDocumentContent(novelId, documentId, content);
+    setDetail((current) => current?.novel.id === novelId ? {
+      ...current,
+      documents: current.documents.map((entry) => entry.id === documentId
+        ? { ...entry, wordCount: saved.wordCount, content }
+        : entry),
+    } : current);
+  };
+  const saveContentRef = useRef(handleDocumentContentSave);
+  saveContentRef.current = handleDocumentContentSave;
+
+  /**
+   * 关闭窗口前保存全部未保存的正文修改：全部成功才退出；有未能保存的则留在应用内，
+   * 回到浏览页并定位到该章——章卡横幅给出原因，修改仍保留在草稿仓里可继续编辑。
+   * （主进程拦下关闭事件后通知，见 electron/close-coordinator.ts）
+   */
+  // 宿主未提供关窗协调（旧版本 preload / 测试替身）时跳过订阅，编辑功能本身不受影响
+  useEffect(() => window.agent.onCloseRequested?.(() => {
+    void (async () => {
+      const failures = await flushAllEditDrafts({
+        save: (novelId, documentId, content) => saveContentRef.current(novelId, documentId, content),
+      });
+      if (failures.length === 0) {
+        await window.agent.resolveClose(true);
+        return;
+      }
+      const first = failures[0]!;
+      try {
+        const current = selectedIdRef.current === first.novelId ? detailRef.current : null;
+        const loaded = current?.novel.id === first.novelId
+          ? current
+          : await window.agent.getNovelDetail(first.novelId);
+        const chapterId = loaded.documents.find((entry) => entry.id === first.documentId)?.chapterId;
+        // 回到浏览页（其他整页关闭），定位到保存失败的章
+        setCreating(false);
+        setResumeRunId(null);
+        setChapterPlan(null);
+        setOutlineRegen(null);
+        setSettingsOpen(false);
+        setLibraryOpen(false);
+        setCreatingCharacter(false);
+        setResumePolishRunId(null);
+        setCreatingStyle(false);
+        const target = chapterId ? { kind: "outline" as const, outlineNodeId: chapterId } : null;
+        if (selectedIdRef.current === first.novelId) {
+          setSelection(target);
+        } else {
+          pendingSelectionRef.current = target;
+          setSelectedId(first.novelId);
+        }
+      } catch {
+        // 定位失败（如小说已被删除）：仍留在应用内，草稿保留
+      }
+      await window.agent.resolveClose(false);
+    })();
+  }), []);
 
   /** 伏笔编辑提交成功：刷新详情（伏笔 id 稳定，选中与编辑态由 PreviewPane 收口） */
   const handleForeshadowSaved = (): void => {
@@ -647,6 +715,7 @@ export function App() {
             onForeshadowSaved={handleForeshadowSaved}
             onDocumentSaved={handleDocumentSaved}
             onDocumentStatusChange={handleDocumentStatusChange}
+            onSaveDocumentContent={handleDocumentContentSave}
             creatingStyle={creatingStyle}
             onStyleCreatedSubmitted={handleStyleCreated}
             onStyleCreatedCancelled={() => setCreatingStyle(false)}

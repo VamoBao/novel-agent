@@ -128,3 +128,44 @@ describe("OutlineNodeCard 登场人物区块", () => {
     expect(unbound).not.toContain("登场人物");
   });
 });
+
+describe("OutlineNodeCard 正文编辑入口", () => {
+  const editableDocument: DocumentEntry = {
+    id: "doc-1", chapterId: "chapter-1", filePath: "/out/第一章.md", wordCount: 6,
+    status: "draft", updatedAt: "2026-10-01T00:00:00.000Z", content: "正文内容。",
+  };
+  const withEditor = (document: DocumentEntry, extra: Record<string, unknown> = {}) => renderToStaticMarkup(
+    <OutlineNodeCard
+      node={chapter}
+      novelId="novel-1"
+      document={document}
+      onSaveDocumentContent={async () => {}}
+      {...extra}
+    />,
+  );
+
+  test("草稿与定稿显示可用入口；已发布会话给出原因禁用；缺少保存回调或小说 ID 不显示入口", () => {
+    for (const status of ["draft", "final"] as const) {
+      const html = withEditor({ ...editableDocument, status });
+      expect(html).toContain("编辑正文");
+      expect(html).not.toContain("已发布的正文不可编辑");
+    }
+    const published = withEditor({ ...editableDocument, status: "published" });
+    expect(published).toContain("编辑正文");
+    expect(published).toContain("已发布的正文不可编辑；把正文状态改为「定稿」后可编辑");
+    // 只读浏览页（未接保存回调）与未传小说 ID：不渲染入口
+    const readonly = renderToStaticMarkup(<OutlineNodeCard node={chapter} document={editableDocument} />);
+    expect(readonly).not.toContain("编辑正文");
+    const withoutNovel = renderToStaticMarkup(
+      <OutlineNodeCard node={chapter} document={editableDocument} onSaveDocumentContent={async () => {}} />,
+    );
+    expect(withoutNovel).not.toContain("编辑正文");
+  });
+
+  test("正文文件缺失：入口禁用并说明原因，正文区显示缺失占位", () => {
+    const html = withEditor({ ...editableDocument, content: null });
+    expect(html).toContain("编辑正文");
+    expect(html).toContain("正文文件缺失或已被移动，无法编辑");
+    expect(html).toContain("（正文文件缺失或已被移动）");
+  });
+});

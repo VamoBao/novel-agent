@@ -7,6 +7,7 @@ import { resolveAgentSpawnCommand } from "./agent-bin";
 import {
   characterEntrySchema,
   characterMigrationEntrySchema,
+  documentSavedSchema,
   documentStatusSchema,
   foreshadowEntrySchema,
   novelDeletedResultSchema,
@@ -21,6 +22,7 @@ import {
   type CharacterEntry,
   type CharacterMigrationEntry,
   type CharacterMigrationPatch,
+  type DocumentSaved,
   type DocumentStatus,
   type Foreshadow,
   type ForeshadowEntry,
@@ -45,6 +47,7 @@ import {
   type SettingsSnapshot,
 } from "./settings";
 import { readUiStateFile, writeUiStateFile, type UiState } from "./ui-state";
+import { createCloseCoordinator, decideWindowClose, resolveCloseRequest } from "./close-coordinator";
 
 /** 仓库根（dev：app 路径为 apps/client，上两级即根；打包态 appPath 为 asar 包内路径，
  *  此值无意义——仅开发态数据落点与 .env 读取使用） */
@@ -102,12 +105,27 @@ function loadDevEnv(): Record<string, string> {
   return app.isPackaged ? {} : loadEnvFile(path.join(resolveRepoRoot(), ".env"));
 }
 
+/** 开发态仓库数据根：以 app 路径为根，逐级向上找同时含 data/ **且** apps/agent 的目录
+ *  （即真正的仓库根——electron-vite 以 apps/client 为 cwd 启动时，app 路径的上两级只是
+ *  apps/，仓库数据在再上一级）。一个都找不到时用 app 路径的上两级（保持旧行为）。 */
+function devDataRoot(): string {
+  const repoLevel = resolveRepoRoot();
+  let candidate = repoLevel;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (fs.existsSync(path.join(candidate, "data")) && fs.existsSync(path.join(candidate, "apps", "agent"))) {
+      return candidate;
+    }
+    candidate = path.dirname(candidate);
+  }
+  return repoLevel;
+}
+
 /** SQLite 库文件的场景默认：打包态 userData 标准数据目录（安装目录如 Program Files
  *  不可写，数据不随应用走），开发态仓库 data/novel.db（开发体验不变） */
 function defaultDbPath(): string {
   return app.isPackaged
     ? path.join(app.getPath("userData"), "novel.db")
-    : path.join(resolveRepoRoot(), "data", "novel.db");
+    : path.join(devDataRoot(), "data", "novel.db");
 }
 
 /** 章节正文产物输出根目录的场景默认（设置项「产物输出目录」未配置时的落点）：
@@ -115,7 +133,7 @@ function defaultDbPath(): string {
 function defaultOutputDir(): string {
   return app.isPackaged
     ? path.join(app.getPath("userData"), "output")
-    : path.join(resolveRepoRoot(), "output");
+    : path.join(devDataRoot(), "output");
 }
 
 /** agent 子进程 spawn 命令（双态，见 electron/agent-bin.ts）：dev = bun run 源码入口
@@ -166,15 +184,22 @@ function childEnv(): NodeJS.ProcessEnv {
 /**
  * 执行一次性库查询 CLI：收集 stdout 单行 JSON 原样返回，
  * 结构由调用方用 shared schema 复验；超时 / 非零退出（stderr 为错误信息）→ reject。
+ * `stdin` 为可选的大文本载荷（正文内容）：经管道写入后结束，不进 argv——不受命令行
+ * 长度上限约束，也不出现在进程参数里；不传时子进程不接管 stdin（与历史行为一致）。
  */
-function runLibraryQuery(args: string[], timeoutMs = 8000): Promise<unknown> {
+function runLibraryQuery(args: string[], timeoutMs = 8000, stdin?: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const { command, baseArgs, cwd } = agentSpawnCommand("query");
     const child = spawn(command, [...baseArgs, ...args], {
       cwd,
       env: childEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    if (stdin !== undefined && child.stdin !== null) {
+      // 子进程提前退出（如参数不合法）时写入会 EPIPE：失败已由 exit 事件报告，这里只防未捕获异常
+      child.stdin.on("error", () => {});
+      child.stdin.end(stdin, "utf8");
+    }
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
@@ -260,6 +285,17 @@ if (isWsl()) {
   app.commandLine.appendSwitch("in-process-gpu");
 }
 
+/** 渲染进程消失的诊断日志（关窗协调另据此放行关闭） */
+function handleRendererGone(_event: { preventDefault: () => void }, details: Electron.RenderProcessGoneDetails): void {
+  console.error("[renderer] 渲染进程消失：", details.reason);
+}
+
+/**
+ * 关窗协调状态：窗口关闭事件经 decideWindowClose 决定放行或交给渲染进程
+ * （先保存未保存的正文修改），渲染进程经 app:close 回报。
+ */
+const closeCoordinator = createCloseCoordinator();
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     backgroundColor: windowBackgroundColor(),
@@ -274,6 +310,27 @@ function createWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: false,
     },
+  });
+
+  // 关闭窗口前先让渲染进程保存未保存的正文修改（协议见 electron/close-coordinator.ts）：
+  // 未获回报时拦下关闭并通知渲染进程，由它保存后经 app:close 回报；渲染进程消失或
+  // 询问超时未回报则放行，保证应用关得掉。
+  let rendererAlive = true;
+  win.webContents.on("render-process-gone", (event, details) => {
+    rendererAlive = false;
+    handleRendererGone(event, details);
+  });
+  win.on("close", (event) => {
+    const decision = decideWindowClose(closeCoordinator, Date.now(), rendererAlive && !win.isDestroyed());
+    if (decision === "allow") return;
+    event.preventDefault();
+    if (decision === "intercept") {
+      try {
+        win.webContents.send("app:close-requested");
+      } catch {
+        // 渲染进程恰在此刻消失：下一次关闭事件会因 rendererAlive / isDestroyed 放行
+      }
+    }
   });
 
   // Electron 默认没有右键菜单；统一为可编辑输入提供原生编辑操作。
@@ -306,10 +363,6 @@ function createWindow(): BrowserWindow {
   win.webContents.on("did-fail-load", (_event, code, desc, url) => {
     console.error(`[renderer] 加载失败 ${url}：${code} ${desc}`);
   });
-  win.webContents.on("render-process-gone", (_event, details) => {
-    console.error("[renderer] 渲染进程消失：", details.reason);
-  });
-
   // 诊断钩子（默认关闭，仅环境变量显式开启；用于无头冒烟与端到端联调）：
   // NOVEL_CLIENT_AUTOSTART=1：页面加载完成后自动打开创作覆盖层（等价点击「新建小说」，
   //   由 renderer 读同款环境变量触发，agent 的 spawn 始终由 CreationFlow 发起）
@@ -460,6 +513,34 @@ ipcMain.handle("library:setDocumentStatus", async (_event, novelId: string, docu
   const requested = documentStatusSchema.parse(status);
   const saved = await runLibraryQuery(["set-document-status", novelId, documentId, requested]);
   return documentStatusSchema.parse(saved);
+});
+
+/**
+ * 正文手动编辑保存（草稿 / 定稿）：正文内容经 stdin 传给查询 CLI 的 save-document-content，
+ * 结果按 shared 契约复验——返回 { id, wordCount }（正文 ID 不变）。空内容在主进程先拦一道。
+ */
+ipcMain.handle(
+  "library:saveDocumentContent",
+  async (_event, novelId: unknown, documentId: unknown, content: unknown): Promise<DocumentSaved> => {
+    if (typeof novelId !== "string" || novelId.length === 0 || typeof documentId !== "string" || documentId.length === 0) {
+      throw new Error("保存正文缺少小说或正文标识。");
+    }
+    if (typeof content !== "string" || content.trim().length === 0) {
+      throw new Error("正文不能为空。");
+    }
+    const raw = await runLibraryQuery(["save-document-content", novelId, documentId], 8000, content);
+    const result = documentSavedSchema.safeParse(raw);
+    if (!result.success) {
+      throw new Error(`保存结果不合查询 schema：${result.error.issues[0]?.message ?? "未知错误"}`);
+    }
+    return result.data;
+  },
+);
+
+/** 渲染进程对关闭询问的回报：可以关闭则退出应用；有未保存修改未能保存则留在应用内 */
+ipcMain.handle("app:close", (_event, shouldClose: unknown) => {
+  resolveCloseRequest(closeCoordinator, shouldClose === true);
+  if (shouldClose === true) app.quit();
 });
 
 /** 写作偏好小说级覆盖（书库右键「写作偏好」）：全量替换三项，返回更新后列表项 */

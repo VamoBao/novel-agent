@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import * as path from "node:path";
 import { dirname, join } from "node:path";
 import { AGENT_BIN_TARGETS, agentBinFileName, type AgentBinEntry } from "@novel/shared";
 
@@ -13,6 +14,18 @@ import { AGENT_BIN_TARGETS, agentBinFileName, type AgentBinEntry } from "@novel/
  * 数据路径不依赖 cwd：客户端 childEnv() 注入绝对 NOVEL_DB_PATH / NOVEL_OUTPUT_DIR；
  * 打包态 cwd 取二进制所在目录仅为确定性（不继承安装器/快捷方式带来的任意工作目录）。
  */
+
+/** 本文件所在仓库的源码入口绝对根（cwd 不是仓库根时的兜底解析）。
+ *  开发态 main 每次运行都经 electron-vite 从 apps/client/electron/agent-bin.ts 打包到
+ *  apps/client/out/main/index.js——向上四级即仓库根；ESM 产物里没有 import.meta.dir，
+ *  取模块 URL 的目录（打包态不走这条分支）。 */
+const REPO_SOURCE_ROOT = join(
+  path.dirname(new URL(import.meta.url).pathname),
+  "..",
+  "..",
+  "..",
+  "..",
+);
 
 /** dev 态源码入口（仓库相对路径，随 spawn cwd=repoRoot 解析）；编译产物同名对应 */
 const ENTRY_TS: Record<AgentBinEntry, string> = {
@@ -45,7 +58,12 @@ export function resolveAgentSpawnCommand(
   context: AgentBinContext,
 ): AgentSpawnCommand {
   if (!context.packaged) {
-    return { command: "bun", baseArgs: ["run", ENTRY_TS[entry]], cwd: context.repoRoot };
+    // 源码入口按 cwd=仓库根解析；cwd 不是仓库根（宿主从子目录启动、隔离验证的影子根）时
+    // 用入口绝对路径——Bun 自动加载的 .env 仍取 cwd，与注入的数据路径互不影响
+    const entryPath = join(context.repoRoot, ENTRY_TS[entry]);
+    return existsSync(entryPath)
+      ? { command: "bun", baseArgs: ["run", ENTRY_TS[entry]], cwd: context.repoRoot }
+      : { command: "bun", baseArgs: ["run", join(REPO_SOURCE_ROOT, ENTRY_TS[entry])], cwd: context.repoRoot };
   }
   const target = AGENT_BIN_TARGETS[`${context.platform}-${context.arch}`];
   if (target === undefined) {

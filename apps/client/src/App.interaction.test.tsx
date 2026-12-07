@@ -49,6 +49,8 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
       getUiState: async () => ({ lastNovelId: process.env.RESTORE_ID || null }),
       setLastNovelId: async id => { lastNovelWrites.push(id); return { lastNovelId: id }; },
       onMessage: () => () => {}, onExit: () => () => {}, stop: async () => {},
+      // 关窗协调：未触发关闭询问时（本文件用例不覆盖关窗）只提供订阅
+      onCloseRequested: () => () => {}, resolveClose: async () => {},
     };
     const container = dom.document.createElement('div');
     dom.document.body.append(container);

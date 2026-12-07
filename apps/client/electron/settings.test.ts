@@ -2,7 +2,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveAgentModelProvider, resolveWritingModelProvider } from "@novel/shared";
+import {
+  AUTOSAVE_INTERVAL_MINUTES_MAX,
+  AUTOSAVE_INTERVAL_MINUTES_MIN,
+  DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
+  resolveAgentModelProvider,
+  resolveWritingModelProvider,
+} from "@novel/shared";
 import {
   DEFAULT_SETTINGS,
   normalizeSettings,
@@ -91,6 +97,7 @@ describe("normalizeSettings provider（接口类型）", () => {
       writingModel: { provider: "claude", modelName: "claude-sonnet-5", apiKey: "sk-w", baseUrl: "" },
       reviewModel: { provider: "openai", modelName: "gpt-5.2", apiKey: "sk-r", baseUrl: "" },
       writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      autosaveIntervalMinutes: 2,
       outputDir: "",
     });
     expect(readSettingsFile(filePath)).toEqual(saved);
@@ -111,6 +118,7 @@ describe("settings 文件读写", () => {
       writingModel: { provider: "", modelName: "m", apiKey: "k", baseUrl: "https://x/v1" },
       reviewModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
       writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      autosaveIntervalMinutes: 2,
       outputDir: "",
     });
     expect(saved.agentModel.apiKey).toBe("sk-main");
@@ -161,6 +169,7 @@ describe("resolveModelEnv 三级优先级", () => {
         writingModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
         reviewModel: { provider: "", modelName: "rm-settings", apiKey: "", baseUrl: "" },
         writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+        autosaveIntervalMinutes: 2,
         outputDir: "",
       },
       { DEEPSEEK_API_KEY: "sk-dotenv", DEEPSEEK_MODEL_NAME: "from-dotenv", WRITING_MODEL_NAME: "wm-dotenv", REVIEW_MODEL_API_KEY: "rm-key-dotenv" },
@@ -323,6 +332,7 @@ describe("normalizeSettings theme", () => {
       writingModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       reviewModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      autosaveIntervalMinutes: 2,
       outputDir: "",
     });
     expect(readSettingsFile(filePath).theme).toBe("dark");
@@ -356,6 +366,7 @@ describe("normalizeSettings writing（写作偏好系统级默认）", () => {
       writingModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       reviewModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       writing: { chapterLengthMin: 2500, chapterLengthMax: 4000, stylePassScore: 90 },
+      autosaveIntervalMinutes: 2,
       outputDir: "",
     });
     expect(saved.writing).toEqual({ chapterLengthMin: 2500, chapterLengthMax: 4000, stylePassScore: 90 });
@@ -386,6 +397,40 @@ describe("resolveWritingEnv 三级优先级", () => {
       {},
     );
     expect(Object.keys(allEmpty)).toHaveLength(0);
+  });
+});
+
+describe("normalizeSettings autosaveIntervalMinutes（正文编辑自动保存间隔）", () => {
+  test("合法整数透传；缺省 / 非整数 / 越界 / 非数字一律归默认 2 分钟（旧 settings.json 前向兼容）", () => {
+    expect(normalizeSettings({ autosaveIntervalMinutes: 5 }).autosaveIntervalMinutes).toBe(5);
+    expect(normalizeSettings({ autosaveIntervalMinutes: AUTOSAVE_INTERVAL_MINUTES_MIN }).autosaveIntervalMinutes)
+      .toBe(AUTOSAVE_INTERVAL_MINUTES_MIN);
+    expect(normalizeSettings({ autosaveIntervalMinutes: AUTOSAVE_INTERVAL_MINUTES_MAX }).autosaveIntervalMinutes)
+      .toBe(AUTOSAVE_INTERVAL_MINUTES_MAX);
+    for (const invalid of [undefined, null, "5", 0, -1, 61, 2.5, Number.NaN]) {
+      expect(normalizeSettings({ autosaveIntervalMinutes: invalid }).autosaveIntervalMinutes)
+        .toBe(DEFAULT_AUTOSAVE_INTERVAL_MINUTES);
+    }
+    // 历史配置文件没有这一项：读回即默认
+    expect(readSettingsFile(join(tmpdir(), "novel-settings-absent-autosave.json")).autosaveIntervalMinutes)
+      .toBe(DEFAULT_AUTOSAVE_INTERVAL_MINUTES);
+  });
+
+  test("写后读往返保留自动保存间隔", () => {
+    const dir = mkdtempSync(join(tmpdir(), "novel-settings-autosave-"));
+    tempDirs.push(dir);
+    const filePath = join(dir, "settings.json");
+    const saved = writeSettingsFile(filePath, {
+      theme: "system",
+      agentModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
+      writingModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
+      reviewModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
+      writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      autosaveIntervalMinutes: 10,
+      outputDir: "",
+    });
+    expect(saved.autosaveIntervalMinutes).toBe(10);
+    expect(readSettingsFile(filePath).autosaveIntervalMinutes).toBe(10);
   });
 });
 

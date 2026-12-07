@@ -5,6 +5,7 @@ import {
   characterMigrationEntrySchema,
   characterMigrationPatchSchema,
   characterSchema,
+  documentSavedSchema,
   documentStatusSchema,
   foreshadowSchema,
   newCharacterMigrationSchema,
@@ -22,6 +23,7 @@ import {
   type CharacterMigrationEntry,
   type CharacterMigrationPatch,
   type DocumentEntry,
+  type DocumentSaved,
   type Foreshadow,
   type ForeshadowEntry,
   type ForeshadowPatch,
@@ -63,6 +65,8 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  *   / `favorite|unfavorite <novelId>` / `delete <novelId>`（级联删除关联数据并清理
  *   output 产物——大纲 JSON 与正文文件）
  *   / `set-document-status <novelId> <documentId> <draft|final|published>`
+ *   / `save-document-content <novelId> <documentId>`（手动编辑保存：草稿 / 定稿正文原地覆盖，
+ *   正文内容经 **stdin** 传入——不进 argv，不受命令行长度上限约束、不出现在进程参数里）
  *   / `set-novel-creation-params <novelId> <创作条件JSON>` / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max +
  *   文风合格线三项全量替换，null=清空回落系统设置）
  *   / `add-character <novelId> <角色卡JSON>`（新增角色，version=1）
@@ -244,6 +248,19 @@ export function setNovelFavorite(
   favorite: boolean,
 ): NovelListItem {
   return toListItem(new NovelStore(db).setNovelFavorite(novelId, favorite));
+}
+
+/** save-document-content 载荷：手动编辑后的正文写回原文件并更新字数（草稿 / 定稿可编辑；
+ *  已发布 / 正文被替换 / 空内容 / 文件缺失由 store 抛可读错误，旧正文零影响），
+ *  返回 { id, wordCount }——正文 ID 不变。 */
+export function saveDocumentContent(
+  db: ReturnType<typeof openDatabase>,
+  novelId: string,
+  documentId: string,
+  content: string,
+  outputDir: string = OUTPUT_DIR,
+): DocumentSaved {
+  return new DocumentStore(db).updateDocumentContent(novelId, documentId, content, outputDir);
 }
 
 /** delete 载荷：级联删除关联数据 + best-effort 清理 output 产物（章节正文文件按
@@ -502,7 +519,7 @@ export function deleteStyleEntry(db: ReturnType<typeof openDatabase>, styleId: s
   return { deleted: styleId };
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   const [command, novelId, ...rest] = argv;
   const requestedAt = new Date();
   const db = openDatabase();
@@ -532,6 +549,15 @@ function main(argv: string[]): number {
         if (!novelId || rest.length !== 2 || !documentId) break;
         const status = new DocumentStore(db).setDocumentStatus(novelId, documentId, documentStatusSchema.parse(rawStatus));
         process.stdout.write(`${JSON.stringify(status)}\n`);
+        return 0;
+      }
+      case "save-document-content": {
+        const [documentId] = rest;
+        if (!novelId || rest.length !== 1 || !documentId) break;
+        // 正文经 stdin 传入：读到 EOF 为止（宿主写入后 end stdin）
+        const content = await Bun.stdin.text();
+        const saved = saveDocumentContent(db, novelId, documentId, content);
+        process.stdout.write(`${JSON.stringify(documentSavedSchema.parse(saved))}\n`);
         return 0;
       }
       case "rename":
@@ -615,14 +641,14 @@ function main(argv: string[]): number {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }
 
 if (import.meta.main) {
   try {
-    process.exitCode = main(process.argv.slice(2));
+    process.exitCode = await main(process.argv.slice(2));
   } catch (error: unknown) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

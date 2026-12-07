@@ -1,7 +1,16 @@
 import type { Database } from "bun:sqlite";
-import { documentSchema, documentStatusSchema, type Document, type DocumentStatus } from "@novel/shared";
+import {
+  documentSavedSchema,
+  documentSchema,
+  documentStatusSchema,
+  type Document,
+  type DocumentSaved,
+  type DocumentStatus,
+} from "@novel/shared";
 import { DEFAULT_DB_PATH, getDefaultDatabase, openDatabase } from "./db";
 import { generateUuidV7 } from "./id";
+import { OUTPUT_DIR } from "../output/outline-writer";
+import { countWords, overwriteDocumentArtifact } from "../output/document-writer";
 
 /** outlines 表行中与章节点绑定相关的列（保存正文时同事务回写） */
 interface ChapterRow {
@@ -49,7 +58,8 @@ function rowToDocument(row: DocumentRow): Document {
  * 库内保存 file_path、字数和作者手动标记的状态，历史相对路径由读取层兼容。
  * `saveChapterDocument` 单事务完成「插入元数据 + 章节点回写 document_id 并置
  * status=completed」——文件先写、库后入（由工作流编排，库失败时回滚删除文件），
- * 两处指向同一份文件。
+ * 两处指向同一份文件。手动编辑经 `updateDocumentContent` 原地覆盖文件并更新字数
+ * （正文 ID、状态与生成时间不变，文件与库行一起成功或一起保持原样）。
  */
 export class DocumentStore {
   /** 共享数据库连接构造（与其他 store 同库不同表） */
@@ -119,6 +129,73 @@ export class DocumentStore {
     `).run(value, novelId, documentId);
     if (changes === 0) throw new Error("找不到要更新的正文，可能已被替换。请刷新后重试。");
     return value;
+  }
+
+  /**
+   * 手动编辑保存（草稿 / 定稿可编辑）：原地覆盖正文文件并更新字数。正文 ID、作者标记的
+   * 状态与 `updated_at` 均不变——`updated_at` 的语义是「正文生成时间」，章卡「迁移计划
+   * 已更新」提示以它为基准，手动改字不应清掉提示。
+   *
+   * 校验（任一失败抛可读错误、零写入）：正文存在且属于该小说、状态不是已发布、内容不是
+   * 纯空白、正文文件仍在登记的位置。
+   *
+   * immediate 事务内「校验正文行 → 覆盖文件 → 更新字数」一起提交：行校验落在写锁内，
+   * 与其他进程的写入（如重新生成删旧行插新行）串行——轮到本事务时行要么仍在、要么
+   * 已被替换而拒绝。文件写入失败则事务回滚、原文件不动；库更新失败则事务回滚并把
+   * 文件还原为保存前内容——任一环节失败，旧正文的文件与库行都保持原样。
+   */
+  updateDocumentContent(
+    novelId: string,
+    documentId: string,
+    content: string,
+    outputDir: string = OUTPUT_DIR,
+  ): DocumentSaved {
+    if (content.trim().length === 0) {
+      throw new Error("正文不能为空。");
+    }
+    const wordCount = documentSchema.shape.wordCount.parse(countWords(content));
+    /** 文件已被换成新内容的凭据：失败时据此判断是否需要还原 */
+    const replaced: { filePath?: string; previous?: string } = {};
+    try {
+      // transaction(fn).immediate() 即「以 BEGIN IMMEDIATE 执行」，不是配置后再调用
+      this.db.transaction(() => {
+        const document = this.requireEditable(novelId, documentId);
+        replaced.previous = overwriteDocumentArtifact(document.file_path, content, outputDir);
+        replaced.filePath = document.file_path;
+        this.db
+          .prepare("UPDATE documents SET word_count = ? WHERE id = ?;")
+          .run(wordCount, documentId);
+      }).immediate();
+    } catch (error) {
+      if (replaced.filePath !== undefined && replaced.previous !== undefined) {
+        // 文件已换成新内容而库行回滚：还原旧正文，保持文件与库行一致
+        try {
+          overwriteDocumentArtifact(replaced.filePath, replaced.previous, outputDir);
+        } catch (restoreError) {
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new Error(`保存失败（${reason}），且旧正文还原未成功——请先备份正文文件再重试`, {
+            cause: restoreError,
+          });
+        }
+      }
+      throw error;
+    }
+    return documentSavedSchema.parse({ id: documentId, wordCount });
+  }
+
+  /** 编辑保存的目标校验（调用方在写锁内调用）：正文存在且属于该小说、状态不是已发布；
+   *  返回行供取登记的 file_path */
+  private requireEditable(novelId: string, documentId: string): DocumentRow {
+    const row = this.db
+      .prepare(`${SELECT_SQL} WHERE documents.id = ?;`)
+      .get(documentId) as DocumentRow | null;
+    if (!row || row.novel_id !== novelId) {
+      throw new Error("找不到要编辑的正文，可能已被替换。请刷新后重试。");
+    }
+    if ((row.status ?? "draft") === "published") {
+      throw new Error("已发布的正文不可编辑，请先把正文状态改为草稿或定稿。");
+    }
+    return row;
   }
 
   /** 章节点存在性 / 归属 / 类型校验（save 与 replace 共用），返回行供错误文案取章名 */

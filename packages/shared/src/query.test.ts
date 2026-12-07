@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   characterEntrySchema,
+  documentSavedSchema,
   foreshadowEntrySchema,
   locationEntrySchema,
   novelDeletedResultSchema,
@@ -132,6 +133,24 @@ describe("novelDeletedResultSchema", () => {
 
   test("空 deleted 被拒绝", () => {
     expect(() => novelDeletedResultSchema.parse({ deleted: "" })).toThrow();
+  });
+});
+
+describe("documentSavedSchema", () => {
+  test("正文编辑保存结果通过校验；0 字合法（空内容在入参层拒绝，不靠字数）", () => {
+    const parsed = documentSavedSchema.parse({ id: "0199c0de-0000-7000-8000-00000000000a", wordCount: 3210 });
+    expect(parsed.id).toBe("0199c0de-0000-7000-8000-00000000000a");
+    expect(parsed.wordCount).toBe(3210);
+    expect(documentSavedSchema.parse({ id: "a", wordCount: 0 }).wordCount).toBe(0);
+  });
+
+  test("缺 id / 空 id / 负字数 / 小数字数 / 多余字段被剥离或拒绝", () => {
+    expect(() => documentSavedSchema.parse({ wordCount: 10 })).toThrow();
+    expect(() => documentSavedSchema.parse({ id: "", wordCount: 10 })).toThrow();
+    expect(() => documentSavedSchema.parse({ id: "a", wordCount: -1 })).toThrow();
+    expect(() => documentSavedSchema.parse({ id: "a", wordCount: 1.5 })).toThrow();
+    // 未声明的键被剥离：主进程复验后只把契约字段交给渲染层
+    expect(documentSavedSchema.parse({ id: "a", wordCount: 1, status: "published" })).toEqual({ id: "a", wordCount: 1 });
   });
 });
 

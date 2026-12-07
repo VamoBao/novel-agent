@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { countWords } from "../output/document-writer";
 import { openDatabase } from "./db";
 import { DocumentStore } from "./document-store";
 import { NovelStore } from "./novel-store";
@@ -242,5 +244,166 @@ describe("DocumentStore", () => {
     expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!.filePath).toBe("n/p/第一章.md");
     const chapter = ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)!;
     expect(chapter.node.status).toBe("completed");
+  });
+});
+
+describe("DocumentStore.updateDocumentContent（手动编辑保存）", () => {
+  const tempDirs: string[] = [];
+  afterAll(async () => {
+    Bun.gc(true);
+    for (const dir of tempDirs) await rm(dir, { recursive: true, force: true });
+  });
+
+  const ORIGINAL = "旧正文第一段。\n\n旧正文第二段。";
+
+  /** 临时库 + 输出目录 + 一份已生成的草稿正文（登记绝对路径）；库句柄可在用例内关闭重开 */
+  async function editableFixture(): Promise<{
+    filePath: string;
+    outputDir: string;
+    document: { id: string; wordCount: number };
+    chapterNodeId: string;
+    store: () => DocumentStore;
+    raw: () => ReturnType<typeof openDatabase>;
+    reopen: () => DocumentStore;
+    close: () => void;
+  }> {
+    const dir = await mkdtemp(join(tmpdir(), "novel-document-edit-"));
+    tempDirs.push(dir);
+    const dbPath = join(dir, "test.db");
+    const outputDir = join(dir, "output");
+    let db = openDatabase(dbPath);
+    const outlineStore = new OutlineStore(db);
+    new NovelStore(db).createNovel({ id: NOVEL_ID });
+    const [, act] = outlineStore.saveOutlineTree(NOVEL_ID, [
+      { name: "第一部", summary: "灵脉断绝", acts: [{ name: "第一幕", summary: "市集风波", keyPlotPoints: ["拾得灵脉碎片"] }] },
+    ]);
+    const chapters = outlineStore.saveChapters(NOVEL_ID, act!.id, [
+      { name: "第一章", summary: "少年在市集拾得碎片" },
+      { name: "第二章", summary: "宗门来人追查" },
+    ]);
+    const filePath = join(outputDir, "第一章.md");
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, ORIGINAL);
+    const document = new DocumentStore(db).saveChapterDocument(
+      NOVEL_ID,
+      chapters[0]!.id,
+      filePath,
+      countWords(ORIGINAL),
+    );
+    return {
+      filePath,
+      outputDir,
+      document: { id: document.id, wordCount: document.wordCount },
+      chapterNodeId: chapters[0]!.id,
+      store: () => new DocumentStore(db),
+      raw: () => db,
+      // 关闭并以新连接重新打开库：断点后据此断言真正落盘的状态
+      reopen: () => {
+        db.close();
+        db = openDatabase(dbPath);
+        return new DocumentStore(db);
+      },
+      close: () => db.close(),
+    };
+  }
+
+  test("保存成功：文件内容与字数更新，正文 ID / 状态 / 生成时间不变；草稿与定稿均可保存", async () => {
+    const f = await editableFixture();
+    const before = f.store().getDocumentByChapter(f.chapterNodeId)!;
+    const edited = "新正文第一段。\n\n新正文第二段。";
+    const reopened = f.reopen();
+    expect(reopened.updateDocumentContent(NOVEL_ID, f.document.id, edited, f.outputDir)).toEqual({
+      id: f.document.id,
+      wordCount: countWords(edited),
+    });
+    expect(readFileSync(f.filePath, "utf8")).toBe(edited);
+    expect(reopened.getDocumentByChapter(f.chapterNodeId)).toEqual({ ...before, wordCount: countWords(edited) });
+
+    reopened.setDocumentStatus(NOVEL_ID, f.document.id, "final");
+    reopened.updateDocumentContent(NOVEL_ID, f.document.id, "定稿后的修改", f.outputDir);
+    expect(reopened.getDocumentByChapter(f.chapterNodeId)).toMatchObject({
+      status: "final",
+      wordCount: countWords("定稿后的修改"),
+    });
+    f.close();
+  });
+
+  test("校验拒绝：已发布 / 不存在 / 异小说 / 纯空白 / 文件缺失——均零写入", async () => {
+    const f = await editableFixture();
+    const expectUntouched = () => {
+      expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
+      expect(f.store().getDocumentByChapter(f.chapterNodeId)!.wordCount).toBe(f.document.wordCount);
+    };
+    f.store().setDocumentStatus(NOVEL_ID, f.document.id, "published");
+    expect(() => f.store().updateDocumentContent(NOVEL_ID, f.document.id, "改动", f.outputDir)).toThrow(
+      "已发布的正文不可编辑",
+    );
+    expectUntouched();
+    f.store().setDocumentStatus(NOVEL_ID, f.document.id, "draft");
+    expect(() => f.store().updateDocumentContent(NOVEL_ID, "no-such-document", "改动", f.outputDir)).toThrow(
+      "找不到要编辑的正文",
+    );
+    expect(() => f.store().updateDocumentContent(OTHER_NOVEL_ID, f.document.id, "改动", f.outputDir)).toThrow(
+      "找不到要编辑的正文",
+    );
+    for (const blank of ["", "   ", "\n\n\t"]) {
+      expect(() => f.store().updateDocumentContent(NOVEL_ID, f.document.id, blank, f.outputDir)).toThrow(
+        "正文不能为空",
+      );
+    }
+    expectUntouched();
+    // 正文文件被移走：不在登记路径重建，库行不动
+    rmSync(f.filePath);
+    expect(() => f.store().updateDocumentContent(NOVEL_ID, f.document.id, "改动", f.outputDir)).toThrow(
+      "正文文件不存在或无法读取",
+    );
+    expect(readdirSync(dirname(f.filePath))).toEqual([]);
+    expect(f.store().getDocumentByChapter(f.chapterNodeId)!.wordCount).toBe(f.document.wordCount);
+    f.close();
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "断点：文件写入失败 → 事务回滚；重新打开库断言库行与文件均为旧正文",
+    async () => {
+      const f = await editableFixture();
+      const folder = dirname(f.filePath);
+      chmodSync(folder, 0o500);
+      let failure: unknown;
+      try {
+        f.store().updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
+      } catch (error) {
+        failure = error;
+      }
+      chmodSync(folder, 0o700);
+      expect(failure).toBeInstanceOf(Error);
+      const reopened = f.reopen();
+      expect(reopened.getDocumentByChapter(f.chapterNodeId)!.wordCount).toBe(f.document.wordCount);
+      expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
+      expect(readdirSync(folder)).toEqual(["第一章.md"]);
+      // 目录恢复可写后重试成功
+      reopened.updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
+      expect(readFileSync(f.filePath, "utf8")).toBe("新正文");
+      f.close();
+    },
+  );
+
+  test("断点：库更新失败 → 事务回滚且文件被还原；重新打开库断言库行与文件均为旧正文", async () => {
+    const f = await editableFixture();
+    f.raw().exec(`
+      CREATE TRIGGER reject_word_count BEFORE UPDATE OF word_count ON documents
+      BEGIN SELECT RAISE(ABORT, '注入的库更新失败'); END;
+    `);
+    expect(() => f.store().updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir)).toThrow(
+      "注入的库更新失败",
+    );
+    f.raw().exec("DROP TRIGGER reject_word_count;");
+    const reopened = f.reopen();
+    expect(reopened.getDocumentByChapter(f.chapterNodeId)!.wordCount).toBe(f.document.wordCount);
+    expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
+    expect(readdirSync(dirname(f.filePath))).toEqual(["第一章.md"]);
+    // 故障排除后重试成功
+    reopened.updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
+    expect(readFileSync(f.filePath, "utf8")).toBe("新正文");
+    f.close();
   });
 });

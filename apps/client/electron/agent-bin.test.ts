@@ -26,21 +26,64 @@ function contextOf(
   return { packaged, platform, arch, resourcesPath, repoRoot: "/repo" };
 }
 
+/** 伪造一个含源码入口的仓库根（解析器只验入口存在性） */
+function fixtureRepo(): string {
+  const repo = mkdtempSync(join(tmpdir(), "novel-agent-repo-fixture-"));
+  mkdirSync(join(repo, "apps", "agent", "src"), { recursive: true });
+  for (const entry of ["headless", "query"] as const) {
+    writeFileSync(join(repo, "apps", "agent", "src", `${entry}.ts`), "");
+  }
+  return repo;
+}
+
+function devContext(repoRoot: string): AgentBinContext {
+  return { packaged: false, platform: "linux", arch: "x64", resourcesPath: "/res", repoRoot };
+}
+
 describe("resolveAgentSpawnCommand：dev 态（与历史行为一致）", () => {
   test("headless：bun run + 仓库相对入口 + cwd 仓库根", () => {
-    expect(resolveAgentSpawnCommand("headless", contextOf(false, "linux", "x64", "/res"))).toEqual({
-      command: "bun",
-      baseArgs: ["run", "apps/agent/src/headless.ts"],
-      cwd: "/repo",
-    });
+    const repo = fixtureRepo();
+    try {
+      expect(resolveAgentSpawnCommand("headless", devContext(repo))).toEqual({
+        command: "bun",
+        baseArgs: ["run", "apps/agent/src/headless.ts"],
+        cwd: repo,
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test("query：同形态、入口不同", () => {
-    expect(resolveAgentSpawnCommand("query", contextOf(false, "win32", "x64", "/res"))).toEqual({
-      command: "bun",
-      baseArgs: ["run", "apps/agent/src/query.ts"],
-      cwd: "/repo",
-    });
+    const repo = fixtureRepo();
+    try {
+      expect(resolveAgentSpawnCommand("query", devContext(repo))).toEqual({
+        command: "bun",
+        baseArgs: ["run", "apps/agent/src/query.ts"],
+        cwd: repo,
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("cwd（推断出的仓库根）里没有源码入口：改用本仓库的入口绝对路径（cwd 仍取该根）", () => {
+    // electron-vite 以 apps/client 为 cwd 启动时，app 路径的上两级只是 apps/，其中的
+    // apps/agent 并不存在——历史实现会 spawn 出 Module not found 的查询子进程
+    const repo = mkdtempSync(join(tmpdir(), "novel-agent-repo-empty-"));
+    try {
+      for (const entry of ["headless", "query"] as const) {
+        const resolved = resolveAgentSpawnCommand(entry, devContext(repo));
+        expect(resolved.command).toBe("bun");
+        expect(resolved.cwd).toBe(repo);
+        expect(resolved.baseArgs[0]).toBe("run");
+        // 兜底入口指向本仓库真实源码（绝对路径，不随 cwd 解析）
+        expect(resolved.baseArgs[1]).toMatch(/apps\/agent\/src\/(headless|query)\.ts$/);
+        expect(resolved.baseArgs[1]!.startsWith("/")).toBe(true);
+      }
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test("dev 态不触碰 resourcesPath（其中无二进制也照常解析）", () => {

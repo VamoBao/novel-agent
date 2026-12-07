@@ -21,6 +21,7 @@ import { CharacterProfile, WorldviewProfile } from "./library/ReadOnlyProfiles";
 import { NovelInfo } from "./library/NovelInfo";
 import { OutlineNodeCard } from "./OutlineNodeCard";
 import type { ChapterForeshadow } from "./OutlineNodeCard";
+import { pruneEditDrafts } from "./chapter-writing/edit-drafts";
 import { advanceWriteSession, isWriting, type ChapterWriteSession } from "./chapter-writing/write-session";
 import type { Selection } from "./StructureTreePanel";
 import { chapterOptions } from "../chapter-options";
@@ -49,6 +50,8 @@ interface PreviewPaneProps {
   /** 章节正文生成完成（run_finished）后刷新详情（章节点 id 稳定，选中保持） */
   onDocumentSaved?: () => void;
   onDocumentStatusChange?: (novelId: string, documentId: string, status: DocumentStatus) => Promise<void>;
+  /** 保存手动编辑后的正文（草稿 / 定稿）；不传则章卡不显示编辑入口 */
+  onSaveDocumentContent?: (novelId: string, documentId: string, content: string) => Promise<void>;
   /** 新建文风态（App 持有，镜像新建角色）：提交 / 取消 / 改选节点时退出 */
   creatingStyle?: boolean;
   onStyleCreatedSubmitted?: (entry: StyleReferenceEntry) => void;
@@ -401,6 +404,7 @@ export function PreviewPane({
   onForeshadowSaved,
   onDocumentSaved,
   onDocumentStatusChange,
+  onSaveDocumentContent,
   creatingStyle = false,
   onStyleCreatedSubmitted,
   onStyleCreatedCancelled,
@@ -415,6 +419,12 @@ export function PreviewPane({
   onSavedRef.current = onDocumentSaved;
   const [regenConfirmNode, setRegenConfirmNode] = useState<OutlineNodeEntry | null>(null);
   const writing = isWriting(writeSession);
+
+  // 正文被重新生成替换（换新 ID）或整本删除后，它的编辑草稿已无处可存：清掉，
+  // 在途保存返回时发现草稿不在即不再写回。只清当前这本小说里已不存在的正文。
+  useEffect(() => {
+    if (detail) pruneEditDrafts(detail.novel.id, new Set(detail.documents.map((entry) => entry.id)));
+  }, [detail]);
   const updateSession = (next: ChapterWriteSession): void => {
     sessionRef.current = next;
     setWriteSession(next);
@@ -500,7 +510,9 @@ export function PreviewPane({
     body = node ? (
       <>
         <OutlineNodeCard
+          key={node.id}
           node={node}
+          novelId={detail.novel.id}
           hasChapters={detail.outlineNodes.some(
             (n) => n.parentId === node.id && n.type === "chapter",
           )}
@@ -508,6 +520,9 @@ export function PreviewPane({
           document={document}
           onChangeDocumentStatus={document && onDocumentStatusChange
             ? (status) => onDocumentStatusChange(detail.novel.id, document.id, status)
+            : undefined}
+          onSaveDocumentContent={document && onSaveDocumentContent
+            ? (content) => onSaveDocumentContent(detail.novel.id, document.id, content)
             : undefined}
           castNames={node.type === "chapter" ? toChapterCastNames(node, detail) : undefined}
           staleMigrations={

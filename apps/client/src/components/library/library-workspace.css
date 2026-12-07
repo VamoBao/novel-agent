@@ -143,6 +143,19 @@
 .chapter-document-status label { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: var(--font-sm); }
 .chapter-document-status select { width: auto; }
 .chapter-document-saving { color: var(--fg-muted); font-size: var(--font-xs); }
+/* 正文卡头部工具区：编辑入口 + 状态下拉（同一动作行，按钮与下拉等高） */
+.browse-app .preview .chapter-document-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-left: auto; }
+/* 章内正文编辑器（草稿 / 定稿手动修改）：输入框随内容撑开，排版沿用正文阅读的行高 */
+.browse-app .preview .chapter-document-editor { margin-top: 4px; }
+.browse-app .preview .chapter-document-editor textarea { min-height: 360px; resize: none; line-height: 1.9; }
+.browse-app .preview .chapter-editor-error { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; }
+.browse-app .preview .chapter-editor-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; color: var(--fg-muted); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.browse-app .preview .chapter-editor-status .is-error { color: var(--danger); }
+.browse-app .preview .chapter-editor-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+/* 未保存修改横幅：离开编辑器时保存失败（错误语义）或仍在保存（警告语义） */
+.browse-app .preview .chapter-draft-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border-warning); border-radius: var(--radius-md); background: var(--bg-warning-subtle); font-size: var(--font-sm); line-height: 1.6; }
+.browse-app .preview .chapter-draft-banner[role="alert"] { border-color: var(--border-danger); background: var(--bg-danger-subtle); }
+.browse-app .preview .chapter-draft-banner button { min-height: var(--control-h-sm); margin-left: auto; padding: 4px 10px; }
 .browse-app .preview .migration-head { margin-bottom: 14px; }
 .browse-app .preview .migration-head .card-label { margin: 0; }
 .browse-app .preview .migration-head .tree-group-btn { margin-left: auto; flex: none; }

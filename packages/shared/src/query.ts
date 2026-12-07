@@ -162,6 +162,15 @@ export const novelDetailSchema = z.object({
 });
 export type NovelDetail = z.infer<typeof novelDetailSchema>;
 
+/** save-document-content 命令的结果：正文手动编辑保存后的元数据。
+ *  原地覆盖同一份文件与同一行记录——正文 ID 不变；正文状态与生成时间不变，故不回传。
+ *  wordCount 为保存后的字数（不含空白字符）。 */
+export const documentSavedSchema = z.object({
+  id: z.string().min(1).describe("被保存的正文 ID（documents 表主键，与入参一致）"),
+  wordCount: documentSchema.shape.wordCount.describe("保存后的正文字数（不含空白字符）"),
+});
+export type DocumentSaved = z.infer<typeof documentSavedSchema>;
+
 /** delete 命令的结果：被删除的小说创作 ID */
 export const novelDeletedResultSchema = z.object({
   deleted: z.string().min(1).describe("被删除的小说创作 ID"),

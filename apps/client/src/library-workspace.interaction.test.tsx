@@ -21,7 +21,7 @@ test("顶栏选中后紧随管理操作，书库整页统一管理并与浏览�
       deleteNovel:async(id)=>({deleted:id}),
       getUiState:async()=>({lastNovelId:null}),
       setLastNovelId:async(id)=>{lastNovelWrites.push(id);return {lastNovelId:id}},
-      onMessage:()=>()=>{},onExit:()=>()=>{},stop:async()=>{}};
+      onMessage:()=>()=>{},onExit:()=>()=>{},onCloseRequested:()=>()=>{},resolveClose:async()=>{},stop:async()=>{}};
     const box=dom.document.createElement('div');dom.document.body.append(box);const root=createRoot(box);
     await act(async()=>root.render(createElement(App)));
     // 未选中：顶栏只有「选择小说」，不出现任何管理操作
@@ -134,7 +134,7 @@ test.each(["character", "worldview"])("资料预览分区保留全部设定：%s
     const {act,createElement}=await import('react');const {createRoot}=await import('react-dom/client');
     const {PreviewPane}=await import('./src/components/PreviewPane');
     const {novelDetailSchema}=await import('@novel/shared');
-    dom.agent={onMessage:()=>()=>{},onExit:()=>()=>{},stop:async()=>{}};
+    dom.agent={onMessage:()=>()=>{},onExit:()=>()=>{},onCloseRequested:()=>()=>{},resolveClose:async()=>{},stop:async()=>{}};
     const character={id:'private-character',version:1,updatedAt:'',basicInfo:{name:'林舟',gender:'女',appearance:'银色短发'},
       core:{narrativeRole:'主角',desire:'找回父亲的记忆',fear:'忘记自己的姓名'},background:'灯塔守望者的后代',
       personality:'谨慎而执拗',characterGoal:'重建潮汐档案',creationPurpose:'追问记忆与身份的关系',trajectory:'从逃避到面对',endingDirection:'选择保留伤痛',relationships:'与修复师结成同盟'};

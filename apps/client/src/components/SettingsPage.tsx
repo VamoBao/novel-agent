@@ -12,12 +12,16 @@ import {
 } from "lucide-react";
 import type { AppSettings, SettingsSnapshot, ThemeSetting } from "../../electron/settings";
 import {
+  AUTOSAVE_INTERVAL_MINUTES_MAX,
+  AUTOSAVE_INTERVAL_MINUTES_MIN,
+  DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
   DEFAULT_CHAPTER_LENGTH_MAX,
   DEFAULT_CHAPTER_LENGTH_MIN,
   DEFAULT_STYLE_PASS_SCORE,
   MODEL_PROVIDER_BASE_URLS,
   type ModelProvider,
 } from "@novel/shared";
+import { autosaveIntervalToForm, parseAutosaveIntervalForm } from "../autosave-interval-form";
 import { parseWritingPrefsForm } from "../writing-prefs-form";
 import { TokenUsagePanel } from "./token-usage/TokenUsagePanel";
 
@@ -65,7 +69,7 @@ const CATEGORIES: { id: SettingsCategory; label: string; icon: LucideIcon }[] = 
 ];
 
 /** 表单态：主题 + 三族模型各四字段（provider + Key + 模型名 + Base URL）+ 写作偏好三字段
- *  （空串 = 未设置）+ 产物输出目录（空串 = 场景默认目录） */
+ *  （空串 = 未设置）+ 产物输出目录（空串 = 场景默认目录）+ 自动保存间隔（空串 = 默认间隔） */
 interface FormState {
   theme: ThemeSetting;
   agentProvider: ModelProvider;
@@ -84,6 +88,7 @@ interface FormState {
   chapterLengthMax: string;
   stylePassScore: string;
   outputDir: string;
+  autosaveIntervalMinutes: string;
 }
 
 /** 三族模型的 provider 字段（下拉框选中态 / 设置文件原值 / 用户是否编辑过连接字段） */
@@ -108,6 +113,7 @@ const EMPTY_FORM: FormState = {
   chapterLengthMax: "",
   stylePassScore: "",
   outputDir: "",
+  autosaveIntervalMinutes: "",
 };
 
 /** 连接字段 → 所属模型组：编辑任一连接字段即固化该组当前显示的接口类型 */
@@ -201,7 +207,8 @@ interface SettingsPageProps {
  * Base URL（写作 / 校审两组三项需同时配置才启用独立模型，留空回落 Agent 模型；
  * 校审用于章节正文生成后的三段审校，保存后下一次生成正文时生效）；
  * 写作偏好：章节篇幅范围与文风合格线的系统级默认（留空 = 内置默认 2000~3000 字 /
- * 80 分；单本小说可在书库右键「写作偏好」单独覆盖，优先级更高）+ 产物输出目录；
+ * 80 分；单本小说可在书库右键「写作偏好」单独覆盖，优先级更高）+ 产物输出目录 +
+ * 正文编辑的自动保存间隔（留空 = 默认间隔；下一次进入编辑生效）；
  * 外观：主题三选（保存即生效）。已配置的 Key 默认掩码，可用眼睛按钮切换。
  *
  * provider 载入时按 agent 侧同一规则回显生效选项（历史配置缺 provider 时按
@@ -267,6 +274,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           chapterLengthMax: settings.writing.chapterLengthMax?.toString() ?? "",
           stylePassScore: settings.writing.stylePassScore?.toString() ?? "",
           outputDir: settings.outputDir,
+          autosaveIntervalMinutes: autosaveIntervalToForm(settings.autosaveIntervalMinutes),
         });
       })
       .catch((e: unknown) => {
@@ -306,6 +314,11 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       setError(parsed.error);
       return;
     }
+    const autosave = parseAutosaveIntervalForm(form.autosaveIntervalMinutes);
+    if (!autosave.ok) {
+      setError(autosave.error);
+      return;
+    }
     setSaving(true);
     setError(null);
     // 未编辑该组连接时写回设置文件原值（空串 = 保持「按地址迁移」语义）
@@ -331,6 +344,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       },
       writing: parsed.prefs,
       outputDir: form.outputDir,
+      autosaveIntervalMinutes: autosave.minutes,
     };
     window.agent
       .saveSettings(settings)
@@ -566,6 +580,29 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     </div>
   );
 
+  /** 正文编辑组（写作偏好分类——草稿与定稿手动修改时的保存行为） */
+  const editingGroup = (
+    <div className="settings-group">
+      <p className="settings-group-label">正文编辑——手动修改草稿与定稿</p>
+      <div className="field">
+        <label htmlFor="settings-autosave-interval">自动保存间隔（分钟）</label>
+        <input
+          id="settings-autosave-interval"
+          inputMode="numeric"
+          value={form.autosaveIntervalMinutes}
+          disabled={saving}
+          placeholder={String(DEFAULT_AUTOSAVE_INTERVAL_MINUTES)}
+          onChange={(e) => setField("autosaveIntervalMinutes", e.target.value)}
+        />
+      </div>
+      <p className="settings-hint">
+        编辑中的正文每隔该间隔自动保存一次（{AUTOSAVE_INTERVAL_MINUTES_MIN}~{AUTOSAVE_INTERVAL_MINUTES_MAX}
+        的整数）；留空使用默认 {DEFAULT_AUTOSAVE_INTERVAL_MINUTES} 分钟。随时可按 Ctrl / ⌘ + S 立即保存，
+        切换章节或关闭窗口前也会自动保存。保存后下一次进入编辑生效。
+      </p>
+    </div>
+  );
+
   /** 外观组（外观分类） */
   const appearanceGroup = (
     <div className="settings-group">
@@ -633,6 +670,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                 <>
                   {writingPrefsGroup}
                   {outputDirGroup}
+                  {editingGroup}
                 </>
               ) : null}
               {category === "appearance" ? appearanceGroup : null}

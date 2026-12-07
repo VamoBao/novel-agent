@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
+  autosaveIntervalMinutesSchema,
   chapterLengthBoundSchema,
+  DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
   parseModelProvider,
   resolveAgentModelProvider,
   resolveReviewModelProvider,
@@ -20,7 +22,8 @@ import {
  * Agent 模型）与**写作偏好系统级默认**（章节篇幅 min/max + 文风合格线，
  * null=未设置回落内置默认 2000~3000 / 80；单本小说可在书库右键「写作偏好」
  * 单独覆盖，优先级更高）。校审模型用于章节正文三段审校，三项未配齐时
- * 整体回落 Agent 模型。
+ * 整体回落 Agent 模型。另有**正文编辑自动保存间隔**（autosaveIntervalMinutes，
+ * 分钟整数 1~60、默认 2）——纯客户端行为，由编辑器定时器读取，不注入子进程。
  *
  * provider 为空串表示**历史配置未设置**：agent 侧按有效地址迁移（DeepSeek 官方
  * 地址 → deepseek，其余 → openai；Agent 地址留空沿用 DeepSeek，独立写作 / 校审
@@ -68,6 +71,9 @@ export interface AppSettings {
   writing: WritingPrefsSettings;
   /** 章节正文产物输出根目录；空串 = 未设置（打包态默认 userData/output、开发态默认仓库 output/） */
   outputDir: string;
+  /** 正文手动编辑的自动保存间隔（分钟，1~60 整数）；旧 settings.json 缺省 / 非法归默认 2。
+   *  纯客户端行为（编辑器定时器读取），不注入 agent 子进程 */
+  autosaveIntervalMinutes: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -78,6 +84,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reviewModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
   writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
   outputDir: "",
+  autosaveIntervalMinutes: DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
 };
 
 /** 单字段还原：非字符串一律空串，字符串 trim（粘贴的换行/空白无效化） */
@@ -134,7 +141,14 @@ function normalizeWritingGroup(raw: unknown): WritingPrefsSettings {
   };
 }
 
-/** 还原为合法设置对象：未知字段忽略（前向兼容手工编辑）、字符串 trim / 非字符串归空串、theme 枚举非法归 system、provider 非法归空串、写作偏好非法值归 null */
+/** 自动保存间隔还原：整数且在边界内保留，其余（缺省 / 手改非法）归默认 2 分钟 */
+function normalizeAutosaveInterval(value: unknown): number {
+  return typeof value === "number" && autosaveIntervalMinutesSchema.safeParse(value).success
+    ? value
+    : DEFAULT_AUTOSAVE_INTERVAL_MINUTES;
+}
+
+/** 还原为合法设置对象：未知字段忽略（前向兼容手工编辑）、字符串 trim / 非字符串归空串、theme 枚举非法归 system、provider 非法归空串、写作偏好非法值归 null、自动保存间隔非法归默认 */
 export function normalizeSettings(raw: unknown): AppSettings {
   const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
@@ -146,6 +160,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
     reviewModel: normalizeModelGroup(source.reviewModel),
     writing: normalizeWritingGroup(source.writing),
     outputDir: normalizeString(source.outputDir),
+    autosaveIntervalMinutes: normalizeAutosaveInterval(source.autosaveIntervalMinutes),
   };
 }
 

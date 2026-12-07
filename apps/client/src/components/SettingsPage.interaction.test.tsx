@@ -133,10 +133,14 @@ test("设置页结构：左导航四项、默认模型设置、切换渲染对�
           "校审模型——章节正文审校专用",
         ],
       },
-      // 写作偏好：篇幅 / 合格线 + 产物输出目录（正文文件去向与写作直接相关）
+      // 写作偏好：篇幅 / 合格线 + 产物输出目录（正文文件去向与写作直接相关）+ 正文编辑（自动保存间隔）
       writing: {
         active: "写作偏好",
-        groups: ["写作偏好（默认）——章节正文生成", "产物输出目录——章节正文文件"],
+        groups: [
+          "写作偏好（默认）——章节正文生成",
+          "产物输出目录——章节正文文件",
+          "正文编辑——手动修改草稿与定稿",
+        ],
       },
       // 外观：主题三选
       appearance: { active: "外观", groups: ["外观"] },
@@ -599,6 +603,109 @@ test("API Key 默认掩码，可独立显隐，空值有占位，保存主题时
     expect(saved.reviewModel.apiKey).toBe("review-file-key");
     const env = resolveModelEnv(saved, { AGENT_MODEL_PROVIDER: "claude", AGENT_MODEL_BASE_URL: "https://api.anthropic.com/v1" }, {});
     expect(env.AGENT_MODEL_PROVIDER).toBe("claude");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("自动保存间隔：回填已存值，修改后保存落盘，留空回落默认，非法值报错且不保存", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "novel-settings-autosave-"));
+  const filePath = join(dir, "settings.json");
+  try {
+    writeSettingsFile(filePath, normalizeSettings({ autosaveIntervalMinutes: 15 }));
+    const probe = `
+      import { Window } from 'happy-dom';
+      import { readSettingsFile, resolveEffectiveModelSettings, writeSettingsFile } from './electron/settings';
+      const dom = new Window({ url: 'http://localhost' });
+      Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
+      const { act, createElement } = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { SettingsPage } = await import('./src/components/SettingsPage');
+      const filePath = process.env.SETTINGS_PROBE_FILE;
+      let saves = 0;
+      dom.agent = {
+        getSettings: async () => {
+          const settings = readSettingsFile(filePath);
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, {}, {}), defaultOutputDir: "/default/output" };
+        },
+        saveSettings: async (settings) => { saves += 1; return { settings: writeSettingsFile(filePath, settings), filePath }; },
+      };
+      const container = dom.document.createElement('div');
+      dom.document.body.append(container);
+      const root = createRoot(container);
+      let closed = false;
+      await act(async () => { root.render(createElement(SettingsPage, { onClose: () => { closed = true; } })); });
+      const navButton = [...dom.document.querySelectorAll('.settings-nav button')].find((b) => b.textContent.includes('写作偏好'));
+      await act(async () => { navButton.click(); });
+      // 正文编辑组排在写作偏好与产物输出目录之后
+      const group = dom.document.querySelectorAll('.settings-group')[2];
+      const input = group.querySelector('#settings-autosave-interval');
+      const label = group.querySelector('label').textContent;
+      const loaded = input.value;
+      const enter = async (value) => act(async () => {
+        Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new dom.Event('input', { bubbles: true }));
+      });
+      const save = () => act(async () => { dom.document.querySelector('.settings-actions button.primary').click(); });
+      // 非法值：报错、不提交
+      await enter('90');
+      await save();
+      const outOfRange = {
+        error: dom.document.querySelector('.form-error')?.textContent ?? null,
+        stored: readSettingsFile(filePath).autosaveIntervalMinutes,
+      };
+      await enter('2.5');
+      await save();
+      const decimalError = dom.document.querySelector('.form-error')?.textContent ?? null;
+      // 合法值：保存并关闭页面
+      await enter(' 7 ');
+      await save();
+      const saved = readSettingsFile(filePath).autosaveIntervalMinutes;
+      // 重新进入：卸载后重新挂载（同根重复渲染不会重置表单态），回填已存值；留空保存回落默认
+      await act(async () => root.unmount());
+      closed = false;
+      const second = createRoot(container);
+      await act(async () => { second.render(createElement(SettingsPage, { onClose: () => { closed = true; } })); });
+      const navAgain = [...dom.document.querySelectorAll('.settings-nav button')].find((b) => b.textContent.includes('写作偏好'));
+      await act(async () => { navAgain.click(); });
+      const reopened = dom.document.querySelector('#settings-autosave-interval');
+      const reloaded = reopened.value;
+      const placeholder = reopened.placeholder;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value').set.call(reopened, '');
+        reopened.dispatchEvent(new dom.Event('input', { bubbles: true }));
+      });
+      await save();
+      const blank = readSettingsFile(filePath).autosaveIntervalMinutes;
+      await act(async () => second.unmount());
+      await dom.happyDOM.close();
+      process.stdout.write(JSON.stringify({
+        label, loaded, outOfRange, decimalError, saved, reloaded, placeholder, blank, closed, saves,
+      }));
+    `;
+    const proc = Bun.spawn([process.execPath, "--eval", probe], {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      env: { ...process.env, SETTINGS_PROBE_FILE: filePath }, stdout: "pipe", stderr: "pipe",
+    });
+    const [stdout, stderr, exit] = await Promise.all([
+      new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+    ]);
+    expect(stderr).toBe("");
+    expect(exit).toBe(0);
+    expect(JSON.parse(stdout)).toEqual({
+      label: "自动保存间隔（分钟）",
+      loaded: "15",
+      // 越界：报错且不提交（已存值不变）
+      outOfRange: { error: "自动保存间隔须为 1~60 的整数（分钟）", stored: 15 },
+      decimalError: "自动保存间隔须为 1~60 的整数（分钟）",
+      saved: 7,
+      reloaded: "7",
+      placeholder: "2",
+      blank: 2,
+      closed: true,
+      // 非法两次未提交；合法一次 + 留空一次 = 两次保存
+      saves: 2,
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

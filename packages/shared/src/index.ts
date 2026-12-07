@@ -85,7 +85,17 @@ export {
   type OutlineNode,
   type OutlineNodePatch,
 } from "./outline-node";
-export { documentSchema, documentStatusSchema, type Document, type DocumentStatus } from "./document";
+export {
+  documentSchema,
+  documentStatusSchema,
+  countDocumentWords,
+  autosaveIntervalMinutesSchema,
+  AUTOSAVE_INTERVAL_MINUTES_MIN,
+  AUTOSAVE_INTERVAL_MINUTES_MAX,
+  DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
+  type Document,
+  type DocumentStatus,
+} from "./document";
 export { buildChapterOrder, type ChapterOrderNode } from "./outline-order";
 export {
   reviewIssueKindSchema,
@@ -169,6 +179,7 @@ export {
   locationEntrySchema,
   styleReferenceEntrySchema,
   novelDetailSchema,
+  documentSavedSchema,
   novelDeletedResultSchema,
   type NovelListItem,
   type CharacterEntry,
@@ -178,6 +189,7 @@ export {
   type LocationEntry,
   type StyleReferenceEntry,
   type NovelDetail,
+  type DocumentSaved,
   type NovelDeletedResult,
 } from "./query";
 export { AGENT_BIN_TARGETS, agentBinFileName, type AgentBinEntry } from "./agent-bin";

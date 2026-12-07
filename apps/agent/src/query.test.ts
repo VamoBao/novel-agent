@@ -15,6 +15,7 @@ import { OutlineStore } from "./state/outline-store";
 import { WorldviewStore } from "./state/worldview-store";
 import { WorkflowInstanceStore } from "./state/workflow-instance-store";
 import { writeDocumentArtifact } from "./output/document-writer";
+import { countDocumentWords } from "@novel/shared";
 import {
   addMigrationEntry,
   addStyleEntry,
@@ -23,6 +24,7 @@ import {
   deleteNovel,
   deleteStyleEntry,
   renameNovel,
+  saveDocumentContent,
   setNovelCreationParams,
   setNovelFavorite,
   cancelMigrationEntry,
@@ -854,5 +856,98 @@ describe("query CLI 角色迁移（add / update / confirm / cancel + 详情契�
     expect(raw.query("SELECT COUNT(*) AS c FROM character_migrations").get()).toEqual({ c: 0 });
     expect(raw.query("SELECT COUNT(*) AS c FROM character_migration_versions").get()).toEqual({ c: 0 });
     db.close();
+  });
+});
+
+describe("query CLI save-document-content（手动编辑保存）", () => {
+  /** 一本小说 + 一幕一章 + 一份登记为相对路径的草稿正文 */
+  async function documentFixture() {
+    const { db, dir, outputDir } = await newFixture();
+    const id = "aaaaaaaa-0000-7000-8000-000000000031";
+    new NovelStore(db).createNovel({ id, name: "手动编辑之书" });
+    const outlines = new OutlineStore(db);
+    const [, act] = outlines.saveOutlineTree(id, [
+      { name: "部", summary: "梗概", acts: [{ name: "幕", summary: "梗概", keyPlotPoints: ["点"] }] },
+    ]);
+    const chapters = outlines.saveChapters(id, act!.id, [{ name: "第一章", summary: "开场" }]);
+    const document = new DocumentStore(db).saveChapterDocument(
+      id,
+      chapters[0]!.id,
+      writeDocumentArtifact(join("手动编辑之书", "第一章.md"), "旧正文", outputDir),
+      3,
+    );
+    return { db, dir, outputDir, id, document, chapterNodeId: chapters[0]!.id };
+  }
+
+  test("函数级：写回原文件并更新字数，返回 { id, wordCount }；已发布 / 空内容拒绝且零写入", async () => {
+    const { db, outputDir, id, document } = await documentFixture();
+    try {
+      const edited = "作者改过的正文。\n换行一段，含 \"引号\" 与 \\反斜杠\\。";
+      expect(saveDocumentContent(db, id, document.id, edited, outputDir)).toEqual({
+        id: document.id,
+        wordCount: countDocumentWords(edited),
+      });
+      const entry = buildNovelDetail(db, id, outputDir).documents[0]!;
+      expect(entry).toMatchObject({ id: document.id, content: edited, status: "draft", updatedAt: document.updatedAt });
+
+      for (const blank of ["", "  \n"]) {
+        expect(() => saveDocumentContent(db, id, document.id, blank, outputDir)).toThrow("正文不能为空");
+      }
+      expect(() => saveDocumentContent(db, id, "no-such-document", "改动", outputDir)).toThrow("找不到要编辑的正文");
+      new DocumentStore(db).setDocumentStatus(id, document.id, "published");
+      expect(() => saveDocumentContent(db, id, document.id, "再改", outputDir)).toThrow("已发布的正文不可编辑");
+      // 以上拒绝均零写入
+      expect(buildNovelDetail(db, id, outputDir).documents[0]).toMatchObject({ content: edited, wordCount: countDocumentWords(edited) });
+    } finally {
+      db.close();
+    }
+  });
+
+  test("真实 CLI：正文经 stdin 传入（长文与特殊字符不受命令行限制），落盘可回读；空内容 / 已发布非零退出且零写入", async () => {
+    const { db, dir, outputDir, id, document } = await documentFixture();
+    const dbPath = db.filename;
+    db.close();
+    const run = (documentId: string, input: string) =>
+      JSON.parse(execFileSync("bun", [join(import.meta.dir, "query.ts"), "save-document-content", id, documentId], {
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, NOVEL_DB_PATH: dbPath, NOVEL_OUTPUT_DIR: outputDir },
+        input,
+      }));
+    const stderrOf = (documentId: string, input: string): string => {
+      try {
+        run(documentId, input);
+      } catch (error) {
+        return (error as { stderr?: string }).stderr ?? "";
+      }
+      throw new Error("应当以非零退出");
+    };
+    // 远超 Windows 命令行 32K 字符上限的长文：经 stdin 不受限制
+    const longText = '他说："走。"\n'.repeat(9000);
+    expect(run(document.id, longText)).toEqual({ id: document.id, wordCount: countDocumentWords(longText) });
+    const reopened = openDatabase(dbPath);
+    try {
+      expect(buildNovelDetail(reopened, id, outputDir).documents[0]).toMatchObject({
+        id: document.id,
+        content: longText,
+        wordCount: countDocumentWords(longText),
+      });
+    } finally {
+      reopened.close();
+    }
+    expect(stderrOf(document.id, "")).toContain("正文不能为空");
+    expect(stderrOf("no-such-document", "改动")).toContain("找不到要编辑的正文");
+    // 用参数个数不合法同样非零退出并给出用法
+    expect((() => {
+      try {
+        execFileSync("bun", [join(import.meta.dir, "query.ts"), "save-document-content", id], {
+          encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, NOVEL_DB_PATH: dbPath },
+        });
+      } catch (error) {
+        return (error as { stderr?: string }).stderr ?? "";
+      }
+      return "";
+    })()).toContain("用法");
+    await rm(dir, { recursive: true, force: true });
   });
 });

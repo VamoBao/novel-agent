@@ -1,15 +1,42 @@
+import { useState, useSyncExternalStore } from "react";
 import {
+  CircleAlert,
   Drama,
   ListOrdered,
+  Pencil,
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
 import type { DocumentEntry, DocumentStatus, OutlineNodeEntry } from "@novel/shared";
+import { ChapterDocumentEditor } from "./chapter-writing/ChapterDocumentEditor";
 import { ChapterDocumentStatus } from "./chapter-writing/ChapterDocumentStatus";
 import { ChapterWritingProgress } from "./chapter-writing/ChapterWritingProgress";
+import {
+  editIsDirty,
+  getEditDraft,
+  subscribeEditDrafts,
+} from "./chapter-writing/edit-drafts";
 import { isWriting, type ChapterWriteProgress, type ChapterWriteSession } from "./chapter-writing/write-session";
 export type { ChapterWriteProgress } from "./chapter-writing/write-session";
 import type { StaleCastMigration } from "../character-staleness";
+
+/**
+ * 未在编辑中、但草稿仓仍有该正文的未保存修改（离开编辑器时保存失败或仍在保存）：
+ * 正文卡顶部提示原因，并可回到编辑器继续——修改没有丢。
+ */
+function DocumentDraftBanner({ documentId, onContinue }: { documentId: string; onContinue: () => void }) {
+  const draft = useSyncExternalStore(subscribeEditDrafts, () => getEditDraft(documentId), () => undefined);
+  if (!draft || (!editIsDirty(draft) && draft.status !== "error")) return null;
+  return (
+    <p className="chapter-draft-banner" role={draft.status === "error" ? "alert" : "status"}>
+      <CircleAlert className="ic" aria-hidden />
+      {draft.status === "error"
+        ? `有未保存的修改未能保存：${draft.error ?? "未知原因"}。`
+        : "正在保存未保存的修改…"}
+      <button type="button" onClick={onContinue}>继续编辑</button>
+    </p>
+  );
+}
 
 /** 章卡伏笔显示模型（PreviewPane 过滤登场/回收两组并解析角色名后传入，卡片纯渲染） */
 export interface ChapterForeshadow {
@@ -24,6 +51,8 @@ export interface ChapterForeshadow {
 
 interface OutlineNodeCardProps {
   node: OutlineNodeEntry;
+  /** 所属小说 ID：正文编辑的草稿按「小说 + 正文」登记；浏览页总是传入 */
+  novelId?: string;
   /** 幕下已有章节点时不再显示生成入口（重新规划/修订流为后续需求） */
   hasChapters?: boolean;
   /** 触发本幕章节规划（浏览页接线到独立章节规划页）；不传则不显示入口 */
@@ -31,6 +60,8 @@ interface OutlineNodeCardProps {
   /** 本章已生成的正文（详情 documents 按 chapterId 匹配）；无则显示生成入口 */
   document?: DocumentEntry;
   onChangeDocumentStatus?: ((status: DocumentStatus) => Promise<void>) | undefined;
+  /** 保存手动编辑后的正文（草稿 / 定稿）；不传则不显示编辑入口 */
+  onSaveDocumentContent?: ((content: string) => Promise<void>) | undefined;
   /** 本章登场人物名（章节规划确认时绑定的 characterIds 经详情 characters 解析，
    *  未匹配兜底原 ID；未绑定（旧数据）传 null/undefined 不渲染区块） */
   castNames?: string[] | null;
@@ -60,16 +91,22 @@ interface OutlineNodeCardProps {
  * write-chapter 会话）；chapter-writing/ChapterWritingProgress 在章卡顶部呈现准备、
  * 五步流程、分项校验、各轮报告与完成/失败状态；已有正文则在梗概卡下追加正文卡
  * （约 N 字 + 全文——内容存 output 落盘文件，库内只留元数据；重新生成经覆盖确认）。
+ * 草稿与定稿可点「编辑正文」在卡内原位修改（ChapterDocumentEditor）：已发布、正文文件
+ * 缺失或本章生成中时入口禁用并说明原因；编辑中隐藏「重新生成」、禁用重试生成与状态下拉
+ * （重新生成会换掉正文记录，与在编辑的草稿冲突）。离开编辑器时未保存的修改自动保存，
+ * 失败时草稿保留并由卡顶横幅提示。按节点 key 挂载，切换节点即退出编辑态。
  * 浏览路径专用，不进 shared 的 View 体系——
  * 避免浏览专用视图渗入创作流协议（protocol.ts 内嵌 viewSchema）。
  * 历史数据（6 版迁移前入库）summary / keyPlotPoints 为 null，展示空占位。
  */
 export function OutlineNodeCard({
   node,
+  novelId,
   hasChapters = false,
   onPlanChapters,
   document,
   onChangeDocumentStatus,
+  onSaveDocumentContent,
   castNames,
   staleMigrations,
   writing = false,
@@ -80,6 +117,8 @@ export function OutlineNodeCard({
   foreshadows,
 }: OutlineNodeCardProps) {
   const legacy = node.summary === null || node.keyPlotPoints === null;
+  /** 本章是否处于正文编辑态（仅章卡自身的界面状态；草稿文本在草稿仓） */
+  const [editing, setEditing] = useState(false);
   const showEntry = node.type === "act" && !hasChapters && onPlanChapters !== undefined;
   const session = writeSession ?? (writing && writeProgress ? {
     novelId: "", chapterNodeId: node.id, status: "running" as const, replacing: !!document,
@@ -89,13 +128,22 @@ export function OutlineNodeCard({
   const showWriteEntry = node.type === "chapter" && !document && onWriteChapter !== undefined;
   const showProgress = node.type === "chapter" && (session !== undefined || showWriteEntry);
   const showRegenEntry = node.type === "chapter" && document !== undefined && onRegenerateChapter !== undefined
-    && !targetActive && session?.status !== "failed";
+    && !targetActive && session?.status !== "failed" && !editing;
+  /** 正文编辑入口不可用时的原因（null = 可编辑）：已发布 / 文件缺失 / 本章生成中 */
+  const editBlockReason = document === undefined ? null
+    : document.status === "published" ? "已发布的正文不可编辑；把正文状态改为「定稿」后可编辑"
+    : document.content === null ? "正文文件缺失或已被移动，无法编辑"
+    : targetActive ? "正文生成中，完成后可编辑"
+    : null;
+  const showEditEntry = node.type === "chapter" && document !== undefined
+    && onSaveDocumentContent !== undefined && novelId !== undefined && !editing;
 
   return (
     <>
       {showProgress ? <ChapterWritingProgress chapterName={node.name} session={session}
-        disabled={(writing && !targetActive) || node.summary === null}
-        disabledReason={node.summary === null ? "缺少章节概述" : undefined}
+        disabled={(writing && !targetActive) || node.summary === null || editing}
+        disabledReason={node.summary === null ? "缺少章节概述"
+          : editing ? "正文编辑中，请先完成编辑" : undefined}
         onStart={onWriteChapter} onRetry={document ? onRegenerateChapter : onWriteChapter} /> : null}
       <section className="viewcard">
         <p className="card-label">梗概</p>
@@ -131,24 +179,53 @@ export function OutlineNodeCard({
       {node.type === "chapter" && document ? (
         <section className="viewcard">
           <div className="chapter-document-header">
-            <p className="card-label">正文 · 约 {document.wordCount} 字</p>
-            {onChangeDocumentStatus ? <ChapterDocumentStatus key={document.id}
-              status={document.status} disabled={targetActive} onChange={onChangeDocumentStatus} /> : null}
+            <p className="card-label">正文 · 约 {document.wordCount} 字{editing ? " · 编辑中" : ""}</p>
+            <div className="chapter-document-tools">
+              {showEditEntry ? (
+                <button
+                  type="button"
+                  disabled={editBlockReason !== null}
+                  title={editBlockReason ?? "修改本章正文：自动保存，⌘S / Ctrl+S 立即保存"}
+                  onClick={() => setEditing(true)}
+                >
+                  <Pencil className="ic" aria-hidden />
+                  编辑正文
+                </button>
+              ) : null}
+              {onChangeDocumentStatus ? <ChapterDocumentStatus key={document.id}
+                status={document.status} disabled={targetActive || editing} onChange={onChangeDocumentStatus} /> : null}
+            </div>
           </div>
-          {staleMigrations && staleMigrations.length > 0 ? (
-            <p className="cast-stale">
-              <TriangleAlert className="ic" aria-hidden />
-              登场角色的迁移计划已更新（
-              {staleMigrations
-                .map((m) => `${m.name} ${m.fieldLabel} 第 ${m.sequence} 条`)
-                .join("、")}
-              ）——本章正文生成于该计划确认之前，如需保持一致建议「重新生成」
-            </p>
-          ) : null}
-          {document.content ? (
-            <div className="prose-content">{document.content}</div>
+          {/* 横幅只在未编辑时显示：编辑中的保存状态由编辑器自己的状态行表达 */}
+          {editing ? null : (
+            <DocumentDraftBanner documentId={document.id} onContinue={() => setEditing(true)} />
+          )}
+          {editing && novelId !== undefined && onSaveDocumentContent !== undefined ? (
+            <ChapterDocumentEditor
+              key={document.id}
+              novelId={novelId}
+              document={document}
+              onSave={onSaveDocumentContent}
+              onFinished={() => setEditing(false)}
+            />
           ) : (
-            <p className="dim">（正文文件缺失或已被移动）</p>
+            <>
+              {staleMigrations && staleMigrations.length > 0 ? (
+                <p className="cast-stale">
+                  <TriangleAlert className="ic" aria-hidden />
+                  登场角色的迁移计划已更新（
+                  {staleMigrations
+                    .map((m) => `${m.name} ${m.fieldLabel} 第 ${m.sequence} 条`)
+                    .join("、")}
+                  ）——本章正文生成于该计划确认之前，如需保持一致建议「重新生成」
+                </p>
+              ) : null}
+              {document.content ? (
+                <div className="prose-content">{document.content}</div>
+              ) : (
+                <p className="dim">（正文文件缺失或已被移动）</p>
+              )}
+            </>
           )}
         </section>
       ) : null}

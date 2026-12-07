@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildChapterDocumentPath,
   countWords,
+  overwriteDocumentArtifact,
   readDocumentArtifact,
   removeDocumentArtifact,
   resolveArtifactPath,
@@ -117,4 +118,50 @@ describe("resolveArtifactPath（file_path 绝对/相对兼容）", () => {
     removeDocumentArtifact(absolute, dirB);
     expect(existsSync(absolute)).toBe(false);
   });
+});
+
+describe("overwriteDocumentArtifact（手动编辑保存的原子覆盖）", () => {
+  const tempDirs: string[] = [];
+  afterAll(async () => {
+    await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  test("覆盖已有文件并返回旧内容；相对与绝对 file_path 均生效；目录内无临时文件残留", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "novel-docwriter-overwrite-"));
+    tempDirs.push(dir);
+    const relative = writeDocumentArtifact(join("novel-id", "部", "章.md"), "旧正文", dir);
+    expect(overwriteDocumentArtifact(relative, "新正文\n第二段", dir)).toBe("旧正文");
+    expect(readDocumentArtifact(relative, dir)).toBe("新正文\n第二段");
+    // 绝对行不依赖 output 根参数（换输出目录后仍指向原文件）
+    const absolute = resolveArtifactPath(relative, dir);
+    expect(overwriteDocumentArtifact(absolute, "再次修改", join(dir, "换了的输出根"))).toBe("新正文\n第二段");
+    expect(readDocumentArtifact(absolute, dir)).toBe("再次修改");
+    expect(readdirSync(join(dir, "novel-id", "部"))).toEqual(["章.md"]);
+  });
+
+  test("目标文件不存在：抛可读错误，且不在登记路径凭空重建", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "novel-docwriter-missing-"));
+    tempDirs.push(dir);
+    const missing = join("novel-id", "部", "已移走.md");
+    expect(() => overwriteDocumentArtifact(missing, "新正文", dir)).toThrow("正文文件不存在或无法读取");
+    expect(existsSync(resolveArtifactPath(missing, dir))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "目录不可写：写入失败抛错，原文件内容不变，无临时文件残留",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "novel-docwriter-readonly-"));
+      tempDirs.push(dir);
+      const relative = writeDocumentArtifact(join("novel-id", "章.md"), "旧正文", dir);
+      const folder = join(dir, "novel-id");
+      chmodSync(folder, 0o500);
+      try {
+        expect(() => overwriteDocumentArtifact(relative, "新正文", dir)).toThrow();
+        expect(readDocumentArtifact(relative, dir)).toBe("旧正文");
+        expect(readdirSync(folder)).toEqual(["章.md"]);
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+    },
+  );
 });

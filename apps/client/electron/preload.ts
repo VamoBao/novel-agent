@@ -8,6 +8,7 @@ import type {
   CharacterEntry,
   CharacterMigrationEntry,
   CharacterMigrationPatch,
+  DocumentSaved,
   DocumentStatus,
   Foreshadow,
   ForeshadowEntry,
@@ -60,6 +61,9 @@ contextBridge.exposeInMainWorld("agent", {
     ipcRenderer.invoke("library:setNovelCreationParams", novelId, patch),
   setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus): Promise<DocumentStatus> =>
     ipcRenderer.invoke("library:setDocumentStatus", novelId, documentId, status),
+  /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, wordCount }（正文 ID 不变） */
+  saveDocumentContent: (novelId: string, documentId: string, content: string): Promise<DocumentSaved> =>
+    ipcRenderer.invoke("library:saveDocumentContent", novelId, documentId, content),
   deleteNovel: (novelId: string): Promise<{ deleted: string }> =>
     ipcRenderer.invoke("library:delete", novelId),
   /** 角色管理（新增）：返回带 version 的角色条目（version=1 即固定基准） */
@@ -107,6 +111,14 @@ contextBridge.exposeInMainWorld("agent", {
   /** 产物输出目录选择：主进程系统目录选择器 + 可写性探针（不可写返回 error，取消 canceled） */
   pickOutputDirectory: (): Promise<PickOutputDirResult> =>
     ipcRenderer.invoke("dialog:pick-output-dir"),
+  /** 关闭窗口前主进程的询问：保存完未保存的正文修改后经 resolveClose 回报 */
+  onCloseRequested: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on("app:close-requested", listener);
+    return () => ipcRenderer.removeListener("app:close-requested", listener);
+  },
+  /** 对关闭询问的回报：shouldClose=true 关闭应用；false 留在应用内（有修改未能保存） */
+  resolveClose: (shouldClose: boolean): Promise<void> => ipcRenderer.invoke("app:close", shouldClose),
   /** 界面状态：上次选中的小说（启动恢复默认选中；null = 无记录 / 清空） */
   getUiState: (): Promise<UiState> => ipcRenderer.invoke("ui-state:get"),
   setLastNovelId: (novelId: string | null): Promise<UiState> =>
