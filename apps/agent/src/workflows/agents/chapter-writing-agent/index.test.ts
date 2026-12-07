@@ -904,6 +904,39 @@ describe("writeChapter", () => {
     expect(review).toContain("不得提前完整揭露隐藏真相");
   });
 
+  test("跨阶段同源问题只入队一次：基础阶段的文本错误与逻辑阶段的伏笔错误指向同一句时合并证据", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    generateTextResult = "老张笑着唤他师叔。\n\n碎片仍在袖中。";
+    // 基础阶段：错称谓（text）。逻辑阶段：同一句与伏笔真相冲突（foreshadow-error），
+    // 多带一条伏笔资料引用——两阶段证据不同但共享同一句原文，应只保留一条问题
+    const same = { paragraph: 1, quote: "师叔" };
+    reviewScript = {
+      basic: [{ kind: "text", description: "错称谓", guidance: "改为师傅", acceptance: "称谓为师傅",
+        evidence: [same], references: [], repairType: "edit",
+        targets: [{ ...same, operation: "replace" }] }],
+      logic: [{ kind: "foreshadow-error", description: "称谓与真相冲突", guidance: "核对真相", acceptance: "不再称师叔",
+        evidence: [same], references: [{ key: "chapter", quote: "少年在市集拾得碎片" }], repairType: "edit",
+        targets: [{ ...same, operation: "replace" }] }],
+    };
+    repairScript = [({ issue: item }) => ({ proposal: "patched", reason: "统一改称师傅",
+      edits: [{ targetId: item.targets[0]!.targetId, text: "师傅" }] })];
+    verificationScript = [true];
+    await writeChapter(options);
+
+    const review = new ChapterReviewStore(ctx.db);
+    const [run] = review.latestForNovel(NOVEL_ID);
+    const issues = review.issues(run!.id);
+    // 同一句只排队一次：保留先入队的类别与指导，逻辑阶段的伏笔证据并入同一条
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ kind: "text", description: "错称谓", attempts: 1, status: "fixed" });
+    expect(issues[0]!.evidence.filter(item => item.source === "reference").map(item => item.quote))
+      .toEqual(["少年在市集拾得碎片"]);
+    // 修复与验收各只跑一次（不占两套预算）
+    expect(patchCalls).toHaveLength(1);
+  });
+
   test("两次校验共用初稿与剧情资料，空队列只评最终文风", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);

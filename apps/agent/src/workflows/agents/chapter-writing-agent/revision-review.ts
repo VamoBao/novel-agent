@@ -111,10 +111,24 @@ function suggestedOrder(issue: StoredIssue): number {
   return evidence?.source === "prose" ? Number(evidence.anchor.paragraphId) : Infinity;
 }
 
-function issueKey(issue: StoredIssue): string {
-  const excerpts = issue.evidence.map(item => item.source === "prose"
-    ? [item.anchor.paragraphId, item.anchor.quote] : [item.recordId, item.field, item.quote]);
-  return JSON.stringify([issue.kind, excerpts.sort()]);
+/**
+ * 证据出处键：同一段原文引用（段号 + 引文）或同一条资料引用（记录 + 字段 + 引文）。
+ * 两阶段对同一处错误的引用通常不完全相同（逻辑阶段常多带一条伏笔真相引用），
+ * 因此同源判断用「共享任一出处」而不是整组证据相等。
+ */
+function evidenceKey(item: StoredIssue["evidence"][number]): string {
+  return JSON.stringify(item.source === "prose"
+    ? ["prose", item.anchor.paragraphId, item.anchor.quote]
+    : ["reference", item.recordId, item.field, item.quote]);
+}
+
+/** 同源但不完全相同的两阶段问题：把后续阶段的证据并进来（保留先入队的类别与指导），
+ *  让验收能同时核对两阶段看到的依据 */
+function mergeEvidence(existing: StoredIssue, incoming: StoredIssue): StoredIssue {
+  const seen = new Set(existing.evidence.map(evidenceKey));
+  const added = incoming.evidence.filter(item => !seen.has(evidenceKey(item)));
+  if (!added.length) return existing;
+  return { ...existing, evidence: [...existing.evidence, ...added] };
 }
 
 async function inspectInitial(options: RevisionReviewOptions, run: ReviewRun, document: Document, text: string, references: ReviewReference[]) {
@@ -423,14 +437,26 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
           const issues = await inspectInitial(options, run, document, text, references);
           signal?.throwIfAborted();
           queue.transaction(() => {
-            const keys = new Set(queue.issues(run.id).map(issueKey));
+            const existing = queue.issues(run.id);
+            /** 同源 = 共享任一证据出处；命中即并入先入队的那条，不重复排队 */
+            const match = (issue: StoredIssue) => {
+              const keys = new Set(issue.evidence.map(evidenceKey));
+              return existing.find(prior => prior.evidence.some(item => keys.has(evidenceKey(item))));
+            };
             for (const issue of issues) {
-              const key = issueKey(issue);
-              if (keys.has(key)) continue;
+              const prior = match(issue);
+              if (prior) {
+                const merged = mergeEvidence(prior, issue);
+                if (merged !== prior) {
+                  queue.saveIssue(merged);
+                  existing[existing.indexOf(prior)] = merged;
+                }
+                continue;
+              }
               queue.saveIssue(issue);
-              keys.add(key);
+              existing.push(issue);
             }
-            update({ stage: run.stage === "basic" ? "logic" : keys.size ? "repair" : "style" });
+            update({ stage: run.stage === "basic" ? "logic" : existing.length ? "repair" : "style" });
           });
           break;
         }
