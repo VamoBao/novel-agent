@@ -327,6 +327,55 @@ async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewS
   if (!done) throw new Error("修复 Agent 未提交有效结果，可恢复校审");
 }
 
+/**
+ * 本轮（run.round）补丁触达的原文范围：改动前后文本 + 目标锚点的段号与引文。
+ * 用于判断本轮编辑是否触及先前已通过项——只看「上一轮验收短引是否从全文消失」不够：
+ * 同一句仍可能在别段出现，或相关事实被改写而短引保留（正文被改坏但引文没动）。
+ */
+interface TouchedEvidence {
+  changed: string[];
+  paragraphIds: Set<string>;
+  quotes: Set<string>;
+}
+
+function collectTouchedEvidence(issues: StoredIssue[], round: number): TouchedEvidence {
+  const changed: string[] = [];
+  const paragraphIds = new Set<string>();
+  const quotes = new Set<string>();
+  for (const issue of issues) {
+    for (const attempt of issue.history) {
+      if (attempt.proposal !== "patched" || attempt.round !== round) continue;
+      for (const change of attempt.changes) {
+        if (change.before) changed.push(change.before);
+        if (change.after) changed.push(change.after);
+      }
+      for (const target of issue.targets) {
+        paragraphIds.add(target.anchor.paragraphId);
+        quotes.add(target.anchor.quote);
+      }
+      for (const item of issue.evidence) {
+        if (item.source === "prose") {
+          paragraphIds.add(item.anchor.paragraphId);
+          quotes.add(item.anchor.quote);
+        }
+      }
+    }
+  }
+  return { changed, paragraphIds, quotes };
+}
+
+/** 本轮改动是否触及该已通过项：命中同一段、引用同一原句，或改动文本里带着它的原句 */
+function issueTouched(issue: StoredIssue, touched: TouchedEvidence): boolean {
+  const anchors = [
+    ...issue.targets.map(target => target.anchor),
+    ...issue.evidence.flatMap(item => item.source === "prose" ? [item.anchor] : []),
+  ];
+  return anchors.some(anchor =>
+    touched.paragraphIds.has(anchor.paragraphId)
+    || touched.quotes.has(anchor.quote)
+    || touched.changed.some(change => change.includes(anchor.quote)));
+}
+
 async function verifyIssue(options: RevisionReviewOptions, queue: ChapterReviewStore, run: ReviewRun, issue: StoredIssue, text: string, references: ReviewReference[], recheck = false) {
   const attempt = issue.history.at(-1);
   if (!attempt) throw new Error("缺少待验收的修复记录");
@@ -489,10 +538,14 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
             await verifyIssue(options, queue, run, issue, settled, references);
             progress("review-verification", run, queue.issues(run.id).find(item => item.id === issue.id));
           }
+          // 已通过项复验：本轮编辑触及它的目标或相关证据时必须复查——同一句可能仍在
+          // 别段出现，或相关事实被改写而验收短引照旧保留（正文改坏但引文没动）。
+          const touched = collectTouchedEvidence(queue.issues(run.id), run.round);
           for (const issue of queue.issues(run.id)) {
             const attempt = issue.history.at(-1);
-            const editedEvidence = attempt?.quotes?.some(quote => !settled.includes(quote));
-            if (issue.status !== "fixed" || !editedEvidence || attempt?.verifiedRound === run.round) continue;
+            if (issue.status !== "fixed" || attempt?.verifiedRound === run.round) continue;
+            const citeGone = (attempt?.quotes ?? []).some(quote => !settled.includes(quote));
+            if (!citeGone && !issueTouched(issue, touched)) continue;
             await verifyIssue(options, queue, run, issue, settled, references, true);
           }
           const failed = queue.issues(run.id).filter(issue => issue.status === "verificationFailed");

@@ -993,6 +993,45 @@ describe("writeChapter", () => {
     expect(generateTextCalls).toHaveLength(1);
   });
 
+  test("后续轮次改动触及已通过项：触发复验并暴露复发", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    // 第 1 段含错称谓（问题 A）；第 2 段含人数矛盾（问题 B）。两问题分属不同段。
+    generateTextResult = "老张误称他为师叔。\n\n四人进门。一人离开。\n\n三人落座。";
+    const wrong = { paragraph: 1, quote: "师叔" };
+    reviewScript = {
+      basic: [{ kind: "text", description: "错称谓", guidance: "改成师傅", acceptance: "称谓为师傅",
+        evidence: [wrong], references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }] }],
+      logic: [{ kind: "contradiction", description: "人数矛盾", guidance: "核对人数", acceptance: "人数前后可解释",
+        evidence: [{ paragraph: 2, quote: "四人进门" }, { paragraph: 3, quote: "三人落座" }],
+        references: [], repairType: "edit", targets: [{ paragraph: 3, quote: "三人落座", operation: "replace" }] }],
+    };
+    // 第一轮：A 正常改好并通过；B 改好但验收未通过（有剩余次数）→ 第二轮继续修
+    repairScript = [
+      ({ issue }) => ({ proposal: "patched", reason: "更正称谓", edits: [{ targetId: issue.targets[0]!.targetId, text: "师傅" }] }),
+      ({ issue }) => ({ proposal: "patched", reason: "补一句解释", edits: [{ targetId: issue.targets[0]!.targetId, text: "三人落座，无人离开" }] }),
+      // 第二轮修 B 时把称谓又写坏了（重新出现「师叔」）：A 已通过但被本轮改动触及
+      ({ issue }) => ({ proposal: "patched", reason: "又写出旧称", edits: [{ targetId: issue.targets[0]!.targetId, text: "三人落座，称他师叔" }] }),
+      // 复验推翻 A 后进入第三轮：作者式的「鉴伪」无法成立（第 1 段已改回师傅），
+      // 说明无法自动修复，转入人工处理
+      () => ({ proposal: "dismiss", reason: "第 1 段已改回师傅，正文另有他处出现旧称", edits: [] }),
+    ];
+    verificationScript = [true, false, true, false, true];
+    const { documentId } = await writeChapter(options);
+    const review = new ChapterReviewStore(ctx.db);
+    const [run] = review.latestForNovel(NOVEL_ID);
+    const issues = review.issues(run!.id);
+    const text = readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8");
+    // A 的原句在第 2 轮补丁里被重新写坏：曾被判「已修复」的项必须被复验（不能停在 fixed）
+    expect(text).toContain("师叔");
+    const reappeared = issues.find(issue => issue.description === "错称谓")!;
+    // 复验记录出现更高的复核轮次且结论为未通过（不是停留在首轮 fixed）
+    const rechecks = reappeared.history.filter(attempt => attempt.outcome === "verificationFailed");
+    expect(rechecks.length).toBeGreaterThan(0);
+    expect(Math.max(...rechecks.map(attempt => attempt.verifiedRound ?? 0))).toBeGreaterThan(1);
+  });
+
   test("每轮保存整版，超限问题随人工提交或放弃保留各版独立状态", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);
