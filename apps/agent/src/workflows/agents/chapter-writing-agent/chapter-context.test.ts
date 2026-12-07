@@ -13,9 +13,11 @@ import { OutlineStore, type StoredOutlineNode } from "../../../state/outline-sto
 import { writeDocumentArtifact } from "../../../output/document-writer";
 import {
   PREVIOUS_CHAPTER_PROSE_BUDGET,
+  REVIEW_NEIGHBOR_PROSE_BUDGET,
   buildCharacterStateContext,
   buildNeighborChapterContext,
   migrationPhaseAt,
+  selectRelevantProse,
 } from "./chapter-context";
 
 const NOVEL_ID = "aaaaaaaa-2222-7000-8000-000000000001";
@@ -418,5 +420,46 @@ describe("buildNeighborChapterContext 跨幕前后章与预算回退", () => {
     });
     expect(last.next).toBeNull();
     expect(last.previous?.name).toBe("第5章");
+  });
+});
+
+describe("selectRelevantProse（长邻章正文按相关内容选片段）", () => {
+  test("短正文原样返回，不标记截断", () => {
+    const prose = "\u3000\u3000少年收起碎片。\n\n\u3000\u3000雨停了。";
+    expect(selectRelevantProse(prose, "碎片")).toEqual({ text: prose, truncated: false });
+  });
+
+  test("超预算时只选相关片段并标注原文段序，总长不超预算", () => {
+    const paragraphs = Array.from({ length: 400 }, (_, index) =>
+      index === 237 ? "\u3000\u3000林舟把钥匙交给老张，两人约定天亮再走。"
+        : `\u3000\u3000第${index}段是市集上无关的闲话，行人来往，摊贩叫卖声此起彼伏。`);
+    const prose = paragraphs.join("\n\n");
+    expect(prose.length).toBeGreaterThan(REVIEW_NEIGHBOR_PROSE_BUDGET);
+    const { text, truncated } = selectRelevantProse(prose, "钥匙 老张");
+    expect(truncated).toBe(true);
+    expect(text).toContain("钥匙交给老张");
+    // 片段带出处：原文段序标注
+    expect(text).toMatch(/（原文第 \d+ 段）/);
+    expect(text.length).toBeLessThanOrEqual(REVIEW_NEIGHBOR_PROSE_BUDGET + 40);
+    // 无关段落不进片段（只收相关段落，不因常见单字全量命中）
+    expect(text.split("（原文第").length - 1).toBeLessThan(5);
+  });
+
+  test("全无词汇重叠时回退首尾两段（交接点）", () => {
+    const head = "\u3000\u3000开篇的雪下了一夜。";
+    const middle = Array.from({ length: 400 }, (_, index) => `\u3000\u3000中段${index}平平无奇，行人渐渐散去。`).join("\n\n");
+    const tail = "\u3000\u3000他推门出去，夜色正浓。";
+    // 查询词与正文没有任何二元词重合（单字重合也不算命中）
+    const { text, truncated } = selectRelevantProse([head, middle, tail].join("\n\n"), "qv zz");
+    expect(truncated).toBe(true);
+    expect(text).toContain("开篇的雪");
+    expect(text).toContain("夜色正浓");
+  });
+
+  test("自定义预算生效", () => {
+    const prose = Array.from({ length: 20 }, (_, index) => `\u3000\u3000第${index}段有林舟出场，他继续赶路。`).join("\n\n");
+    const { text, truncated } = selectRelevantProse(prose, "林舟", 200);
+    expect(truncated).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(240);
   });
 });

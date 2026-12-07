@@ -13,6 +13,7 @@ import type { CharacterMigrationStore } from "../../../state/migration-store";
 import type { DocumentStore } from "../../../state/document-store";
 import type { OutlineStore, StoredOutlineNode } from "../../../state/outline-store";
 import { readDocumentArtifact } from "../../../output/document-writer";
+import { indexDraft } from "./chapter-patch";
 
 /**
  * 章节上下文组装（纯函数、零 LLM）：为「生成本章正文」提供两件此前缺失的东西——
@@ -34,6 +35,55 @@ import { readDocumentArtifact } from "../../../output/document-writer";
 
 /** 上一章正文纳入 prompt 的字符预算（小上下文写作模型护栏）：超出整条降级为概述，不截断 */
 export const PREVIOUS_CHAPTER_PROSE_BUDGET = 8000;
+
+/** 审校邻章正文纳入单份请求的字符预算（阶段 1、2 与逐项验收反复注入，须更紧） */
+export const REVIEW_NEIGHBOR_PROSE_BUDGET = 4000;
+
+/**
+ * 从长邻章正文里挑出与本章相关的片段（带出处，不做无出处的截断）。
+ *
+ * 长文整条注入会撑爆模型请求预算；直接截断又会丢掉判定所需证据。这里按「与本章内容的
+ * 词汇重叠」挑出最相关的若干段，并在每段前标注原文段序，便于审校引用与核对；
+ * 没有任何重叠时回退开头与结尾（上下文交接点通常在这两处）。
+ */
+export function selectRelevantProse(
+  prose: string,
+  query: string,
+  budget = REVIEW_NEIGHBOR_PROSE_BUDGET,
+): { text: string; truncated: boolean } {
+  if (prose.length <= budget) return { text: prose, truncated: false };
+  const paragraphs = indexDraft(prose, 1).paragraphs.map(({ id, text }) => ({ id, text }));
+  // 用二元词（bigram）而不是单字：单字「的」「了」「人」几乎每段都有，会把无关段落全部命中
+  const queryText = query.replace(/[^\p{Script=Han}\p{L}\p{N}]/gu, "");
+  const grams = new Set<string>();
+  for (let index = 0; index < queryText.length - 1; index += 1) grams.add(queryText.slice(index, index + 2));
+  const scored = paragraphs.map(paragraph => ({
+    paragraph,
+    score: [...grams].reduce((total, gram) => total + (paragraph.text.includes(gram) ? 1 : 0), 0),
+  }));
+  // 只保留达到显著重合的段落：某个常用词（如「市集」）可能出现在大量段落里，
+  // 按绝对分数取前几名才能挑出真正相关的那几段；并列满分（同分）时保持原文顺序
+  const maxScore = Math.max(...scored.map(item => item.score));
+  const threshold = Math.max(2, Math.ceil(maxScore * 0.5));
+  const relevant = scored.filter(item => item.score >= threshold);
+  const ranked = relevant.length
+    ? [...relevant].sort((a, b) => b.score - a.score || a.paragraph.id - b.paragraph.id).slice(0, 6)
+    : scored.length > 1 ? [scored[0]!, scored.at(-1)!] : scored;
+  const picked: typeof ranked = [];
+  let used = 0;
+  for (const item of ranked) {
+    const cost = item.paragraph.text.length + 16;
+    if (used + cost > budget && picked.length > 0) continue;
+    picked.push(item);
+    used += cost;
+    if (used >= budget) break;
+  }
+  picked.sort((a, b) => a.paragraph.id - b.paragraph.id);
+  return {
+    text: picked.map(item => `（原文第 ${item.paragraph.id} 段）${item.paragraph.text}`).join("\n"),
+    truncated: true,
+  };
+}
 
 /** 迁移相对本章的阶段 */
 export type MigrationPhase = "not-started" | "in-progress" | "ending" | "completed";

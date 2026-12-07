@@ -27,6 +27,7 @@ import { buildChapterForeshadowContext } from "./foreshadow-context";
 import {
   buildCharacterStateContext,
   buildNeighborChapterContext,
+  selectRelevantProse,
 } from "./chapter-context";
 import type { ChapterReviewContext } from "./chapter-review";
 import { runRevisionReview } from "./revision-review";
@@ -358,14 +359,20 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     characterLines: characterContext.lines,
     styleSamples: enabledStyles.map(({ styleReference: { name, content } }) => ({ name, content })),
   };
+  // 审校邻章：正文优先、概述兜底；长文按与本章内容的相关度挑片段并标注原文段序
+  // （阶段 1、2 与逐项验收反复注入，不能整条塞长邻章全文），超预算时 notify 说明已收窄
   const reviewNeighbors = [neighbors.previous, neighbors.next].flatMap((neighbor, index) => {
     if (!neighbor) return [];
     const document = documentStore.getDocumentByChapter(neighbor.id);
     const prose = document ? readDocumentArtifact(document.filePath, outputDir) : null;
     const direction = index === 0 ? "previous" : "next";
-    if (prose && document) return [{
-      key: direction, recordId: document.id, field: direction + "Prose", content: prose,
-    }];
+    if (prose && document) {
+      const selected = selectRelevantProse(prose, `${chapter.node.name} ${chapter.node.summary ?? ""}`);
+      if (selected.truncated) {
+        channel.notify(`📎 邻章《${neighbor.name}》正文较长，审校只纳入与本章相关的片段（原文段落标注）`);
+      }
+      return [{ key: direction, recordId: document.id, field: direction + "Prose", content: selected.text }];
+    }
     return neighbor.summary ? [{
       key: direction, recordId: neighbor.id, field: direction + "Summary", content: neighbor.summary,
     }] : [];
