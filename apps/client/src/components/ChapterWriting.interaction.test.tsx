@@ -142,3 +142,43 @@ test("初稿落盘即刷新章卡，同版本进度不重复触发", async()=>{
   expect(r.afterSame).toBe(1);
   expect(r.afterRevise).toBe(1);
 });
+
+// 重生成过程卡的问题清单按当前任务隔离：详情里还留着上一任务的校审记录时，
+// 新任务首条问题事件到达前不能把它显示出来。
+test("新任务开始时不显示上一任务的问题清单", async()=>{
+  const script=`
+    import {Window} from 'happy-dom';import {novelDetailSchema} from '@novel/shared';
+    const dom=new Window();Object.assign(globalThis,{window:dom,document:dom.document,IS_REACT_ACT_ENVIRONMENT:true});
+    const {act,createElement}=await import('react');
+    const {createRoot}=await import('react-dom/client');const {PreviewPane}=await import('./src/components/PreviewPane');
+    let message;
+    dom.agent={onMessage:cb=>{message=cb;return()=>{}},onExit:()=>()=>{},start:async()=>{},stop:async()=>{}};
+    const oldIssue={id:'old-issue',reviewRunId:'old-run',novelId:'n',chapterId:'a',kind:'text',
+      stage:'basic',description:'上一任务的旧问题',guidance:'改',acceptance:'改好',repairType:'edit',
+      status:'closed',attempts:1,closedRevision:1,violations:[],targets:[],history:[],
+      evidence:[{source:'prose',anchor:{documentId:'doc',revision:1,paragraphId:'1',quote:'甲',prefix:'',suffix:''}}]};
+    const detail=novelDetailSchema.parse({novel:{id:'n',name:'小说',pinned:false,favorite:false,createdAt:'',updatedAt:''},worldview:null,characters:[],migrations:[],migrationVersions:[],
+      documents:[{id:'doc',chapterId:'a',filePath:'/tmp/a.md',wordCount:2,status:'draft',styleScore:null,updatedAt:'2026-12-01',content:'甲文。'}],
+      chapterReviews:[{id:'old-run',chapterId:'a',stage:'complete',round:1,limit:3,documentId:'doc',issues:[oldIssue]}],
+      foreshadows:[],locations:[],styleReferences:[],
+      outlineNodes:[{id:'a',parentId:'act',type:'chapter',name:'第一章',sort:1,summary:'林舟找到线索',keyPlotPoints:null,characterIds:null}]});
+    const box=dom.document.createElement('div');dom.document.body.append(box);const root=createRoot(box);
+    await act(async()=>root.render(createElement(PreviewPane,{detail,loading:false,error:null,selection:{kind:'outline',outlineNodeId:'a'}})));
+    const click=async label=>act(async()=>[...box.querySelectorAll('button')].find(b=>b.textContent===label)?.click());
+    // 上一任务已完成：其清单作为历史显示
+    const beforeRestart=(box.querySelector('.writing-reviews')?.textContent??'').includes('上一任务的旧问题');
+    // 发起重新生成：新任务开始，问题清单不应带上一任务内容
+    await click('重新生成');await click('开始重新生成');
+    // 新任务的首条进度（初稿阶段，尚未有任何问题事件）
+    await act(async()=>message({type:'write-progress',chapterNodeId:'a',round:1,totalRounds:3,
+      phase:'drafting',reviewRunId:'new-run',documentId:'new-doc'}));
+    const during=(box.querySelector('.writing-reviews')?.textContent??'');
+    const result={beforeRestart,leaked:during.includes('上一任务的旧问题')};
+    await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
+  `;
+  const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("../..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
+  const [out,err,code]=await Promise.all([new Response(proc.stdout).text(),new Response(proc.stderr).text(),proc.exited]);
+  expect(err).toBe("");expect(code).toBe(0);const r=JSON.parse(out);
+  expect(r.beforeRestart).toBe(true);
+  expect(r.leaked).toBe(false);
+});

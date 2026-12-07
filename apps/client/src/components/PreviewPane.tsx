@@ -554,8 +554,11 @@ export function PreviewPane({
             node.type === "chapter" ? toChapterForeshadows(detail, node.id) : undefined
           }
           writing={writing}
-          writeSession={live ? { ...live, issues: live.status === "completed" && review && review.id === live.progress?.reviewRunId
-            ? review.issues : live.issues ?? review?.issues ?? [] } : review ? {
+          writeSession={live
+            // 问题清单按**本任务**隔离：只有详情里那份校审记录与当前任务的 reviewRunId 相同才回读，
+            // 否则新任务首条问题事件到达前会显示上一任务的清单。
+            ? { ...live, issues: review && review.id === live.progress?.reviewRunId ? review.issues : live.issues ?? [] }
+            : review ? {
             novelId: detail.novel.id, chapterNodeId: node.id, replacing: Boolean(document),
             status: pendingReview ? "failed" : "completed", startedAt: 0,
             ...(pendingReview ? { error: "校审尚未结束，继续后将从已保存的步骤恢复。" } : {}),
