@@ -220,3 +220,34 @@ describe("OutlineNodeCard 文风评分展示", () => {
     expect(html).not.toContain("编辑中");
   });
 });
+
+describe("OutlineNodeCard 待人工处理问题定位", () => {
+  const anchor = { documentId: "doc", revision: 1, paragraphId: "1", quote: "他一言不发地走了", prefix: "门关上，", suffix: "。" };
+  const issue = {
+    id: "issue-1", reviewRunId: "run", novelId: "novel", chapterId: chapter.id, kind: "text" as const,
+    stage: "basic" as const, description: "错写", guidance: "核对", acceptance: "改妥",
+    repairType: "edit" as const, status: "closed" as const, attempts: 3, closedRevision: 1,
+    evidence: [{ source: "prose" as const, anchor }], targets: [],
+  };
+  const document = (content: string): DocumentEntry => ({
+    id: "doc", chapterId: chapter.id, filePath: "/tmp/ch.md", wordCount: content.length,
+    status: "draft", styleScore: null, updatedAt: "2026-12-07", content, issues: [issue],
+  });
+  const html = (content: string) => renderToStaticMarkup(<OutlineNodeCard node={chapter} document={document(content)} />);
+
+  test("原锚句仍在原处：显示定位按钮", () => {
+    expect(html("门关上，他一言不发地走了。")).toContain("定位原文");
+  });
+
+  test("原锚句被删、别段仍有同款短引：不提供错误跳转，提示原位置已变化", () => {
+    const out = html("门关上，他没有回头。\n\n后来有人回忆：他一言不发地走了。");
+    expect(out).not.toContain("定位原文");
+    expect(out).toContain("原位置已变化");
+  });
+
+  test("原句已从全文消失：提示正文已改动", () => {
+    const out = html("门关上，他转身离开。");
+    expect(out).not.toContain("定位原文");
+    expect(out).toContain("原句不在当前正文中");
+  });
+});
