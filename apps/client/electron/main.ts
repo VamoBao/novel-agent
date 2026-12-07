@@ -11,6 +11,8 @@ import {
   documentSavedSchema,
   documentStatusSchema,
   foreshadowEntrySchema,
+  modelTestRequestSchema,
+  modelTestResultSchema,
   novelDeletedResultSchema,
   novelDetailSchema,
   novelListItemSchema,
@@ -33,6 +35,7 @@ import {
   type NovelCreationParamsPatch,
   type NovelListItem,
   type NovelWritingPrefs,
+  type ModelTestResult,
   type StyleReferenceEntry,
   type TokenUsageSnapshot,
 } from "@novel/shared";
@@ -428,6 +431,25 @@ ipcMain.handle("settings:save", (_event, settings: AppSettings): { settings: App
   const saved = writeSettingsFile(settingsFilePath(), settings);
   applyTheme(); // 主题保存即生效（模型配置与产物目录仍为下一次会话生效，两者语义不同）
   return { settings: saved, filePath: settingsFilePath() };
+});
+
+/**
+ * 模型连通性测试（设置页「测试连接」）：连接参数经 stdin 传给查询 CLI 的
+ * test-model，用真实 SDK 发一次最小请求。超时须大于探测自身超时（20s），
+ * 否则宿主先杀进程会把「超时」误报成命令失败。结果按 shared 判别联合复验。
+ * 该命令不读库也不写库——测试通过不代表配置已保存。
+ */
+ipcMain.handle("settings:testModel", async (_event, request: unknown): Promise<ModelTestResult> => {
+  const parsed = modelTestRequestSchema.safeParse(request);
+  if (!parsed.success) {
+    throw new Error(`测试连接参数不合法：${parsed.error.issues[0]?.message ?? "未知错误"}`);
+  }
+  const raw = await runLibraryQuery(["test-model"], 30_000, JSON.stringify(parsed.data));
+  const result = modelTestResultSchema.safeParse(raw);
+  if (!result.success) {
+    throw new Error(`测试结果不合查询 schema：${result.error.issues[0]?.message ?? "未知错误"}`);
+  }
+  return result.data;
 });
 
 /** 界面状态读写：上次选中的小说（启动恢复默认选中）；读写失败由渲染层按「无记录」处理 */

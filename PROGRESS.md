@@ -12,6 +12,13 @@
 
 - 2026-12-07 [feat] 正文先保存初稿，再进行基础校验、逻辑校验、逐项修复、独立验收和可选文风评分。SQLite v30 保存章节修订、问题归属和尝试记录。章卡可查看历版及切回整版，作者暂存与提交分开，保存修订同时更新问题状态。隔离 Electron 验证提交、放弃及两种主题与窗口宽度。[实现计划与验证](docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
 
+- 2026-12-07 [feat] 设置页模型配置新增「测试连接」（复杂需求，任务包经用户确认）：
+  - [x] 任务 1：共享结果契约——`packages/shared/src/model-test.ts` 定义成功/失败判别联合 zod schema（失败分 kind：config / auth / model / rate-limit / network / timeout / server / unknown，带 statusCode），字段全中文 describe，index.ts 导出（状态：已完成）
+  - [x] 任务 2：agent 探测函数——`apps/agent/src/providers/model-test.ts` 的 `testModelConnection`：本地齐全性检查 → createProviderModel → generateText(maxRetries: 0, timeout 20s) → 错误分类；单测用 fetch 拦截，不发起真实付费调用（状态：已完成）
+  - [x] 任务 3：CLI 子命令与 IPC——`apps/agent/src/query.ts` 新增 `test-model`（连接 JSON 经 stdin，且不触发 openDatabase），main.ts 加 IPC handler（30s 超时 + schema 复验），preload.ts / env.d.ts 同步（状态：已完成）
+  - [x] 任务 4：设置页三个模型组各加「测试连接」按钮与独立状态（idle/testing/ok/error），成功 role=status 带接口类型+模型名+耗时，失败 role=alert 带分类与原始信息；写作/校审三项不齐时提示回落并测 Agent 模型；测试不自动保存（状态：已完成）
+  - [x] 任务 5：测试补齐——model-test.test.ts、query.test.ts 真实 CLI 用例、SettingsPage.interaction 三例，并修既有 `.field-actions button` 索引与 `.settings-api-key button` 计数断言；typecheck 4 工程 + lint + 全量（基线 873）（状态：已完成）
+  - [x] 任务 6：真实 Electron 隔离验证（三组测通 / 错 Key / 错地址 / 未配齐回落 / 浅暗×1100·640 截图）+ 文档同步（AGENTS / ARCHITECTURE / PROGRESS / DECISIONS）+ feat/model-connection-test 原子提交（状态：已完成）
 
 - 2026-12-07 [feat] 删除文风阈值设置，文风评分只记录并仅在章节页展示（复杂需求，任务清单 6 项全部完成并归一；未设合格线时的展示条件与编辑后清空等边界经任务包确认）：`novels.style_pass_score` 与系统环境变量 `NOVEL_STYLE_PASS_SCORE` 一并移除（schema 28→29 迁移物理 DROP 该列，旧 settings.json 与旧载荷残留值静默忽略），写作偏好只剩章节篇幅两项；`chapter-review` 不再接收阈值——prompt 改为「仅记录、不作为通过或返修的判据」，`passed` 只看内容约束与章内自洽，`repairs` 过滤全部 style 项（偏差建议仍展示给作者）；`writeChapter` 保存时把评分写入新增列 `documents.style_score`（未启用参考文风或依据不足记 NULL），章卡在「评分非空 + 有启用文风样本」时显示「· 文风评分 N 分」，`DocumentStore.updateDocumentContent` 与 `App.handleDocumentContentSave` 在手动编辑后同步清空评分；进度卡去掉阈值比较（有分数即完成、依据不足标待复核、建议始终展示），`write-progress` 消息不再携带 `stylePassScore`（`PROTOCOL_VERSION` 仍为 6）。AC：typecheck 4 工程 / lint / 全量 873 项（83 文件）通过（基线 861，净增 12）；真实 Electron 隔离实例（影子仓库根 + v28 临时库）经 CDP 验证旧库升 29 后列变化与数据保留、生成后章卡显示评分、停用全部文风样本后不显示、手动编辑保存后评分清空且不再展示（此项暴露并修复了 `App` 原地更新详情未清 `styleScore` 的缺陷，已补回归用例）、设置页与写作偏好弹窗只剩篇幅两项；浅暗主题 × 1100/640px 截图目测无溢出；全流程未触碰仓库 data/ 与 output/。
 

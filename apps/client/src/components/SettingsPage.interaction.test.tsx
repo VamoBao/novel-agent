@@ -710,3 +710,142 @@ test("自动保存间隔：回填已存值，修改后保存落盘，留空回�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("三组模型各有一个测试连接按钮：按当前显示值发请求、成功与失败分别渲染、改字段即作废旧结论", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "novel-settings-test-model-"));
+  const filePath = join(dir, "settings.json");
+  try {
+    // 设置文件里只有 Agent 的 Key；写作三项由 .env 提供（视为已配齐），校审完全没配
+    writeSettingsFile(filePath, normalizeSettings({
+      agentModel: { provider: "deepseek", apiKey: "stored-agent-key", modelName: "deepseek-chat" },
+    }));
+    const probe = `
+      import { Window } from 'happy-dom';
+      import { readSettingsFile, resolveEffectiveModelSettings } from './electron/settings';
+      const dom = new Window({ url: 'http://localhost' });
+      Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
+      const { act, createElement } = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { SettingsPage } = await import('./src/components/SettingsPage');
+      const filePath = process.env.SETTINGS_PROBE_FILE;
+      const dotenv = {
+        AGENT_MODEL_PROVIDER: 'deepseek', AGENT_API_KEY: 'env-agent-key',
+        AGENT_MODEL_NAME: 'deepseek-flash', AGENT_MODEL_BASE_URL: 'https://api.deepseek.com',
+        WRITING_MODEL_PROVIDER: 'openai', WRITING_MODEL_API_KEY: 'env-writing-key',
+        WRITING_MODEL_NAME: 'gpt-5.2-mini', WRITING_MODEL_BASE_URL: 'https://writing.example/v1',
+      };
+      const requests = [];
+      let settle = null;
+      dom.agent = {
+        getSettings: async () => {
+          const settings = readSettingsFile(filePath);
+          return { settings, filePath, ...resolveEffectiveModelSettings(settings, dotenv, {}), defaultOutputDir: "/default/output" };
+        },
+        saveSettings: async (settings) => ({ settings, filePath }),
+        // 每次调用挂起，由探针决定何时以及如何收尾——便于观察「测试中…」态
+        testModel: async (request) => {
+          requests.push(request);
+          return new Promise((resolve) => { settle = resolve; });
+        },
+      };
+      const container = dom.document.createElement('div');
+      dom.document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => { root.render(createElement(SettingsPage, { onClose: () => {} })); });
+      const groups = () => [...dom.document.querySelectorAll('.settings-group')];
+      const buttonOf = (index) => groups()[index].querySelector('.settings-test-model');
+      const resultOf = (index) => groups()[index].querySelector('.settings-test-result');
+      const labels = [...dom.document.querySelectorAll('.settings-test-model')].map((b) => b.getAttribute('aria-label'));
+      const initial = { buttons: labels.length, results: dom.document.querySelectorAll('.settings-test-result').length };
+
+      // 1) Agent 组：点击后进入测试中，解析成功结果
+      await act(async () => { buttonOf(0).click(); });
+      const pending = {
+        busyText: buttonOf(0).textContent.trim(),
+        disabled: buttonOf(0).disabled,
+        othersEnabled: groups().slice(1).every((g) => !g.querySelector('.settings-test-model').disabled),
+      };
+      const agentRequest = requests[0];
+      await act(async () => {
+        settle({ ok: true, provider: 'deepseek', modelName: 'deepseek-chat', elapsedMs: 1234, totalTokens: 9 });
+      });
+      const okTone = resultOf(0).className.includes('ok');
+      const okText = resultOf(0).textContent;
+      const idleOthers = groups().slice(1).every((g) => !g.querySelector('.settings-test-result'));
+
+      // 2) 改字段即作废旧结论（旧结论不再代表当前配置）
+      const inputs = groups()[0].querySelectorAll('input');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value').set.call(inputs[2], 'https://changed.example/v1');
+        inputs[2].dispatchEvent(new dom.Event('input', { bubbles: true }));
+      });
+      const afterEdit = { result: resultOf(0), busyText: buttonOf(0).textContent.trim() };
+
+      // 3) 写作组：三项虽来自 .env，但生效值已齐 → 测写作模型自己（不回落）
+      await act(async () => { buttonOf(1).click(); });
+      const writingRequest = requests[1];
+      await act(async () => {
+        settle({ ok: true, provider: 'openai', modelName: 'gpt-5.2-mini', elapsedMs: 900, totalTokens: 4 });
+      });
+      const writingText = resultOf(1).textContent;
+
+      // 4) 校审组：生效值三项全空 → 改测 Agent 模型，并在失败时同时给出回落说明
+      await act(async () => { buttonOf(2).click(); });
+      const reviewRequest = requests[2];
+      await act(async () => {
+        settle({ ok: false, kind: 'auth', message: 'Incorrect API key provided', statusCode: 401 });
+      });
+      const failure = {
+        tone: resultOf(2).className.includes('error'),
+        role: resultOf(2).getAttribute('role'),
+        text: resultOf(2).textContent,
+      };
+      await act(async () => root.unmount());
+      await dom.happyDOM.close();
+      process.stdout.write(JSON.stringify({
+        initial, labels, pending, agentRequest, okTone, okText, idleOthers,
+        afterEditResult: afterEdit.result, afterEditText: afterEdit.busyText,
+        writingRequest, writingText, reviewRequest, failure,
+      }));
+    `;
+    const proc = Bun.spawn([process.execPath, "--eval", probe], {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      env: { ...process.env, SETTINGS_PROBE_FILE: filePath }, stdout: "pipe", stderr: "pipe",
+    });
+    const [stdout, stderr, exit] = await Promise.all([
+      new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+    ]);
+    expect(stderr).toBe("");
+    expect(exit).toBe(0);
+    const report = JSON.parse(stdout);
+    // 三组各一条，初始无结论
+    expect(report.initial).toEqual({ buttons: 3, results: 0 });
+    expect(report.labels).toEqual(["Agent 会话模型：测试连接", "写作模型：测试连接", "校审模型：测试连接"]);
+    // 进行中：按钮禁用显示「测试中…」，其他组不受影响
+    expect(report.pending).toEqual({ busyText: "测试中…", disabled: true, othersEnabled: true });
+    // 请求按「界面显示值」组装：设置文件里的 Key / 模型名优先（三级优先级 settings.json > .env），
+    // 设置文件没写的 Base URL 取生效值（此处来自 .env）
+    expect(report.agentRequest).toEqual({
+      provider: "deepseek", apiKey: "stored-agent-key", modelName: "deepseek-chat", baseUrl: "https://api.deepseek.com",
+    });
+    expect(report.okTone).toBe(true);
+    expect(report.okText).toContain("连接正常（DeepSeek · deepseek-chat · 1.2s）");
+    expect(report.idleOthers).toBe(true);
+    // 改字段后旧结论消失、按钮回到可点
+    expect(report.afterEditResult).toBeNull();
+    expect(report.afterEditText).toBe("测试连接");
+    // 写作组三项来自 .env（生效值已齐）：测本组独立模型，不标记回落
+    expect(report.writingRequest).toEqual({
+      provider: "openai", apiKey: "env-writing-key", modelName: "gpt-5.2-mini", baseUrl: "https://writing.example/v1",
+    });
+    expect(report.writingText).toBe("连接正常（OpenAI · gpt-5.2-mini · 900ms）");
+    // 校审组三项全空：按回落规则改测 Agent 模型——用 Agent 组**当前**值（含刚才改过的 Base URL）
+    expect(report.reviewRequest).toEqual({ ...report.agentRequest, baseUrl: "https://changed.example/v1" });
+    expect(report.failure.tone).toBe(true);
+    expect(report.failure.role).toBe("alert");
+    expect(report.failure.text).toContain("鉴权失败（HTTP 401）：Incorrect API key provided");
+    expect(report.failure.text).toContain("校审模型三项未配齐，已改为测试会实际使用的 Agent 会话模型。");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

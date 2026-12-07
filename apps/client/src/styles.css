@@ -1257,3 +1257,85 @@ button.danger {
 .settings-page .field-actions button:hover:not(:disabled) {
   background: var(--bg-subtle);
 }
+
+/* 设置页「测试连接」：按钮与结果行。测试耗时以秒级计，故按钮内联进行中图标；
+   结果行图标 + 文字双通道表达状态（不只靠颜色区分成功与失败） */
+.settings-model-test {
+  margin-top: 8px;
+}
+
+.settings-test-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-h-sm);
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+.settings-test-model:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.settings-test-model:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.settings-test-model svg {
+  width: 14px;
+  height: 14px;
+  animation: settings-test-spin 1.4s linear infinite;
+}
+
+@keyframes settings-test-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.settings-test-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: var(--font-sm);
+  line-height: 1.6;
+}
+
+.settings-test-result svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+}
+
+.settings-test-result.ok {
+  color: var(--success);
+}
+
+.settings-test-result.error {
+  color: var(--danger);
+}
+
+.settings-test-result strong {
+  font-weight: 600;
+}
+
+.settings-test-detail {
+  display: block;
+  color: var(--fg-subtle);
+  font-size: var(--font-xs);
+}
+
+/* 减少动效偏好：与系统一致地停掉旋转，仅保留文字提示 */
+@media (prefers-reduced-motion: reduce) {
+  .settings-test-model svg {
+    animation: none;
+  }
+}

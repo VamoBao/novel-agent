@@ -1076,3 +1076,97 @@ describe("query abandon-chapter-review（放弃未完成的校审）", () => {
     }
   });
 });
+
+describe("query CLI test-model（设置页模型连通性测试）", () => {
+  const cliPath = join(import.meta.dir, "query.ts");
+
+  /** 起一个本地 OpenAI 协议端点：返回 `status` 或（默认）一条最小成功响应 */
+  function localEndpoint(status = 200): { url: string; stop: () => void } {
+    const server = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        if (status !== 200) {
+          return new Response(JSON.stringify({ error: { message: `本地模拟失败 ${status}` } }), {
+            status,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        // 断言确实带上了鉴权头：缺头说明连接参数没透传到 SDK
+        if (request.headers.get("authorization") !== "Bearer sk-local-test") {
+          return new Response(JSON.stringify({ error: { message: "missing bearer" } }), { status: 401 });
+        }
+        return new Response(
+          JSON.stringify({
+            id: "chatcmpl-local",
+            object: "chat.completion",
+            created: 0,
+            model: "local-model",
+            choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    return { url: `http://127.0.0.1:${server.port}/v1`, stop: () => server.stop(true) };
+  }
+
+  // 必须异步 spawn：同步等待会阻塞事件循环，同进程的本地端点就永远收不到请求
+  const runCli = async (args: string[], input: string): Promise<{ stdout: string; stderr: string; status: number }> => {
+    const proc = Bun.spawn([process.execPath, cliPath, ...args], {
+      stdin: new Blob([input]),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NOVEL_DB_PATH: join(tmpdir(), "unused-test-model.db") },
+    });
+    const [stdout, stderr, status] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { stdout, stderr, status };
+  };
+
+  test("真实 CLI：连接经 stdin，成功与业务失败都以 0 退出并输出单行 JSON（失败是结论不是故障）", async () => {
+    const ok = localEndpoint();
+    try {
+      const done = await runCli(
+        ["test-model"],
+        JSON.stringify({ provider: "openai", apiKey: "sk-local-test", modelName: "local-model", baseUrl: ok.url }),
+      );
+      expect(done.status).toBe(0);
+      expect(done.stdout.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(done.stdout)).toMatchObject({ ok: true, provider: "openai", modelName: "local-model", totalTokens: 10 });
+    } finally {
+      ok.stop();
+    }
+
+    const failing = localEndpoint(401);
+    try {
+      const done = await runCli(
+        ["test-model"],
+        JSON.stringify({ provider: "openai", apiKey: "sk-local-test", modelName: "local-model", baseUrl: failing.url }),
+      );
+      // 业务失败仍是成功执行：非零退出会丢掉 kind 分类
+      expect(done.status).toBe(0);
+      expect(JSON.parse(done.stdout)).toMatchObject({ ok: false, kind: "auth", statusCode: 401 });
+    } finally {
+      failing.stop();
+    }
+  });
+
+  test("真实 CLI：参数个数不合法、载荷缺字段或 provider 非法都非零退出且不发起请求", async () => {
+    const tooMany = await runCli(["test-model", "extra"], "");
+    expect(tooMany.status).toBe(1);
+    expect(tooMany.stderr).toContain("用法");
+
+    // 载荷不合法：schema 直接拒绝（不发请求，故不需要真实端点）
+    const badProvider = await runCli(["test-model"], JSON.stringify({ provider: "gemini", apiKey: "k", modelName: "m", baseUrl: "https://x" }));
+    expect(badProvider.status).toBe(1);
+    expect(badProvider.stdout).toBe("");
+
+    const missingBaseUrl = await runCli(["test-model"], JSON.stringify({ provider: "openai", apiKey: "k", modelName: "m" }));
+    expect(missingBaseUrl.status).toBe(1);
+    expect(missingBaseUrl.stdout).toBe("");
+  });
+});

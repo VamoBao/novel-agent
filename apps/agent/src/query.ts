@@ -18,6 +18,8 @@ import {
   novelCreationParamsPatchSchema,
   novelListItemSchema,
   novelWritingPrefsSchema,
+  modelTestRequestSchema,
+  modelTestResultSchema,
   styleReferenceSchema,
   tokenUsageSnapshotSchema,
   tokenUsageYearSchema,
@@ -54,6 +56,7 @@ import { StyleReferenceStore } from "./state/style-reference-store";
 import { queryTokenUsage } from "./state/token-usage-store";
 import { OUTPUT_DIR, outlineFilePath } from "./output/outline-writer";
 import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-writer";
+import { testModelConnection } from "./providers/model-test";
 
 /**
  * 库查询与管理入口（一次性 CLI）：Electron 客户端等宿主经
@@ -65,6 +68,9 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  * - 查询：`list`（全部小说，置顶优先）/ `get <novelId>`（单本全量资料，
  *   大纲读 outlines 表当前版本节点、正文读 documents 表并在查询时读文件拼
  *   content——output 产物仅供留存，不再决定浏览读取）/ `token-usage [year]`
+ * - 运维：`test-model`（模型连通性测试：连接参数经 stdin 传入，用真实 SDK 发一次
+ *   最小请求；不读库——库损坏或首次启动也能先验证模型配置；返回判别联合结果，
+ *   测试失败仍以 0 退出并回传 `ok:false`，宿主按 schema 渲染原因）
  * - 管理：`rename <novelId> <name>`（连带迁移按小说名落盘的正文文件）/ `pin|unpin <novelId>`
  *   / `favorite|unfavorite <novelId>` / `delete <novelId>`（级联删除关联数据并清理
  *   output 产物——大纲 JSON 与正文文件）
@@ -557,6 +563,21 @@ export function deleteStyleEntry(db: ReturnType<typeof openDatabase>, styleId: s
 async function main(argv: string[]): Promise<number> {
   const [command, novelId, ...rest] = argv;
   const requestedAt = new Date();
+  // 连通性测试不碰库：库损坏 / 首次启动也该能先验证模型配置。故在 openDatabase 之前分派。
+  if (command === "test-model") {
+    if (novelId !== undefined || rest.length > 0) {
+      process.stderr.write("用法：test-model（连接 JSON 经 stdin，可省略）\n");
+      return 1;
+    }
+    // 连接参数经 stdin 传入：与 save-document-content 同规格，Key 不进进程参数
+    const raw = await Bun.stdin.text();
+    const connection = modelTestRequestSchema.parse(JSON.parse(raw));
+    const result = modelTestResultSchema.parse(await testModelConnection(connection));
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    // 测试失败是**业务结果**而非命令失败：仍以 0 退出并输出结构化的 ok:false，
+    // 让宿主统一按 schema 渲染（非零退出会走「命令失败」通道，丢掉 kind 分类）。
+    return 0;
+  }
   const db = openDatabase();
   try {
     switch (command) {
@@ -698,7 +719,7 @@ async function main(argv: string[]): Promise<number> {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | edit-document-revision（JSON 经 stdin） | document-history（JSON 经 stdin） | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | test-model（连接JSON经stdin） | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | edit-document-revision（JSON 经 stdin） | document-history（JSON 经 stdin） | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }

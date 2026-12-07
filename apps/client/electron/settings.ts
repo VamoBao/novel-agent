@@ -298,20 +298,30 @@ export interface EffectiveProviders {
   review: ModelProvider;
 }
 
+/** 三族模型最终生效的模型名与 Base URL（设置文件为空时可能来自 `.env` / 继承环境） */
+export interface EffectiveModels {
+  agent: { modelName: string; baseUrl: string };
+  writing: { modelName: string; baseUrl: string };
+  review: { modelName: string; baseUrl: string };
+}
+
 export interface SettingsSnapshot {
   settings: AppSettings;
   filePath: string;
   effectiveProviders: EffectiveProviders;
   effectiveApiKeys: Record<keyof EffectiveProviders, string>;
+  effectiveModels: EffectiveModels;
   defaultOutputDir: string;
 }
 
-/** 通过与子进程共用的优先级回显各模型组的接口类型和 API Key。 */
+/** 通过与子进程共用的优先级回显各模型组的接口类型、API Key、模型名与 Base URL。
+ *  模型名与 Base URL 也要回显生效值：「测试连接」按界面显示的值发请求，若只按设置
+ *  文件取，`.env` 里配好的模型会被误判为「未配置」。 */
 export function resolveEffectiveModelSettings(
   settings: AppSettings,
   dotenv: Readonly<Record<string, string>>,
   inherited: NodeJS.ProcessEnv,
-): Pick<SettingsSnapshot, "effectiveProviders" | "effectiveApiKeys"> {
+): Pick<SettingsSnapshot, "effectiveProviders" | "effectiveApiKeys" | "effectiveModels"> {
   const env = resolveModelEnv(settings, dotenv, inherited);
   return {
     effectiveProviders: {
@@ -323,6 +333,11 @@ export function resolveEffectiveModelSettings(
       agent: env.AGENT_MODEL_API_KEY ?? "",
       writing: env.WRITING_MODEL_API_KEY ?? "",
       review: env.REVIEW_MODEL_API_KEY ?? "",
+    },
+    effectiveModels: {
+      agent: { modelName: env.AGENT_MODEL_NAME ?? "", baseUrl: env.AGENT_MODEL_BASE_URL ?? "" },
+      writing: { modelName: env.WRITING_MODEL_NAME ?? "", baseUrl: env.WRITING_MODEL_BASE_URL ?? "" },
+      review: { modelName: env.REVIEW_MODEL_NAME ?? "", baseUrl: env.REVIEW_MODEL_BASE_URL ?? "" },
     },
   };
 }

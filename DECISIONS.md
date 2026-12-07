@@ -1,3 +1,19 @@
+## 2026-12-07 设置页新增模型连通性测试（分层走 query CLI，业务失败仍 exit 0）
+
+- **背景**：设置页三组模型（Agent 会话 / 写作 / 校审）此前只能静态校验——`describeAgentModelConfigError` 只查 provider 合法性与模型名是否为空。把 Key 填错、Base URL 指向不存在的服务、模型名在该接口下不存在，都要等真正生成小说时才暴露，且报错混在业务流程里难以定位。用户要求三组各加一个连通性测试。
+- **备选方案**：①主进程直接 `import` agent 的 providers 发请求（客户端不依赖 `@novel/agent`，且会把 SDK 依赖拖进主进程）；②在 agent 侧起一个长期会话按需探测（一次性操作却要维护会话生命周期，失败恢复复杂）；③**采用**：新增 `query test-model` 一次性子命令，复用既有 `runLibraryQuery` 的 spawn + stdin + schema 复验链路。
+- **结论**：链路 renderer → IPC `settings:testModel` → `query test-model` → `providers/model-test.ts#testModelConnection`。探测用**真实 SDK** 经 `createProviderModel` 发一次最小请求（探针 prompt、`maxOutputTokens: 16`），因为只有走真实 SDK 才能验证「接口类型 + 地址 + Key + 模型名」这四项合在一起是否可用——只断言 modelId 或 provider 名称证明不了适配成功。该命令**不读库也不写库**，库损坏或首次启动时也能验证配置。
+- **`maxRetries: 0`**：SDK 默认重试会把 429 拖到 6s，并最终抛 `AI_RetryError`——该错误丢掉了 `statusCode`，失败分类只能落到 unknown。关掉重试让一次响应就定性，耗时也从 6s 降到即时。
+- **总超时自设 20s**：SDK 默认无总超时，坏网络下会长期挂住设置页按钮。IPC 侧 `runLibraryQuery` 给 30s，**必须大于**探测自身超时——否则宿主先杀进程，用户看到的会是「库查询超时」这种与真实原因无关的报错。
+- **业务失败仍 exit 0**：探测失败是**结论**（`kind: "auth"` 等）而不是命令故障。非零退出会让 `runLibraryQuery` 走 stderr 分支，`kind` 分类与 `statusCode` 全部丢失，界面只剩一句原始报错。只有用法错误 / stdin schema 不合法才非零退出。
+- **本地先检**：空 Key、假地址、空模型名都能成功 `createProviderModel`（错误全在运行期），所以先做本地校验——非法 provider、空 API Key、非 DeepSeek 缺模型名直接给 `kind: "config"` 与可操作提示，不发无谓请求（也避免用空 Key 打真实端点）。
+- **失败分类三层**：`statusCode` 优先（401/403 → auth、400/404/422 → model、429 → rate-limit、≥500 → server）→ 错误名（TimeoutError / AbortError → timeout）→ 网络措辞（`NETWORK_HINTS`）。最后一层需要同时容两套 fetch 实现：Bun/undici 抛 `fetch failed`，macOS Open 实现抛 `TypeError: Cannot connect to API: Unable to connect…`（**不含任何 errno**）——后者是真实 Electron 隔离验证才发现的，原先落到 unknown。
+- **回落语义**：写作 / 校审两组「三项需同时配置才启用独立模型」（`resolveWritingModelConfig` / `resolveReviewModelConfig` 既有规则），未配齐时按钮测的是**实际会使用的** Agent 模型，并在结果下注明「三项未配齐，已改为测试会实际使用的 Agent 会话模型」——否则用户会误以为刚验过的那套独立配置可用。
+- **测的是界面显示的值**：`SettingsPage.testInputs()` 按生效值组装（API Key 走 `editedApiKeys ? form : effectiveApiKeys`，模型名 / Base URL 在表单为空时取 `effectiveModels`）。为此 `resolveEffectiveModelSettings` 新增 `effectiveModels`——只取设置文件字面值会把 `.env` 里配好的模型误判为「未配置」。
+- **测试通过不自动保存**：按钮只发请求不落盘，避免「点一下测试就把半填的配置写进 settings.json」。任一连接字段一改，`testRunId` 递增并把该组状态复位 idle——上一次结论不再代表当前配置；在途响应靠 runId 比对丢弃，防止旧结果覆盖新状态。
+- **展示**：成功 `连接正常（Provider · 模型名 · 耗时）`（`role="status"`），失败 `失败分类（HTTP n）：原始消息` + 缩进的可操作建议（`role="alert"`）。不展示模型返回的文字——探针只要求「回复 ok」，内容对用户无意义且可能含无关输出。
+- **验证**：`providers/model-test.test.ts` 在独立子进程拦截 `fetch`（12 项：三种 provider 成功路径、请求形态 Bearer / `x-api-key`、八类失败含 macOS 网络措辞）；`query.test.ts` 用 `Bun.serve` 本地端点跑真实 CLI（必须异步 `Bun.spawn`——`spawnSync` 阻塞事件循环，同进程端点收不到请求）；`model-test-state.test.ts` 17 项覆盖回落 / 文案 / 状态映射；`SettingsPage.interaction.test.tsx` 覆盖三组按钮与状态行。真实 Electron 隔离环境用假端点验证成功 / 404 / 网络不可达 / 回落四种结果、浅暗主题与 1100/640px 排版。
+
 ## 2026-12-07 文风评分只记录不设阈值
 
 - **背景**：文风此前既评分又判定——`novels.style_pass_score`（小说级）/ `NOVEL_STYLE_PASS_SCORE`（系统级）/ 内置默认 80 三级解析出「合格线」，`chapter-review` 用它决定 `passed`、并对未达标项产生返修，客户端进度卡按同一阈值标警告。实际运行中合格线是拍脑袋的数字：不同题材/文风的合理分区间差异很大，卡在阈值边缘的稿子会被反复返修而稿子本身并不更差。用户决定：**删掉阈值设置，评分只作参考**，并只在章节页展示。

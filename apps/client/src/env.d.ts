@@ -20,6 +20,8 @@ import type {
   NovelListItem,
   NovelWritingPrefs,
   NovelCreationParamsPatch,
+  ModelTestRequest,
+  ModelTestResult,
   StyleReferenceEntry,
   TokenUsageSnapshot,
 } from "@novel/shared";
@@ -80,6 +82,8 @@ declare global {
       deleteStyle: (styleId: string) => Promise<{ deleted: string }>;
       getSettings: () => Promise<SettingsSnapshot>;
       saveSettings: (settings: AppSettings) => Promise<{ settings: AppSettings; filePath: string }>;
+      /** 模型连通性测试：用真实 SDK 发一次最小请求（不读库不写库，测试通过不等于已保存） */
+      testModel: (request: ModelTestRequest) => Promise<ModelTestResult>;
       getTokenUsage: (year?: number) => Promise<TokenUsageSnapshot>;
       /** 产物输出目录选择：主进程系统目录选择器 + 可写性探针（不可写返回 error，取消 canceled） */
       pickOutputDirectory: () => Promise<PickOutputDirResult>;

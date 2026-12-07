@@ -101,7 +101,9 @@ apps/agent/src/
 │                         #   / abandon-chapter-review <novelId> <chapterNodeId>——放弃未完成的校审
 │                         #   / add-character / update-character——角色版本化编辑
 │                         #   / update-foreshadow——伏笔编辑（完整卡转 patch：可选空=清空、回收章保留现值）
-│                         #   / add-style / update-style / delete-style——参考文风管理），
+│                         #   / add-style / update-style / delete-style——参考文风管理）
+│                         #   + 运维 test-model（连接 JSON 经 stdin，用真实 SDK 探测模型连通性；
+│                         #   业务失败仍 exit 0，结论在 JSON 的 kind 里），
 │                         #   stdout 单行 JSON（契约见 @novel/shared query.ts）
 ├── cli/
 │   └── prompt.ts         # 终端输入原语（askLine/askSelect/askMultiSelect/askConfirm/askInt）
@@ -133,6 +135,10 @@ apps/agent/src/
 │   │                     #   三变量齐才创建实例（resolveReviewModelConfig，缺省按有效地址迁移、
 │   │                     #   独立校审默认 OpenAI；非法 provider 抛可读错误），任一未配置回落
 │   │                     #   同一 Agent 模型实例
+│   ├── model-test.ts     # 设置页「测试连接」的连通性探测 testModelConnection(connection)——
+│   │                     #   校验四字段后经 createProviderModel 发一次最小真实请求（探针 prompt、
+│   │                     #   maxOutputTokens 16、maxRetries 0、总超时 20s），返回 shared
+│   │                     #   ModelTestResult 判别联合；不写 console（providers 层 ESLint 禁用）
 │   └── writing-prefs.ts  # 系统级写作偏好读取 resolveSystemWritingPrefs——NOVEL_CHAPTER_LENGTH_MIN/MAX
 │                         #   环境变量（客户端 childEnv 注入；协议宿主/CLI 可直设），
 │                         #   非整数/越界静默归 null（该级未覆盖），与小说级共同交 shared 解析纯函数取生效值
@@ -474,6 +480,18 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 `@ai-sdk/openai` / `@ai-sdk/deepseek` / `@ai-sdk/anthropic` 与 `ai` 在 apps/agent 中**锁定具体版本**（不用 `^` 范围）：四者的 `@ai-sdk/provider` / `@ai-sdk/provider-utils` 依赖须落在同一副本上，且 DeepSeek 的 JSON 指令注入行为与版本绑定——升级需整组一起升并复跑 provider 协议回归。
 
 设置页默认掩码展示各模型组的生效 API Key，并在输入框内提供独立显隐按钮。生效值按设置文件、开发态 `.env`、继承环境变量依次解析。表单保留设置文件原值，只有编辑 Key 字段才修改该组保存值，环境提供的 Key 可继续由环境维护。
+
+## 模型连通性测试（2026-12-07）
+
+设置页三个模型组各带一个「测试连接」按钮，用**真实 SDK 发一次最小请求**验证填写的连接是否可用——只做静态配置检查（`describeAgentModelConfigError`）无法发现错误的 Key、失效的地址或不存在模型名，而这些错误都要到运行期才暴露。
+
+- **分层**：客户端不依赖 `@novel/agent`，主进程也不能直调 providers，因此链路是 renderer（按钮）→ IPC `settings:testModel`（`electron/main.ts`，shared schema 双向复验）→ `query test-model`（连接 JSON 经 stdin，与 `save-document-content` 同一载荷传递方式）→ `providers/model-test.ts` 的 `testModelConnection`。该命令**不读库也不写库**，库损坏或首次启动时也能验证配置。
+- **超时与重试**：探测自身总超时 20s（`MODEL_TEST_TIMEOUT_MS`），IPC 侧 `runLibraryQuery` 给 30s——宿主超时必须大于探测超时，否则宿主先杀进程会把「超时」误报成命令失败。SDK 默认重试会把 429 拖到 6s 且 `AI_RetryError` 丢掉 `statusCode`，故显式 `maxRetries: 0`，让失败分类准确。
+- **本地先检**：四个连接字段都能成功创建模型实例（错误全在运行期），因此先做本地校验——非法 provider、空 API Key、非 DeepSeek 缺模型名都直接给 `kind: "config"` 与可操作提示，不发请求。
+- **结果契约**（`packages/shared/src/model-test.ts`）：`ok: true` 带 `provider / modelName / elapsedMs / totalTokens`；`ok: false` 带 `kind`（config / auth / model / rate-limit / network / timeout / server / unknown）、`message`、`statusCode`。分类按 `statusCode` 优先（401/403 → auth、400/404/422 → model、429 → rate-limit、≥500 → server）、再按错误名（TimeoutError / AbortError → timeout）、最后按网络措辞（`NETWORK_HINTS` 含 errno 系列与两套 fetch 实现的措辞——Bun/undici 的 `fetch failed`、macOS Open 实现的 `Cannot connect to API`）。
+- **业务失败仍 exit 0**：`test-model` 只在用法/schema 错误时非零退出；探测失败是**结论**而非故障，非零退出会让宿主丢掉 `kind` 分类、只剩一句 stderr。
+- **设置页**：`model-test-state.ts` 纯逻辑负责「测哪一组」（本组三项齐全就测本组，否则回落测实际会使用的 Agent 模型并在结果下注明）、耗时文案、失败分类的中文标签与建议、状态到展示的映射；`SettingsPage` 用 `testRunId` 递增丢弃在途旧结果——任一连接字段一改，上一次结论即作废回到 idle。**测试通过不自动保存**：设置页仍需点「保存」才落盘。
+- **验证**：`providers/model-test.test.ts` 在独立子进程里拦截 `globalThis.fetch`，按 mode 覆盖三种 provider 的成功路径、请求形态（Bearer / `x-api-key`）与八类失败；`query.test.ts` 用 `Bun.serve` 起本地 OpenAI 协议端点跑真实 CLI（必须用异步 `Bun.spawn`，`spawnSync` 阻塞事件循环会让同进程端点收不到请求）；真实 Electron 隔离环境用假端点 + CDP 驱动三组按钮，确认成功 / 404 / 网络不可达 / 回落四种结果与浅暗主题、宽窄窗口下的排版。
 
 ## 写作偏好两级配置（2026-10-14）
 

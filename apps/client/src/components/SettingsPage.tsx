@@ -1,10 +1,13 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import {
   ArrowLeft,
   ChartNoAxesCombined,
+  CircleAlert,
+  CircleCheck,
   Cpu,
   Eye,
   EyeOff,
+  LoaderCircle,
   Palette,
   Settings,
   SlidersHorizontal,
@@ -23,6 +26,14 @@ import {
 } from "@novel/shared";
 import { autosaveIntervalToForm, parseAutosaveIntervalForm } from "../autosave-interval-form";
 import { parseWritingPrefsForm } from "../writing-prefs-form";
+import {
+  MODEL_TEST_GROUP_LABELS,
+  describeModelTestStatus,
+  planModelTest,
+  type ModelTestGroup,
+  type ModelTestGroupForm,
+  type ModelTestStatus,
+} from "../model-test-state";
 import { TokenUsagePanel } from "./token-usage/TokenUsagePanel";
 
 /** 外观主题三选展示文案（Record 键穷尽：THEMES 扩值时此处编译报错，不会静默漏项） */
@@ -232,6 +243,21 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     agent: "", writing: "", review: "",
   });
   const [editedApiKeys, setEditedApiKeys] = useState<Partial<Record<ProviderField, boolean>>>({});
+  /** 各组的生效模型名与 Base URL（设置文件为空时可能来自 .env / 继承环境）：
+   *  「测试连接」要按真正会用的连接发请求，不能只看设置文件的字面值 */
+  const [effectiveModels, setEffectiveModels] = useState<SettingsSnapshot["effectiveModels"]>({
+    agent: { modelName: "", baseUrl: "" },
+    writing: { modelName: "", baseUrl: "" },
+    review: { modelName: "", baseUrl: "" },
+  });
+  /** 三组模型各自的连通性测试状态（互不干扰：测 Agent 时写作组仍可单独测） */
+  const [testStatus, setTestStatus] = useState<Record<ModelTestGroup, ModelTestStatus>>({
+    agent: { state: "idle" },
+    writing: { state: "idle" },
+    review: { state: "idle" },
+  });
+  /** 每组测试的发起序号：字段改动会作废在途结果，避免旧结论落到新填的值上 */
+  const testRunId = useRef<Record<ModelTestGroup, number>>({ agent: 0, writing: 0, review: 0 });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -246,7 +272,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     let cancelled = false;
     window.agent
       .getSettings()
-      .then(({ settings, effectiveProviders, effectiveApiKeys, defaultOutputDir: fallback }) => {
+      .then(({ settings, effectiveProviders, effectiveApiKeys, effectiveModels: models, defaultOutputDir: fallback }) => {
         if (cancelled) return;
         setStoredProvider({
           agent: settings.agentModel.provider,
@@ -255,6 +281,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         });
         setDefaultOutputDir(fallback);
         setEffectiveApiKeys(effectiveApiKeys);
+        setEffectiveModels(models);
         setForm({
           theme: settings.theme,
           // 下拉框回显**生效值**（含 .env / 继承环境变量的贡献），与 agent 侧同一规则
@@ -301,7 +328,68 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     setForm((prev) => ({ ...prev, [field]: value }));
     // 编辑连接字段表示正在配置该模型，必须保留界面显示的接口类型。
     const group = MODEL_GROUP_FIELDS[field] ?? null;
-    if (group) setModelTouched((prev) => ({ ...prev, [group]: true }));
+    if (group) {
+      setModelTouched((prev) => ({ ...prev, [group]: true }));
+      // 连接字段一改，该组上一次的测试结论就不再代表当前配置：作废并回到未测试
+      // （同时递增发起序号，丢弃可能仍在途的旧结果）
+      testRunId.current[group] += 1;
+      setTestStatus((prev) => ({ ...prev, [group]: { state: "idle" } }));
+    }
+  };
+
+  /**
+   * 三组模型「测试连接」实际要发的连接参数。按**生效值**组装，与 agent 子进程
+   * 拿到的一致：设置文件为空时用 `.env` / 继承环境里的模型名与 Base URL
+   * （界面以 placeholder 提示默认地址，回显 Key 走 effectiveApiKeys），否则
+   * `.env` 里配好的模型会被误判为「未配置」。
+   */
+  const testInputs = (): ModelTestGroupForm => ({
+    agent: {
+      provider: form.agentProvider,
+      apiKey: editedApiKeys.agent ? form.agentApiKey : effectiveApiKeys.agent,
+      modelName: form.agentModelName.trim() ? form.agentModelName : effectiveModels.agent.modelName,
+      baseUrl: form.agentBaseUrl.trim() ? form.agentBaseUrl : effectiveModels.agent.baseUrl,
+    },
+    writing: {
+      provider: form.writingProvider,
+      apiKey: editedApiKeys.writing ? form.writingModelApiKey : effectiveApiKeys.writing,
+      modelName: form.writingModelName.trim() ? form.writingModelName : effectiveModels.writing.modelName,
+      baseUrl: form.writingModelBaseUrl.trim() ? form.writingModelBaseUrl : effectiveModels.writing.baseUrl,
+    },
+    review: {
+      provider: form.reviewProvider,
+      apiKey: editedApiKeys.review ? form.reviewModelApiKey : effectiveApiKeys.review,
+      modelName: form.reviewModelName.trim() ? form.reviewModelName : effectiveModels.review.modelName,
+      baseUrl: form.reviewModelBaseUrl.trim() ? form.reviewModelBaseUrl : effectiveModels.review.baseUrl,
+    },
+  });
+
+  /** 执行一组连通性测试：不写设置文件（测试通过不等于已保存，仍需点「保存」） */
+  const runModelTest = (group: ModelTestGroup): void => {
+    const plan = planModelTest(testInputs(), group);
+    testRunId.current[group] += 1;
+    const runId = testRunId.current[group];
+    setTestStatus((prev) => ({ ...prev, [group]: { state: "testing" } }));
+    window.agent
+      .testModel(plan.request)
+      .then((result) => {
+        if (testRunId.current[group] !== runId) return;
+        setTestStatus((prev) => ({
+          ...prev,
+          [group]: { state: "done", result, fallbackFrom: plan.fallbackFrom },
+        }));
+      })
+      .catch((e: unknown) => {
+        if (testRunId.current[group] !== runId) return;
+        setTestStatus((prev) => ({
+          ...prev,
+          [group]: {
+            state: "error",
+            message: e instanceof Error ? e.message : String(e),
+            fallbackFrom: plan.fallbackFrom,
+          },
+        }));
+      });
   };
 
   const save = (): void => {
@@ -418,6 +506,54 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     );
   };
 
+  /**
+   * 一组模型的连通性测试控件：按钮 + 结果行。
+   * 测试按界面当前值发一次最小请求（见 `testInputs`），不写设置文件。
+   */
+  const renderModelTest = (group: ModelTestGroup): ReactElement => {
+    const status = testStatus[group];
+    const view = describeModelTestStatus(status);
+    const testing = status.state === "testing";
+    return (
+      <div className="settings-model-test">
+        <button
+          type="button"
+          className="settings-test-model"
+          data-group={group}
+          aria-label={`${MODEL_TEST_GROUP_LABELS[group]}：测试连接`}
+          disabled={saving || testing}
+          onClick={() => runModelTest(group)}
+        >
+          {testing ? (
+            <>
+              <LoaderCircle aria-hidden="true" />
+              测试中…
+            </>
+          ) : (
+            "测试连接"
+          )}
+        </button>
+        {view ? (
+          <p
+            className={`settings-test-result ${view.tone}`}
+            role={view.tone === "error" ? "alert" : "status"}
+            data-group={group}
+          >
+            {view.tone === "ok" ? (
+              <CircleCheck aria-hidden="true" />
+            ) : (
+              <CircleAlert aria-hidden="true" />
+            )}
+            <span>
+              <strong>{view.headline}</strong>
+              {view.detail ? <span className="settings-test-detail">{view.detail}</span> : null}
+            </span>
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
   /** Agent 会话模型组（模型设置分类） */
   const agentModelGroup = (
     <div className="settings-group">
@@ -447,6 +583,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         Base URL 留空使用该类型的官方默认地址（当前：{PROVIDER_HINTS[form.agentProvider].baseUrl}），
         自定义地址须支持所选协议。模型名留空仅 DeepSeek 有默认值。
       </p>
+      {renderModelTest("agent")}
     </div>
   );
 
@@ -478,6 +615,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         三项需同时配置才启用独立写作模型（接口类型可与上面的 Agent 模型不同）；留空则正文生成回落 Agent 模型。
         编辑本组连接信息会保存当前接口类型；仅修改外观或写作偏好时，继续沿用已有接口类型配置。
       </p>
+      {renderModelTest("writing")}
     </div>
   );
 
@@ -510,6 +648,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         保存后下一次生成正文时生效。
         编辑本组连接信息会保存当前接口类型；仅修改外观或写作偏好时，继续沿用已有接口类型配置。
       </p>
+      {renderModelTest("review")}
     </div>
   );
 
