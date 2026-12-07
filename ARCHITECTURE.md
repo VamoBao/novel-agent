@@ -17,7 +17,8 @@
 
 - SQLite v30 解除 `documents.chapter_id` 单列唯一约束，按章节分配单调 `revision`，用部分唯一索引约束 `is_current`。旧正文迁入第 1 版，保留路径、作者状态、文风分和章节点指针。新版本独立存文件并记录绝对路径。
 - 校审由 `revision-review.ts` 编排，`chapter-review-store.ts` 保存队列、尝试记录和阶段。初稿与每轮结果以完整版本落盘。关闭问题按 document 维护可追溯快照，程序可以从持久化稿件、阶段及操作结果续跑。
-- 协议 v7 更新章内进度。正文编辑经 `edit-document-revision` 提交暂存、恢复、放弃和提升请求。章卡按当前版本显示正文和待人工处理项，通过 `document-history` 查看或切回整版。[模块设计](apps/agent/src/workflows/ARCHITECTURE.md#正文五阶段校审与修订版本) · [规格](docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
+- 协议 v7 更新章内进度。正文编辑经 `edit-document-revision` 提交暂存、恢复、放弃和提升请求。章卡按当前版本显示正文和待人工处理项，通过 `document-history` 查看或切回整版。
+- 2026-12-07 审核修复（11 项）：历史保存入口改走修订提交事务并共用校审写锁；工作稿不可读时回退最近完整版本继续结算，并提供 `abandon-chapter-review` 放弃出口；初稿落盘即刷新章卡；跨阶段同源问题按证据出处合并入队；已通过项按本轮改动触及复验且复验追加独立记录；定位失败不计业务尝试、改为有限执行重试；审校邻章按相关片段控预算；提交暂存继承基版最新作者状态；原文定位按锚点核对原位置；过程卡问题清单按 `reviewRunId` 隔离。[模块设计](apps/agent/src/workflows/ARCHITECTURE.md#正文五阶段校审与修订版本) · [规格](docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
 
 ### 历史实现 · 正文联合审校与段落修订（2026-11-26）
 
@@ -61,7 +62,7 @@ workflows 对每份完整稿件发起一次联合审校，用带段号和短引�
 
 - **草稿仓**：`chapter-writing/edit-drafts.ts` 按正文 ID 记录「当前文本 / 最近一次成功保存的文本 / 状态」，保存在组件外——切换节点、详情刷新、切走再回来都不丢未保存的修改；保存单飞（同一正文同时最多一个请求），保存期间的新输入在请求返回后自动续存；空白正文不发往后端；失败保留草稿与原因（去掉 Electron IPC 的调用前缀）；正文被重新生成替换或整本删除后由 `pruneEditDrafts` 清理已无处可存的草稿，在途保存返回时发现条目不在即不写回。
 - **保存时机**：⌘S / Ctrl+S（输入法组合中不触发）、「保存」按钮、系统设置间隔的定时自动保存（间隔取自 settings.json `autosaveIntervalMinutes`，下一次进入编辑生效）、离开编辑器与切换章节时自动保存；关闭窗口时主进程先经 `electron/close-coordinator.ts` 拦下并通知渲染进程保存全部未保存的修改，全部成功才退出，有未能保存的则留在应用内、回到浏览页定位到该章（章卡横幅给出原因）。渲染进程消失或询问超时未回报时放行关闭，保证应用关得掉。
-- **写回**：正文经 stdin 传给查询 CLI `save-document-content`（不进 argv——不受命令行长度上限约束、不出现在进程参数里）；`DocumentStore.updateDocumentContent` 在 immediate 事务内「校验正文行（属于该小说、非已发布）→ 原子覆盖文件（同目录临时文件 + rename）→ 更新字数」，库更新失败把文件还原为保存前内容；正文 ID、作者标记的状态与 `updated_at` 均不变——`updated_at` 是「正文生成时间」，章卡「迁移计划已更新」提示以它为基准，手动改字不应清掉提示。
+- **写回**：正文经 stdin 传给查询 CLI `save-document-content`（不进 argv——不受命令行长度上限约束、不出现在进程参数里）。`DocumentStore.updateDocumentContent` **不再原地覆盖**：与作者修订提交共用事务语义——immediate 事务内「校验正文行（属于该小说、非已发布）与校审写锁（本章校审进行中拒绝）→ 新建人工修订版文件与库行 → 提升为当前版并继承问题快照」；旧版正文、引文与原稿保持可回溯。内容与当前版一致时不建新版本。新版本沿用基版作者状态与生成时间、文风评分置 NULL；`updated_at` 是「正文生成时间」，章卡「迁移计划已更新」提示以它为基准，手动改字不应清掉提示。返回 `{ id, revision, wordCount }`——内容有变化时 `id` 是新版本 ID，客户端据它刷新详情、草稿仓把保存期间的新输入延续到新版本。
 - **设置**：系统设置「写作偏好 → 正文编辑」提供自动保存间隔（1~60 分钟整数，留空或非法回落默认 2；`src/autosave-interval-form.ts` 表单解析，渲染层对 electron 模块零运行时 import）；不提供「关闭自动保存」开关，也没有单本小说级覆盖。
 
 ### 书库、结构与资料预览（2026-11-13）
@@ -95,7 +96,8 @@ apps/agent/src/
 │                         #   / set-writing-prefs——写作偏好小说级覆盖（篇幅 min/max
 │                         #   两项全量替换，null=清空回落系统设置，schema 成对校验）
 │                         #   / save-document-content <novelId> <documentId>——手动编辑正文
-│                         #   （正文经 stdin 读入，原地覆盖 + 更新字数，返回 { id, wordCount }）
+│                         #   （正文经 stdin 读入，新建人工修订版并提升为当前，返回 { id, revision, wordCount }）
+│                         #   / abandon-chapter-review <novelId> <chapterNodeId>——放弃未完成的校审
 │                         #   / add-character / update-character——角色版本化编辑
 │                         #   / update-foreshadow——伏笔编辑（完整卡转 patch：可选空=清空、回收章保留现值）
 │                         #   / add-style / update-style / delete-style——参考文风管理），
@@ -173,7 +175,7 @@ apps/agent/src/
 │   │                       #   （file_path 绝对路径 + 字数，内容存文件）+ 章节点回写 document_id 并置
 │   │                       #   status=completed；一章一份 chapter_id 唯一；replaceChapterDocument
 │   │                       #   重生成覆盖替换（单事务删旧行插新行回写章节点，无旧行等同首次保存）；
-│   │                       #   updateDocumentContent 手动编辑保存——写锁内校验 + 原子覆盖文件 +
+│   │                       #   updateDocumentContent 手动编辑保存——写锁内校验 + 新建修订版并提升 +
 │   │                       #   更新字数一起提交，库更新失败还原文件，ID / 状态 / 生成时间不变）
 │   ├── location-store.ts   # 位置按创作 ID 持久化（add/list，父级同小说校验，读写双向 zod 校验；name+description
 │   │                       #   最小形态与全字段形态均可入库——x/y/layer 可空，采集已接入大纲/章节规划自动入库）

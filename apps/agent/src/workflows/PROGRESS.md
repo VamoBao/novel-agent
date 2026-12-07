@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-12-07 [fix] 正文五阶段校审审核修复（3 项 P1 + 8 项 P2，逐项独立提交 `bf6ec8e`…`d862415`）：旧保存入口改走修订提交事务并共用校审写锁；工作稿不可读回退最近完整版本并提供 `abandon-chapter-review` 放弃出口；初稿落盘即刷新章卡；跨阶段同源问题按证据出处合并入队并并集证据；已通过项按本轮改动触及强制复验、复验追加独立记录；`unresolved` 不计业务尝试改为有限执行重试（达上限经结算转人工）；审校邻章经 `selectRelevantProse` 按二元词重合选片段控预算；提交暂存继承基版最新作者状态；原文定位按锚点核对原位置（`quote-locate`）；过程卡问题清单按 `reviewRunId` 隔离。AC：typecheck 4 工程 / lint / 全量 892 项（85 文件）通过；各项新增回归用例，P2-8 做反向验证。明细见「已知 Bug · 正文五阶段校审审核（2026-12-07）」。
+
 - 2026-12-07 [feat] 正文五阶段校审与修订版本。初稿先落盘，两次初审形成持久化问题队列，修复和验收各自运行，程序按冻结的重试上限推进。验收每轮完整建版，达到上限的问题随稿保存，文风独立评最终稿。验收中断能从剩余问题继续。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md) · [实现与验收](../../../../docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
 
 - 2026-12-01 [fix] 缺陷 5「润色复用旧根」修复（问题与方案见「流程审核登记」同名条目）：`runWorkflow` 新增 `reusePending`（默认 `true`），角色润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根（`agents/workflow-runner.ts`、`workflows/agents/character-polish-agent/index.ts`）。schema 升 28：`idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；27→28 迁移段 DROP 后按基线 DDL 重建，语义只放宽不收紧（`state/db.ts`）。回归用例四处：中断后以新表单再点润色得到新 runId 且旧根 seedForm 不变、`reusePending: false` 不接续 / 缺省仍接续、v27 升 28 后润色根可并存而 create 仍唯一。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过；移除 `reusePending: false` 后新用例即失败，确认可复现缺陷。
@@ -17,10 +19,9 @@
 - 2026-11-27 [fix] 分层恢复审核修复（14 项，问题与修法见 [`docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md`](../../../../docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)）：对 2026-11-26 分层恢复实现逐文件审核后逐项修复，每项独立提交并带回归用例（`5beb448`…）。要点——**F3** 建树/建章/地点/绑定/伏笔改 `runStageTx`，业务写与阶段推进同事务（此前中断后续恢复永久失败）；**F1** 伏笔细化循环整体作为一个阶段，`restart` 重进 + 每轮必须收敛（此前会死循环、饿死事件循环）；**F4** 角色入库进 `character.persist` 阶段（此前入库失败后已确认角色永久丢失）；**F7** 每次 ReAct 调用一个 `react-loop` 子实例、提示词未变才续跑（此前消息从不被读取）；**F5/F6/F8** 快照写失败与工具内用户中止都立即打断请求、CLI 的 EOF 接统一取消、SIGTERM 不再同步退出（此前 EOF 后模型空转到步数上限、根锁不释放）；复审追修 `be35135`——CLI 的 SIGINT 结束挂起的读行、工具中止保留上一完整轮次并在恢复时裁掉旧断点里的取消轮次、Electron 主动关闭 stdin 释放根锁、世界观只在 ReAct 调用成功后接纳，正文初稿 / 联合审校 / 修订传递同一取消信号并在保存前检查取消（中断的重生成保留旧正文）；**F2** 润色每次点击新请求 + 种子表单持久化 + `polish-result` 带 `runId` 且协议升 v5（此前同小说第二次润色返回旧结果、重试入口必报错）；**F9/F10/F11/F12** 根阶段指针、续跑消息回归、失败摘要与 `llm error` 归类、世界观描述持久化；**E1/C1** 内存库路径与死代码清理。AC：typecheck / lint 通过；全量真实失败集相对修复前无新增（环境类失败从 163 降至 114，另有 61 项因 E1 转绿）；新增/改动的测试文件在本机全绿。审核期间发现的已知限制见「已知 Bug」。
 
 
-- 2026-11-26 [feat] Workflow 与 Agent 循环分层恢复（复杂需求，设计 [`docs/superpowers/specs/2026-11-26-workflow-recovery-design.md`](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) + 计划 [`.../plans/2026-11-26-workflow-recovery.md`](../../../../docs/superpowers/plans/2026-11-26-workflow-recovery.md)，7 任务逐一实施）：schema 26 以 `workflow_instances`（一次逻辑调用一行，根四类 / 子七类，`(parent_id,parent_stage,call_key)` 唯一、复合自引用外键禁跨小说、执行权只在根且校验 token、三态 + 两值 reason 由 CHECK 约束）替代三张旧运行表；新增 `agents/workflow-context.ts`（`runStage` 命中即复用、`commit` 让副作用与阶段推进同事务、`runChild` 递归驱动子实例并按 `delivery` 交付、`acceptResult` 终态接纳凭据）与 `agents/workflow-runner.ts`（查找/创建/领取同事务、已完成返回 `final`、失败根 `retryRoot` 显式重试、取消保持 pending 不写 failure、`failChain` 标记异常链、`classifyFailure` 分派 llm/workflow error）+ `agents/cancellation.ts`（CLI/stdio/Electron 统一取消信号）；四条主流程全部迁入（create 八阶段 + worldview/character/outline 子实例、regen-outline 两阶段 + outline 子实例、plan-chapters 八阶段 + chapter-plan/auto-characters/refine-recoveries 子实例、polish-character 三阶段）；`runReactAgent` 按 SDK step 把已发送消息写入所属实例、写入失败主动中断；query `pendingRuns` 与 `list-runs` 改读 `listPendingRoots`；headless EOF 与 SIGTERM 接同一取消路径。删除 `workflow-run-store.ts` / `workflow-cache.ts` / `session-context.ts` 及其 3 个测试；25→26 迁移在同一事务内建新表、删三张旧表，旧运行记录舍弃而业务数据与正文文件完整保留。AC：typecheck 3 工程 / lint / 全量 768 项（75 文件）通过——净增 45（实例契约 21 + 调度与取消 23 + 中断矩阵 10，另有旧机制测试随删除退役）；中断矩阵按「关闭原连接另起连接」覆盖阶段边界、父子断点、重复调用位置、优雅停止、SIGKILL 接管、过期 token、确定性写入回滚与根列表隔离。
-
 ## 历史归档
 
+- 2026-11-26 [归档摘要] Workflow 与 Agent 循环分层恢复：schema 26 以 `workflow_instances` 替代三张旧运行表，新增 `workflow-context`（阶段原语与同事务提交）/ `workflow-runner`（根调度与失败分类）/ `cancellation`（统一取消），四条主流程全部迁入，`runReactAgent` 按 SDK step 持久化消息；25→26 迁移舍弃旧运行记录、业务数据完整保留。完整实现与验收见 Git 历史与「分层运行实例与恢复」架构章节。
 - 2026-11-09～2026-11-26 [归档摘要] Agent 模块按调用关系归拢，正文接入共享审校前缀、独立校审模型及带引文的联合审校。既往验收见 Git 历史与正文审校设计。
 
 - 2026-11-09 [归档摘要] Agent 归拢到各自的同名目录。新建小说的世界观、角色、大纲、角色补全、受众分析和冲突整理接入活动状态与工具提问关联。完整验收见根进度与 Git 历史。
@@ -71,24 +72,35 @@
 
 ### 正文五阶段校审审核（2026-12-07）
 
-审核提交 `0dcd15b`，共 3 项 P1、8 项 P2，均待修复。全量 867 项测试通过（84 个文件），`bun run typecheck` 和 `bun run lint` 通过。用临时 SQLite 数据库和渲染组件复现了下面标注「已复现」的 4 项，其余来自代码核对。真实模型未参与本次审核。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
+审核提交 `0dcd15b`，共 3 项 P1、8 项 P2，**已全部修复**（每项一个提交，`bf6ec8e`…`d862415`）。全量 892 项测试通过（86 个文件），`bun run typecheck` 和 `bun run lint` 通过；新增回归用例逐项对应下列问题，且对 P2-8 做过「还原旧逻辑即失败」的反向验证。审核时用临时 SQLite 与渲染组件复现了标注「已复现」的 4 项，其余来自代码核对。真实模型未参与本次审核与修复。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
 
 #### P1
 
 - **旧保存入口能覆盖已登记的正文版本（已复现）**。基础校审进行时，调用旧保存逻辑可改写当前版本，正文 ID、修订号和历史版本数保持原值，导致审校引文指向已变更的文本，原稿无法从历史找回。旧 CLI 和 Electron IPC 应共用修订提交事务及校审写锁。[query.ts](../query.ts#L583) · [document-store.ts](../state/document-store.ts#L377)
+  - **已修复（`bf6ec8e`）**：`updateDocumentContent` 不再原地覆盖，改为新建人工修订版并提升为当前（旧版与问题快照保留），同事务校验校审写锁；`documentSavedSchema` 增加 `revision`、`id` 改为保存后当前版 ID；客户端按新 ID 更新详情并刷新，草稿仓把未保存输入延续到新版本。
 - **工作稿缺失会长期锁章（已复现）**。重生成停在验收阶段时移走检查点，连续两次恢复均报文件不可读，任务继续保持活动，旧当前版仍可读但无法暂存人工修订。需要保留已落盘版本，并提供放弃任务或从最近完整版本重启的出口。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L438)
+  - **已修复（`cf2d476`）**：验收阶段工作稿不可读时回退最近完整版本继续结算并 notify；新增 `ChapterReviewStore.abandon`、query `abandon-chapter-review`、IPC 与章卡「放弃本次校审」入口（二次确认，版本与问题清单保留）。
 - **初稿落盘后章卡未刷新（已复现）**。`drafting` 已发送预分配的 `documentId`，`review-basic` 只增加 `revision`。零问题流程的组件回放直到 `run_finished` 才触发首次刷新，作者在校审期间读不到初稿。需要识别首次出现有效修订号的进度事件。[PreviewPane.tsx](../../../../apps/client/src/components/PreviewPane.tsx#L441)
+  - **已修复（`88e647e`）**：改为识别首个带有效修订号的进度事件触发刷新，之后仅在换版本（documentId 变化）时再刷新。
 
 #### P2
 
 - **跨阶段重复入队**。基础和逻辑阶段的问题类型集合互斥，去重键含类型和完整证据。例如同一句错称谓同时违背伏笔真相时，会进入两套修复预算。应合并同源问题并保留两阶段证据。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L107)
+  - **已修复（`6e1d598`）**：改为按「共享任一证据出处」判同源，保留先入队类别与指导，后续阶段证据并入同一条。
 - **后续补丁可使已通过的问题复发而跳过复验**。程序只看上一轮验收短引是否从全文消失。同一句仍在别段，或相关事实改动而短引保留时，旧问题继续显示已修复。应按本轮编辑触及的目标和相关证据触发复验。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L447)
+  - **已修复（`d15c082`）**：统计本轮补丁触达的段号 / 原句 / 改动前后文本，已通过项的目标或证据与之重叠即复验；短引消失保留为兜底。
 - **复验覆盖原轮次记录**。后一次复验覆写上次尝试的验收结论、理由和引文，过程卡会把后续失败挂在原修复轮次下。应按轮次追加复验记录。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L332)
+  - **已修复（`5abbc05`）**：复验追加只带结论的独立记录，原修复轮次保留；过程卡按「第 N 轮复验」区分展示。
 - **定位失败耗尽业务尝试次数**。`unresolved` 会计入 `attempts`，且无法通过验收，连续三次即可关闭一项从未收到有效补丁的记录。应将定位失败纳入有限的执行重试或中断处理。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L226)
+  - **已修复（`655dfcf`）**：定位失败保持 pending、不计业务尝试，按历史尾部连续 `unresolved` 做执行重试；达上限经结算转人工并保留真实原因；结算仍有待修复项时回到修复阶段。
 - **长邻章全文超出模型请求预算**。阶段 1、2 和逐项验收反复注入邻章全文，恢复还会复用同一超长快照。应使用有出处的相关片段和按需补读。[index.ts](agents/chapter-writing-agent/index.ts#L361)
+  - **已修复（`8cf3e19`）**：新增 `selectRelevantProse`，按与本章内容的二元词重合挑段落并标注原文段序，4000 字符预算；全无重合回退首尾；收窄时 notify。
 - **暂存提交覆盖较新的定稿状态（已复现）**。从草稿暂存后将基版标为定稿，再提交暂存会提升一份草稿。提交事务应重新核对基版作者状态，并继承最新状态或报告冲突。[document-store.ts](../state/document-store.ts#L244)
+  - **已修复（`58937bb`）**：提交事务内读基版当前状态，暂存行尚无状态时才写入；已有不覆盖。
 - **人工改写后可跳到错误原句**。定位只查当前全文中的唯一短引。原锚句删除后，若另一段仍有同样短引，就会跳到该段。应验证原位置，无法确认时显示「原位置已变化」。[OutlineNodeCard.tsx](../../../../apps/client/src/components/OutlineNodeCard.tsx#L277)
+  - **已修复（`dc8091d`）**：新增 `quote-locate`，先按「前后缀 + 原句」核对原位置；位置已变标「原位置已变化」、原句消失标「正文已改动」，均不提供跳转；高亮改用核对后的真实区间。
 - **重生成过程可显示上一任务的问题清单**。新任务首条问题事件到达前，过程卡从小说详情回读旧问题，缺少校审任务 ID 匹配。应按当前任务隔离问题清单。[PreviewPane.tsx](../../../../apps/client/src/components/PreviewPane.tsx#L543)
+  - **已修复（`d862415`）**：只认与当前任务 `reviewRunId` 相同的详情记录，否则用本任务已收到的问题；已做「还原旧逻辑即失败」的反向验证。
 
 ## 待办与后续接入点
 
