@@ -1,3 +1,4 @@
+import { chapterIssueSchema } from "./chapter-review";
 import { z } from "zod";
 import { characterSchema } from "./character";
 import { reviewReportSchema, reviewStageResultSchema } from "./review";
@@ -5,7 +6,7 @@ import { viewSchema } from "./views";
 import { activitySchema } from "./activity";
 
 /** stdio JSON 行协议版本；hello 时不一致由 client 拒绝继续 */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /** 创作流程阶段（client 侧 StageBar 进度展示用）；pov 为叙事视角步骤（类型之后），chapter 为单幕章节规划会话阶段，不进新建小说全流程 */
 export const stageSchema = z.enum([
@@ -25,6 +26,9 @@ export const writeProgressPhaseSchema = z.enum([
   "drafting",
   "revising",
   "reviewing",
+  "review-basic",
+  "review-logic",
+  "review-verification",
   "review-content",
   "review-style",
   "review-consistency",
@@ -102,6 +106,10 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
     round: z.number().int().min(1),
     totalRounds: z.number().int().min(1),
     phase: writeProgressPhaseSchema,
+    reviewRunId: z.string().optional(),
+    documentId: z.string().optional(),
+    revision: z.number().int().positive().optional(),
+    issue: chapterIssueSchema.optional(),
     report: reviewReportSchema.optional(),
     note: z.string().optional(),
     stageResult: reviewStageResultSchema.optional(),

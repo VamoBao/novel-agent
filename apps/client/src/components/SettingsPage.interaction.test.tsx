@@ -693,11 +693,11 @@ test("自动保存间隔：回填已存值，修改后保存落盘，留空回�
     expect(stderr).toBe("");
     expect(exit).toBe(0);
     expect(JSON.parse(stdout)).toEqual({
-      label: "自动保存间隔（分钟）",
+      label: "自动暂存间隔（分钟）",
       loaded: "15",
       // 越界：报错且不提交（已存值不变）
-      outOfRange: { error: "自动保存间隔须为 1~60 的整数（分钟）", stored: 15 },
-      decimalError: "自动保存间隔须为 1~60 的整数（分钟）",
+      outOfRange: { error: "自动暂存间隔须为 1~60 的整数（分钟）", stored: 15 },
+      decimalError: "自动暂存间隔须为 1~60 的整数（分钟）",
       saved: 7,
       reloaded: "7",
       placeholder: "2",

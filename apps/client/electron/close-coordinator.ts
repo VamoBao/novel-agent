@@ -16,6 +16,7 @@ export interface CloseCoordinator {
   approved: boolean;
   /** 上一次向渲染进程发出关闭询问的时刻（ms）；null = 没有未决的询问 */
   askedAt: number | null;
+  awaitingUser?: boolean;
 }
 
 export function createCloseCoordinator(): CloseCoordinator {
@@ -43,7 +44,7 @@ export function decideWindowClose(
   // 已获回报，或渲染进程已消失、已卡死（询问超时未回报）：放行，保证应用关得掉
   if (coordinator.approved || !rendererAlive) return "allow";
   if (coordinator.askedAt !== null) {
-    if (now - coordinator.askedAt >= CLOSE_RESPONSE_TIMEOUT_MS) return "allow";
+    if (!coordinator.awaitingUser && now - coordinator.askedAt >= CLOSE_RESPONSE_TIMEOUT_MS) return "allow";
     return "wait";
   }
   coordinator.askedAt = now;
@@ -56,5 +57,6 @@ export function decideWindowClose(
  */
 export function resolveCloseRequest(coordinator: CloseCoordinator, shouldClose: boolean): void {
   coordinator.askedAt = null;
+  delete coordinator.awaitingUser;
   coordinator.approved = shouldClose;
 }

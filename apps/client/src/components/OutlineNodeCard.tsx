@@ -1,4 +1,7 @@
-import { useState, useSyncExternalStore } from "react";
+import { ChapterVersionHistory } from "./chapter-writing/ChapterVersionHistory";
+import type { DocumentRevisionHistoryEntry } from "@novel/shared";
+import { ChapterRevisionEditor } from "./chapter-writing/ChapterRevisionEditor";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   CircleAlert,
   Drama,
@@ -65,6 +68,10 @@ interface OutlineNodeCardProps {
   styleEnabled?: boolean;
   onChangeDocumentStatus?: ((status: DocumentStatus) => Promise<void>) | undefined;
   /** 保存手动编辑后的正文（草稿 / 定稿）；不传则不显示编辑入口 */
+  onRevisionSaved?: (() => void) | undefined;
+  versions?: DocumentRevisionHistoryEntry[] | undefined;
+  pendingReview?: boolean | undefined;
+  onResumeReview?: () => void;
   onSaveDocumentContent?: ((content: string) => Promise<void>) | undefined;
   /** 本章登场人物名（章节规划确认时绑定的 characterIds 经详情 characters 解析，
    *  未匹配兜底原 ID；未绑定（旧数据）传 null/undefined 不渲染区块） */
@@ -112,6 +119,10 @@ export function OutlineNodeCard({
   styleEnabled = false,
   onChangeDocumentStatus,
   onSaveDocumentContent,
+  onRevisionSaved,
+  versions,
+  pendingReview,
+  onResumeReview,
   castNames,
   staleMigrations,
   writing = false,
@@ -124,6 +135,11 @@ export function OutlineNodeCard({
   const legacy = node.summary === null || node.keyPlotPoints === null;
   /** 本章是否处于正文编辑态（仅章卡自身的界面状态；草稿文本在草稿仓） */
   const [editing, setEditing] = useState(false);
+  const [focusedQuote, setFocusedQuote] = useState<string>();
+  const quoteMark = useRef<HTMLElement | null>(null);
+  const prose = document?.content ?? "";
+  const quoteStart = focusedQuote ? prose.indexOf(focusedQuote) : -1;
+  useEffect(() => { quoteMark.current?.scrollIntoView({ block: "center" }); }, [focusedQuote]);
   const showEntry = node.type === "act" && !hasChapters && onPlanChapters !== undefined;
   const session = writeSession ?? (writing && writeProgress ? {
     novelId: "", chapterNodeId: node.id, status: "running" as const, replacing: !!document,
@@ -133,15 +149,15 @@ export function OutlineNodeCard({
   const showWriteEntry = node.type === "chapter" && !document && onWriteChapter !== undefined;
   const showProgress = node.type === "chapter" && (session !== undefined || showWriteEntry);
   const showRegenEntry = node.type === "chapter" && document !== undefined && onRegenerateChapter !== undefined
-    && !targetActive && session?.status !== "failed" && !editing;
+    && !targetActive && !pendingReview && session?.status !== "failed" && !editing;
   /** 正文编辑入口不可用时的原因（null = 可编辑）：已发布 / 文件缺失 / 本章生成中 */
   const editBlockReason = document === undefined ? null
     : document.status === "published" ? "已发布的正文不可编辑；把正文状态改为「定稿」后可编辑"
     : document.content === null ? "正文文件缺失或已被移动，无法编辑"
-    : targetActive ? "正文生成中，完成后可编辑"
+    : targetActive || pendingReview ? "正文校审完成后可编辑"
     : null;
   const showEditEntry = node.type === "chapter" && document !== undefined
-    && onSaveDocumentContent !== undefined && novelId !== undefined && !editing;
+    && (onSaveDocumentContent !== undefined || onRevisionSaved !== undefined) && novelId !== undefined && !editing;
 
   return (
     <>
@@ -149,7 +165,8 @@ export function OutlineNodeCard({
         disabled={(writing && !targetActive) || node.summary === null || editing}
         disabledReason={node.summary === null ? "缺少章节概述"
           : editing ? "正文编辑中，请先完成编辑" : undefined}
-        onStart={onWriteChapter} onRetry={document ? onRegenerateChapter : onWriteChapter} /> : null}
+        currentIssueCount={document?.issues?.filter(issue => issue.status === "closed").length}
+        onStart={onWriteChapter} onRetry={onResumeReview ?? (document ? onRegenerateChapter : onWriteChapter)} /> : null}
       <section className="viewcard">
         <p className="card-label">梗概</p>
         {node.summary ? (
@@ -185,7 +202,7 @@ export function OutlineNodeCard({
         <section className="viewcard">
           <div className="chapter-document-header">
             <p className="card-label">
-              正文 · 约 {document.wordCount} 字
+              正文{document.revision ? ` · 第 ${document.revision} 版` : ""} · 约 {document.wordCount} 字
               {document.styleScore !== null && styleEnabled ? ` · 文风评分 ${document.styleScore} 分` : ""}
               {editing ? " · 编辑中" : ""}
             </p>
@@ -194,7 +211,7 @@ export function OutlineNodeCard({
                 <button
                   type="button"
                   disabled={editBlockReason !== null}
-                  title={editBlockReason ?? "修改本章正文：自动保存，⌘S / Ctrl+S 立即保存"}
+                  title={editBlockReason ?? "修改本章正文：自动暂存，⌘S / Ctrl+S 立即暂存"}
                   onClick={() => setEditing(true)}
                 >
                   <Pencil className="ic" aria-hidden />
@@ -209,7 +226,10 @@ export function OutlineNodeCard({
           {editing ? null : (
             <DocumentDraftBanner documentId={document.id} onContinue={() => setEditing(true)} />
           )}
-          {editing && novelId !== undefined && onSaveDocumentContent !== undefined ? (
+          {editing && novelId && onRevisionSaved && window.agent.editDocumentRevision ? (
+            <ChapterRevisionEditor key={document.id} novelId={novelId} document={document}
+              onSaved={onRevisionSaved} onFinished={() => setEditing(false)} />
+          ) : editing && novelId !== undefined && onSaveDocumentContent !== undefined ? (
             <ChapterDocumentEditor
               key={document.id}
               novelId={novelId}
@@ -230,12 +250,44 @@ export function OutlineNodeCard({
                 </p>
               ) : null}
               {document.content ? (
-                <div className="prose-content">{document.content}</div>
+                <div className="prose-content">{focusedQuote && quoteStart >= 0 ? <>
+                  {prose.slice(0, quoteStart)}<mark ref={quoteMark}>{focusedQuote}</mark>{prose.slice(quoteStart + focusedQuote.length)}
+                </> : prose}</div>
               ) : (
                 <p className="dim">（正文文件缺失或已被移动）</p>
               )}
             </>
           )}
+        </section>
+      ) : null}
+      {document && novelId && versions && versions.length > 1 && onRevisionSaved && window.agent.documentHistory ? (
+        <section className="viewcard">
+          <ChapterVersionHistory key={document.id} novelId={novelId} document={document}
+            versions={versions} disabled={editing || Boolean(pendingReview) || targetActive || document.status === "published"}
+            onChanged={onRevisionSaved} />
+        </section>
+      ) : null}
+      {document?.issues?.some(issue => issue.status === "closed") ? (
+        <section className="viewcard">
+          <p className="card-label">待人工处理 · {document.issues.filter(issue => issue.status === "closed").length} 项</p>
+          {document.issues.filter(issue => issue.status === "closed").map(issue => (
+            <details key={issue.id}>
+              <summary>{issue.description}</summary>
+              <p>{issue.reason ?? issue.guidance}</p>
+              {issue.evidence.map((evidence, index) => {
+                const quote = evidence.source === "prose" ? evidence.anchor.quote : evidence.quote;
+                const start = prose.indexOf(quote);
+                const canLocate = evidence.source === "prose" && !editing && start >= 0 && prose.indexOf(quote, start + 1) < 0;
+                return <blockquote key={index}>{quote}
+                  {canLocate ? <button type="button" onClick={() => {
+                    if (focusedQuote === quote) quoteMark.current?.scrollIntoView({ block: "center" });
+                    else setFocusedQuote(quote);
+                  }}>定位原文</button> : null}
+                </blockquote>;
+              })}
+              <p className="dim">第 {issue.closedRevision} 版转人工处理。可在编辑正文时标记已修复。</p>
+            </details>
+          ))}
         </section>
       ) : null}
       {node.type === "chapter" && foreshadows && foreshadows.length > 0 ? (

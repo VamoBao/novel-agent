@@ -34,12 +34,15 @@ const bootstrap = `
   if (process.argv.at(-1) === 'sdk-chapter') process.argv[process.argv.length - 1] = chapter.id;
   db.close();
   const requests = [];
-  let writingRound = 0;
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     const input = JSON.stringify({ messages: body.messages, system: body.system });
-    const review = input.includes('一次返回内容约束');
-    const patch = input.includes('只返回段落补丁');
+    const basic = input.includes('只审核基础文本和设定错误');
+    const logic = input.includes('审核事实、章内逻辑及伏笔错误');
+    const style = input.includes('对照样本文风');
+    const patch = input.includes('你负责修一个小说问题');
+    const verify = input.includes('你是独立验收编辑');
+    const review = basic || logic || style || verify;
     const phase = review ? 'reviewing' : patch ? 'revising' : 'drafting';
     if (process.env.SDK_CANCEL_PHASE === phase) {
       await new Promise((resolve, reject) => {
@@ -52,25 +55,25 @@ const bootstrap = `
         process.stderr.write('SDK_REQUEST_PENDING\\n');
       });
     }
-    if (!review) writingRound++;
-    requests.push({ review, patch, url: String(url), body });
-    const current = '第' + writingRound + '稿写作内容。';
-    const evidence = { paragraph: 1, quote: current };
-    const dimension = { score: 90, rationale: '整体贴合', evidence, sample: 1, sampleQuote: '长街落雪' };
-    const issue = { kind: 'summary', origin: 'existing', description: '缺少拾遗', suggestion: '补全拾遗',
-      acceptance: '角色拾起碎片', scope: 'local', requirement: null, evidence: [evidence],
-      targets: [{ paragraph: 1, operation: 'replace' }] };
-    const content = review ? JSON.stringify({
-      content: writingRound < 3 ? [issue] : [], consistency: [],
-      style: { language: dimension, rhythm: dimension, description: dimension, issues: [] },
-      checks: writingRound === 1 ? [] : [{ id: 1, evidence, issueIndex: writingRound < 3 ? 1 : null }],
-    }) : patch ? JSON.stringify({ draftVersion: writingRound - 1, edits: [{
-      paragraph: 1, operation: 'replace', original: '第' + (writingRound - 1) + '稿写作内容。', text: current,
-    }] }) : '  ' + current + '\\n\\n长街落雪。';
+    requests.push({ review, patch, basic, logic, style, verify, url: String(url), body });
+    const draft = '第1稿写作内容。';
+    const fixed = '第2稿写作内容。';
+    const quote = { paragraph: 1, quote: draft };
+    const issue = { kind: 'text', description: '误写', guidance: '更正文本',
+      acceptance: '出现修订文字', evidence: [quote], references: [], targets: [{ ...quote, operation: 'replace' }],
+      repairType: 'edit' };
+    const content = basic ? JSON.stringify({ issues: [issue] }) : logic ? '{"issues":[]}' :
+      style ? '{"score":90}' : '  ' + draft + '\\n\\n长街落雪。';
+    const last = body.messages.at(-1)?.content;
+    const toolInput = patch || verify ? JSON.parse(typeof last === 'string' ? last : last[0].text) : null;
+    const toolName = patch ? 'submit_repair' : verify ? 'verify' : null;
+    const toolArgs = patch ? { proposal: 'patched', reason: '更正', edits: [{ targetId: toolInput.issue.targets[0].targetId, text: fixed }] } :
+      { passed: true, reason: '修复通过', quotes: [fixed] };
     await Bun.sleep(5);
     if (String(url).endsWith('/messages')) return Response.json({
       id: 'msg-' + requests.length, type: 'message', role: 'assistant', model: body.model, stop_sequence: null,
-      content: [{ type: 'text', text: content }], stop_reason: 'end_turn',
+      content: toolName ? [{ type: 'tool_use', id: 'tool-1', name: toolName, input: toolArgs }] : [{ type: 'text', text: content }],
+      stop_reason: toolName ? 'tool_use' : 'end_turn',
       usage: { input_tokens: 100, output_tokens: 20, ...(process.env.SDK_CACHE_USAGE === 'missing' ? {} : {
         cache_read_input_tokens: process.env.SDK_CACHE_USAGE === 'zero' ? 0 : 2000,
         cache_creation_input_tokens: process.env.SDK_CACHE_USAGE === 'zero' ? 0 : 300,
@@ -78,7 +81,10 @@ const bootstrap = `
     });
     return Response.json({
       id: 'chat-' + requests.length, object: 'chat.completion', created: 1, model: body.model,
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+      choices: [{ index: 0, finish_reason: toolName ? 'tool_calls' : 'stop', message: {
+        role: 'assistant', content: toolName ? null : content,
+        ...(toolName ? { tool_calls: [{ id: 'tool-1', type: 'function', function: { name: toolName, arguments: JSON.stringify(toolArgs) } }] } : {}),
+      } }],
       ...(process.env.SDK_NO_USAGE === '1' && !review ? {} : { usage: {
         ...(['missing-input', 'empty'].includes(process.env.SDK_BASIC_USAGE) ? {} : { prompt_tokens: 2100 }),
         ...(['missing-output', 'empty'].includes(process.env.SDK_BASIC_USAGE) ? {} : { completion_tokens: 20 }),
@@ -161,12 +167,15 @@ async function runProbe(provider: string, options: { fallback?: boolean; noUsage
         const stdout = await output;
         const db = openDatabase(env.NOVEL_DB_PATH);
         try {
-          const documents = db.query<{ file_path: string }, []>("SELECT file_path FROM documents").all();
+          const documents = db.query<{ file_path: string }, []>("SELECT file_path FROM documents WHERE is_current = 1").all();
           const recorded = db.query("SELECT id FROM llm_token_usage").all();
-          expect(recorded).toHaveLength({ drafting: 0, reviewing: 1, revising: 2 }[options.cancelPhase]);
+          expect(recorded).toHaveLength({ drafting: 0, reviewing: 1, revising: 3 }[options.cancelPhase]);
           if (options.cancelPhase === "revising") {
             expect(documents).toEqual([{ file_path: env.NOVEL_OUTPUT_DIR + "-existing.md" }]);
             expect(await Bun.file(documents[0]!.file_path).text()).toBe("原有正文");
+          } else if (options.cancelPhase === "reviewing") {
+            expect(documents).toHaveLength(1);
+            expect(await Bun.file(documents[0]!.file_path).text()).toContain("第1稿");
           } else {
             expect(documents).toEqual([]);
           }
@@ -197,16 +206,15 @@ test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：局部补丁、独�
   expect(stderr).toBe("");
   const result = JSON.parse(stdout);
   const writes = result.requests.filter((request: { review: boolean }) => !request.review);
-  expect(writes).toHaveLength(3);
-  expect(result.requests.filter((request: { review: boolean }) => request.review)).toHaveLength(3);
-  expect(writes.map((request: { patch: boolean }) => request.patch)).toEqual([false, true, true]);
+  expect(writes).toHaveLength(2);
+  expect(result.requests.filter((request: { review: boolean }) => request.review)).toHaveLength(4);
+  expect(writes.map((request: { patch: boolean }) => request.patch)).toEqual([false, true]);
   expect(JSON.stringify(writes[1].body.messages)).toContain("第1稿写作内容。");
-  expect(JSON.stringify(writes[2].body.messages)).not.toContain("第1稿写作内容。");
   for (const request of writes) {
     expect(request.url).toBe(provider === "claude" ? "https://writer.invalid/v1/messages" : "https://writer.invalid/v1/chat/completions");
     expect(request.body.cache_control).toEqual(provider === "claude" && !request.patch ? { type: "ephemeral" } : undefined);
   }
-  expect(result.content).toBe("第3稿写作内容。\n\n长街落雪。");
+  expect(result.content).toBe("第2稿写作内容。\n\n长街落雪。");
   expect(result.metrics).toHaveLength(6);
   expect(result.usage).toHaveLength(6);
   expect(result.usage[0]).toMatchObject({
@@ -214,10 +222,10 @@ test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：局部补丁、独�
     input_tokens: provider === "claude" ? 2400 : 2100, output_tokens: 20,
     cache_read_tokens: 2000, total_tokens: provider === "claude" ? 2420 : 2120,
   });
-  expect(result.metrics.map((event: { phase: string }) => event.phase)).toEqual(["drafting", "reviewing", "revising", "reviewing", "revising", "reviewing"]);
+  expect(result.metrics.map((event: { phase: string }) => event.phase)).toEqual(["drafting", "reviewing", "reviewing", "revising", "reviewing", "reviewing"]);
   const writingMetrics = result.metrics.filter((event: { phase: string }) => event.phase !== "reviewing");
-  for (const [index, event] of writingMetrics.entries()) {
-    expect(event).toMatchObject({ novelId: "sdk-novel", chapterNodeId: result.chapterNodeId, round: index + 1,
+  for (const event of writingMetrics) {
+    expect(event).toMatchObject({ novelId: "sdk-novel", chapterNodeId: result.chapterNodeId, round: 1,
       inputTokens: provider === "claude" ? 2400 : 2100, outputTokens: 20, cacheReadTokens: 2000,
       cacheWriteTokens: provider === "claude" ? 300 : null });
     expect(event.durationMs).toBeGreaterThanOrEqual(4);
@@ -230,11 +238,11 @@ test("未配置独立写作模型时回落 Claude，初稿启用缓存且可返�
   expect(stderr).toBe("");
   const result = JSON.parse(stdout);
   const writes = result.requests.filter((request: { review: boolean }) => !request.review);
-  expect(writes).toHaveLength(3);
+  expect(writes).toHaveLength(2);
   expect(writes[0].url).toBe("https://review.invalid/v1/messages");
   expect(writes[0].body.cache_control).toEqual({ type: "ephemeral" });
-  expect(writes[2].patch).toBeTrue();
-  expect(result.content).toBe("第3稿写作内容。\n\n长街落雪。");
+  expect(writes[1].patch).toBeTrue();
+  expect(result.content).toBe("第2稿写作内容。\n\n长街落雪。");
 });
 
 test("供应商未返回 usage：写作指标保留 null，不编造零命中", async () => {
@@ -280,18 +288,6 @@ test("headless 写作指标只进 stderr JSON，stdout 保持协议且不泄露�
   expect(stdout).not.toContain("chapter-writing-usage");
 });
 
-// 删除末尾阶段任务后，实际 HTTP 请求必须完全相同，含 provider 注入的 schema。
-function sharedReviewRequest(body: Record<string, unknown>) {
-  const copy = structuredClone(body) as { messages: { content: string | unknown[] }[] };
-  const last = copy.messages.at(-1)!;
-  if (typeof last.content === "string") copy.messages.pop();
-  else {
-    last.content.pop();
-    if (last.content.length === 0) copy.messages.pop();
-  }
-  return copy;
-}
-
 test("独立校审模型三项配置齐：审校请求走校审端点与模型名，写作请求保持写作端点，Key 不进日志", async () => {
   const { stdout, stderr } = await runProbe("openai", { reviewModel: true });
   expect(stderr).toBe("");
@@ -299,8 +295,8 @@ test("独立校审模型三项配置齐：审校请求走校审端点与模型�
   const { requests } = JSON.parse(stdout);
   const reviews = requests.filter((request: { review: boolean }) => request.review);
   const writes = requests.filter((request: { review: boolean }) => !request.review);
-  expect(reviews).toHaveLength(3);
-  expect(writes).toHaveLength(3);
+  expect(reviews).toHaveLength(4);
+  expect(writes).toHaveLength(2);
   expect(reviews.every((request: { url: string; body: { model?: string } }) =>
     request.url === "https://independent-review.invalid/v1/chat/completions"
     && request.body.model === "independent-reviewer")).toBeTrue();
@@ -308,29 +304,28 @@ test("独立校审模型三项配置齐：审校请求走校审端点与模型�
     request.url === "https://writer.invalid/v1/chat/completions" && request.body.model === "test-writer")).toBeTrue();
 });
 
-test.each(["openai", "deepseek", "claude"])("%s 审校真实 HTTP：固定 schema、资料前缀、缓存断点及各稿隔离", async (provider) => {
+test.each(["openai", "deepseek", "claude"])("%s 两次初审共享资料，文风只读最终稿", async (provider) => {
   const { stdout, stderr } = await runProbe("openai", { reviewProvider: provider });
   expect(stderr).toBe("");
   const { requests } = JSON.parse(stdout);
-  const reviews = requests.filter((request: { review: boolean }) => request.review);
-  expect(reviews).toHaveLength(3);
-  const prefix = sharedReviewRequest(reviews[0].body);
-  for (const [round, review] of reviews.entries()) {
-    expect(sharedReviewRequest(review.body)).toEqual(prefix);
-    const text = JSON.stringify(review.body);
-    const current = "第" + (round + 1) + "稿写作内容。";
-    expect(text.split(current)).toHaveLength(2);
+  const basic = requests.find((request: { basic: boolean }) => request.basic).body;
+  const logic = requests.find((request: { logic: boolean }) => request.logic).body;
+  const style = requests.find((request: { style: boolean }) => request.style).body;
+  for (const request of [basic, logic]) {
+    const text = JSON.stringify(request);
     expect(text).toContain("部梗概");
     expect(text).toContain("幕梗概");
-    if (round > 0) expect(text).toContain("复核清单及修改前文本");
-    if (provider === "claude") {
-      const blocks = review.body.messages.flatMap((message: { content: unknown }) =>
-        Array.isArray(message.content) ? message.content : []);
-      const cached = blocks.filter((block: { cache_control?: unknown }) => block.cache_control);
-      expect(cached).toHaveLength(1);
-      expect(cached[0].text).toContain("样本文风");
-      expect(cached[0].text).not.toContain(current);
-      expect(review.body.cache_control).toBeUndefined();
-    }
+    expect(text).toContain("第1稿写作内容。");
+    expect(text).not.toContain("样本文风");
+  }
+  expect(JSON.stringify(style)).toContain("第2稿写作内容。");
+  expect(JSON.stringify(style)).toContain("样本文风");
+  expect(JSON.stringify(style)).not.toContain("第1稿写作内容。");
+  if (provider === "claude") {
+    const cached = basic.messages.flatMap((message: { content: unknown }) =>
+      Array.isArray(message.content) ? message.content : []).filter((block: { cache_control?: unknown }) => block.cache_control);
+    expect(cached).toHaveLength(1);
+    expect(cached[0].text).toContain("部梗概");
+    expect(cached[0].text).not.toContain("第1稿");
   }
 });

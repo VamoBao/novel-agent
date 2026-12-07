@@ -3,19 +3,14 @@ import { z } from "zod";
 export const documentStatusSchema = z.enum(["draft", "final", "published"]);
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 
-/**
- * 章节正文（document）：一章一份，挂 outlines 表 chapter 节点。
- * 正文由写作模型（providers/writing-model，按 WRITING_MODEL_PROVIDER 所选接口类型调用对应官方 SDK）按章节剧情概述生成，
- * 正文文件位于 `<output>/<小说ID>/<部名>/<章名>.md`。库内保存路径、字数和作者标记的状态。
- * 入库时同时回填章节点 document_id 并将章节点置为 completed。
- */
+/** 章节正文的文件元数据。当前修订与章节点绑定。 */
 export const documentSchema = z.object({
   id: z.string().min(1).describe("documents 表主键（UUIDv7）"),
   novelId: z.string().min(1).describe("所属小说创作 ID"),
   chapterId: z
     .string()
     .min(1)
-    .describe("所属章（outlines 表 chapter 节点）ID，唯一——一章一份正文"),
+    .describe("所属章（outlines 表 chapter 节点）ID，同一章可有多个修订"),
   filePath: z
     .string()
     .min(1)
@@ -32,6 +27,9 @@ export const documentSchema = z.object({
     .describe(
       "审校时的参考文风评分（0-100）；未配置文风、依据不足或正文被手动编辑后为 null（不展示）",
     ),
+  revision: z.number().int().positive().default(1),
+  isCurrent: z.boolean().default(true),
+  parentDocumentId: z.string().nullable().default(null),
   createdAt: z.string().describe("生成时间（ISO 8601）"),
   updatedAt: z.string().describe("最近更新时间（ISO 8601）"),
 });

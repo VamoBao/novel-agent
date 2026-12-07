@@ -3,6 +3,7 @@ import {
   hasToolCall,
   stepCountIs,
   type ModelMessage,
+  type LanguageModelUsage,
   type ToolSet,
 } from "ai";
 import { model } from "../providers/agent-model";
@@ -13,6 +14,9 @@ import { currentWorkflowContext, type ReactLoopSession } from "./workflow-contex
 
 export interface ReactAgentOptions {
   activity?: AgentActivityOptions;
+  model?: typeof model;
+  abortSignal?: AbortSignal;
+  onUsage?: (usage: LanguageModelUsage) => void;
   system: string;
   prompt: string;
   tools: ToolSet;
@@ -92,7 +96,7 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
   const abort = new AbortController();
   /** 工具内用户中止：优先于其他错误上抛（模型不能把它当成普通工具失败继续重试） */
   let toolAbortError: unknown;
-  const externalAbort = currentAbortSignal();
+  const externalAbort = options.abortSignal ?? currentAbortSignal();
   if (externalAbort) {
     if (externalAbort.aborted) abort.abort(externalAbort.reason);
     else externalAbort.addEventListener("abort", () => abort.abort(externalAbort.reason), { once: true });
@@ -131,7 +135,7 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
       // 进入本次请求就把已发送上下文落库（含续跑提醒），便于追溯首步失败
       persist([...initialMessages]);
       const result = await generateText({
-        model,
+        model: options.model ?? model,
         system,
         messages,
         tools: observedTools,
@@ -155,6 +159,7 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
           stepCountIs(maxSteps),
         ],
         onStepEnd: (step) => {
+          options.onUsage?.(step.usage);
           // SDK 仍会交付含工具错误的 step。保留上一轮断点，让恢复重新询问。
           if (abort.signal.aborted) return;
           responseMessages.push(...step.response.messages);

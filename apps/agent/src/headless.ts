@@ -135,16 +135,7 @@ async function runSession(
           chapterNodeId: session.chapterNodeId,
           onUsage: (event) => process.stderr.write(`${JSON.stringify({ type: "chapter-writing-usage", ...event })}\n`),
           // 流程进度透传：生成/校验/修订/保存各阶段实时回传客户端（章卡进度区块）
-          onProgress: (event) =>
-            send({
-              type: "write-progress",
-              chapterNodeId: event.chapterNodeId,
-              round: event.round,
-              totalRounds: event.totalRounds,
-              phase: event.phase,
-              ...(event.note ? { note: event.note } : {}),
-              ...(event.report ? { report: event.report } : {}),
-            }),
+          onProgress: (event) => send({ type: "write-progress", ...event }),
         })
       ).novelId;
   }

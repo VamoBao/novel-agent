@@ -22,11 +22,18 @@ import { PreviewPane } from "./components/PreviewPane";
 import { SettingsPage } from "./components/SettingsPage";
 import { StructureTreePanel, type Selection } from "./components/StructureTreePanel";
 import { WritingPrefsDialog } from "./components/WritingPrefsDialog";
+import { requestChapterEditorLeave } from "./components/chapter-writing/ChapterRevisionEditor";
 import { flushAllEditDrafts } from "./components/chapter-writing/edit-drafts";
 import "./components/library/library-workspace.css";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function afterEditorLeave(action: () => void): void {
+  const confirmation = requestChapterEditorLeave();
+  if (confirmation) void confirmation.then(allowed => { if (allowed) action(); });
+  else action();
 }
 
 /**
@@ -216,12 +223,12 @@ export function App() {
   }, [selectedId]);
 
   /** 结构树选中：同时退出新建角色 / 新建文风态（新建中点击其他节点视为取消） */
-  const handleSelect = (next: Selection): void => {
+  const handleSelect = (next: Selection): void => afterEditorLeave(() => {
     setCreatingCharacter(false);
     setResumePolishRunId(null);
     setCreatingStyle(false);
     setSelection(next);
-  };
+  });
 
   /** 新增角色提交成功：退出新建态、刷新详情并自动选中新角色 */
   const handleCharacterCreated = (entry: CharacterEntry): void => {
@@ -284,6 +291,12 @@ export function App() {
    */
   // 宿主未提供关窗协调（旧版本 preload / 测试替身）时跳过订阅，编辑功能本身不受影响
   useEffect(() => window.agent.onCloseRequested?.(() => {
+    const confirmation = requestChapterEditorLeave();
+    if (confirmation) {
+      void window.agent.deferClose?.();
+      void confirmation.then(allowed => window.agent.resolveClose(allowed));
+      return;
+    }
     void (async () => {
       const failures = await flushAllEditDrafts({
         save: (novelId, documentId, content) => saveContentRef.current(novelId, documentId, content),
@@ -563,7 +576,7 @@ export function App() {
           novels={novels}
           error={libraryError}
           selectedId={selectedId}
-          onSelect={setSelectedId}
+          onSelect={id => afterEditorLeave(() => setSelectedId(id))}
           onRefresh={() => void refreshList()}
           onRename={handleOpenRename}
           onSetPinned={(id, pinned) => void handleSetPinned(id, pinned)}
@@ -612,7 +625,7 @@ export function App() {
             selectedId={selectedId}
             open={popover === "switcher"}
             onOpenChange={(next) => setPopover(next ? "switcher" : null)}
-            onSelect={setSelectedId}
+            onSelect={id => afterEditorLeave(() => setSelectedId(id))}
             onRefresh={() => void refreshList()}
           />
           {selectedNovel ? (
@@ -629,16 +642,16 @@ export function App() {
         <div className="header-actions">
           <button
             className="icon-btn"
-            onClick={() => setLibraryOpen(true)}
+            onClick={() => afterEditorLeave(() => setLibraryOpen(true))}
             title="书库管理"
             aria-label="书库管理"
           >
             <Library className="ic-btn" aria-hidden />
           </button>
-          <button className="icon-btn" onClick={() => setSettingsOpen(true)} title="设置" aria-label="设置">
+          <button className="icon-btn" onClick={() => afterEditorLeave(() => setSettingsOpen(true))} title="设置" aria-label="设置">
             <Settings className="ic-btn" aria-hidden />
           </button>
-          <button className="primary" onClick={() => setCreating(true)}>
+          <button className="primary" onClick={() => afterEditorLeave(() => setCreating(true))}>
             <Plus className="ic" aria-hidden />
             新建小说
           </button>
@@ -667,7 +680,7 @@ export function App() {
                   <button
                     key={run.id}
                     className="tree-node resume-entry"
-                    onClick={() => {
+                    onClick={() => afterEditorLeave(() => {
                       // 润色是表单级请求：进入新增角色表单并由它续跑，结果回填该表单；
                       // 其余三类是整页会话，走创作页恢复
                       if (run.kind === "polish-character") {
@@ -676,7 +689,7 @@ export function App() {
                         return;
                       }
                       setResumeRunId(run.id);
-                    }}
+                    })}
                     title={failed ? `上次运行失败：${run.reason ?? "未知原因"}（点击重试）` : label}
                   >
                     <Play className="ic" aria-hidden />
@@ -693,9 +706,9 @@ export function App() {
             error={detailError}
             selection={selection}
             onSelect={handleSelect}
-            onRegenOutline={handleRegenOutline}
-            onAddCharacter={detail ? () => setCreatingCharacter(true) : undefined}
-            onAddStyle={detail ? () => setCreatingStyle(true) : undefined}
+            onRegenOutline={() => afterEditorLeave(handleRegenOutline)}
+            onAddCharacter={detail ? () => afterEditorLeave(() => setCreatingCharacter(true)) : undefined}
+            onAddStyle={detail ? () => afterEditorLeave(() => setCreatingStyle(true)) : undefined}
           />
         </nav>
         <main className="preview-pane">

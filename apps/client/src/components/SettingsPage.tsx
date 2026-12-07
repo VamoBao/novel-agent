@@ -16,6 +16,7 @@ import {
   AUTOSAVE_INTERVAL_MINUTES_MIN,
   DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
   DEFAULT_CHAPTER_LENGTH_MAX,
+  DEFAULT_CHAPTER_REPAIR_ATTEMPTS,
   DEFAULT_CHAPTER_LENGTH_MIN,
   MODEL_PROVIDER_BASE_URLS,
   type ModelProvider,
@@ -87,6 +88,7 @@ interface FormState {
   chapterLengthMax: string;
   outputDir: string;
   autosaveIntervalMinutes: string;
+  chapterRepairAttempts: string;
 }
 
 /** 三族模型的 provider 字段（下拉框选中态 / 设置文件原值 / 用户是否编辑过连接字段） */
@@ -111,6 +113,7 @@ const EMPTY_FORM: FormState = {
   chapterLengthMax: "",
   outputDir: "",
   autosaveIntervalMinutes: "",
+  chapterRepairAttempts: "",
 };
 
 /** 连接字段 → 所属模型组：编辑任一连接字段即固化该组当前显示的接口类型 */
@@ -271,6 +274,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           chapterLengthMax: settings.writing.chapterLengthMax?.toString() ?? "",
           outputDir: settings.outputDir,
           autosaveIntervalMinutes: autosaveIntervalToForm(settings.autosaveIntervalMinutes),
+          chapterRepairAttempts: String(settings.chapterRepairAttempts ?? DEFAULT_CHAPTER_REPAIR_ATTEMPTS),
         });
       })
       .catch((e: unknown) => {
@@ -314,6 +318,12 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       setError(autosave.error);
       return;
     }
+    const repairAttempts = form.chapterRepairAttempts.trim();
+    const attemptCount = repairAttempts ? Number(repairAttempts) : DEFAULT_CHAPTER_REPAIR_ATTEMPTS;
+    if (!Number.isSafeInteger(attemptCount) || attemptCount < 1) {
+      setError("每项校审问题的修复次数须为正整数。");
+      return;
+    }
     setSaving(true);
     setError(null);
     // 未编辑该组连接时写回设置文件原值（空串 = 保持「按地址迁移」语义）
@@ -340,6 +350,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       writing: parsed.prefs,
       outputDir: form.outputDir,
       autosaveIntervalMinutes: autosave.minutes,
+      chapterRepairAttempts: attemptCount,
     };
     window.agent
       .saveSettings(settings)
@@ -560,7 +571,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         </button>
       </div>
       <p className="settings-hint">
-        正文按「输出目录/小说 ID/部名/章名.md」分文件夹存放；留空使用默认：{defaultOutputDir || "（加载中）"}。
+        正文按「输出目录/小说 ID/部名/章名-版本标识.md」分文件夹存放；留空使用默认：{defaultOutputDir || "（加载中）"}。
         选择时自动验证目录可写；更换目录后已生成的正文保留在原位置仍可阅读，新正文写入新目录；保存后下一次会话生效。
       </p>
     </div>
@@ -571,7 +582,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     <div className="settings-group">
       <p className="settings-group-label">正文编辑——手动修改草稿与定稿</p>
       <div className="field">
-        <label htmlFor="settings-autosave-interval">自动保存间隔（分钟）</label>
+        <label htmlFor="settings-autosave-interval">自动暂存间隔（分钟）</label>
         <input
           id="settings-autosave-interval"
           inputMode="numeric"
@@ -582,10 +593,16 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         />
       </div>
       <p className="settings-hint">
-        编辑中的正文每隔该间隔自动保存一次（{AUTOSAVE_INTERVAL_MINUTES_MIN}~{AUTOSAVE_INTERVAL_MINUTES_MAX}
-        的整数）；留空使用默认 {DEFAULT_AUTOSAVE_INTERVAL_MINUTES} 分钟。随时可按 Ctrl / ⌘ + S 立即保存，
-        切换章节或关闭窗口前也会自动保存。保存后下一次进入编辑生效。
+        每隔该间隔暂存修改（{AUTOSAVE_INTERVAL_MINUTES_MIN}~{AUTOSAVE_INTERVAL_MINUTES_MAX} 的整数）。
+        按 Ctrl / ⌘ + S 可立即暂存。选择「保存修订」后，章卡使用新版本。
       </p>
+      <div className="field">
+        <label htmlFor="settings-repair-attempts">每项校审问题的修复次数</label>
+        <input id="settings-repair-attempts" type="number" min={1} step={1}
+          value={form.chapterRepairAttempts} disabled={saving}
+          placeholder={String(DEFAULT_CHAPTER_REPAIR_ATTEMPTS)}
+          onChange={event => setField("chapterRepairAttempts", event.target.value)} />
+      </div>
     </div>
   );
 

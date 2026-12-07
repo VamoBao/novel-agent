@@ -99,7 +99,7 @@ export function countWords(content: string): number {
 /** 同目录临时文件 + rename 的原子写入：rename 在同一文件系统内原子完成，并发读者
  *  （查询 CLI、生成下一章时读上一章正文）只会看到完整的旧内容或完整的新内容；
  *  写入或改名失败时清理临时文件，原文件保持不动 */
-function writeFileAtomically(target: string, content: string): void {
+export function writeFileAtomically(target: string, content: string): void {
   const temp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
   try {
     writeFileSync(temp, content);

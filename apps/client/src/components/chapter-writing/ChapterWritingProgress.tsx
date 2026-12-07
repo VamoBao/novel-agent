@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, CircleCheck, CirclePause, Clock3, Feather, LoaderCircle, Minus, PenLine, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
-import type { ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
+import type { ChapterIssue, ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
 import { isWriting, type ChapterWriteSession } from "./write-session";
 import "./chapter-writing.css";
 
@@ -15,6 +15,9 @@ const PHASE_COPY: Record<WriteProgressPhase, { label: string; description: strin
   drafting: { label: "正在创作正文", description: "依据章节概述、人物与世界设定展开情节。" },
   revising: { label: "正在修订问题段落", description: "按审校报告修改指定段落。" },
   reviewing: { label: "正在审校整章", description: "一次检查内容约束、参考文风与章内自洽。" },
+  "review-basic": { label: "基础校验", description: "检查人物、物品、世界观禁忌和叙事视角。" },
+  "review-logic": { label: "逻辑校验", description: "检查相邻章节、角色状态、伏笔与章内事实。" },
+  "review-verification": { label: "逐项验收", description: "核对修复结果与相关证据。" },
   "review-content": { label: "正在校验内容", description: "检查世界观、章节剧情、角色状态与伏笔安排。" },
   "review-style": { label: "正在校验文风", description: "对照启用的参考文风，检查表达与叙述节奏。" },
   "review-consistency": { label: "正在校验自洽性", description: "检查前后衔接与正文中的逻辑矛盾。" },
@@ -54,14 +57,50 @@ function StyleDetails({ style, showSuggestions }: { style: ReviewReport["style"]
   </>;
 }
 
+const ISSUE_STATES: Record<ChapterIssue["status"], string> = {
+  pending: "待修复", awaitingVerification: "待验收", fixed: "已修复",
+  verificationFailed: "验收未通过", dismissed: "问题不成立", closed: "待人工处理",
+};
+
+function RevisionIssue({ issue }: { issue: ChapterIssue }) {
+  return (
+    <details className="writing-report">
+      <summary>{issue.description} · {ISSUE_STATES[issue.status]}</summary>
+      <div className="writing-review-body">
+        {issue.evidence.map((evidence, index) => (
+          <blockquote key={index}>{evidence.source === "prose" ? evidence.anchor.quote : evidence.quote}</blockquote>
+        ))}
+        <p>{issue.guidance}</p>
+        {(issue.history ?? []).map(attempt => (
+          <section key={attempt.round}>
+            <strong>第 {attempt.round} 次修复</strong>
+            <p>{attempt.reason}</p>
+            {attempt.changes.map((change, index) => (
+              <div key={index} className="writing-diff">
+                {change.before ? <del>{change.before}</del> : null}
+                <ins>{change.after}</ins>
+              </div>
+            ))}
+            {attempt.verification ? <p>验收 · {attempt.verification}</p> : null}
+            {attempt.observations?.map((item, index) => (
+              <p key={index}>供核对 · {item.description}「{item.quote}」</p>
+            ))}
+          </section>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /** 任务结果与审校结果分开呈现，保存阶段不提前宣称正文已保存。 */
-export function ChapterWritingProgress({ chapterName, session, disabled = false, disabledReason, onStart, onRetry }: {
+export function ChapterWritingProgress({ chapterName, session, disabled = false, disabledReason, onStart, onRetry, currentIssueCount }: {
   chapterName: string;
   session?: ChapterWriteSession;
   disabled?: boolean;
   disabledReason?: string;
   onStart?: () => void;
   onRetry?: () => void;
+  currentIssueCount?: number | undefined;
 }) {
   const [now, setNow] = useState(Date.now());
   const active = isWriting(session);
@@ -73,7 +112,8 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
   const progress = session?.progress;
   const status = session?.status ?? "idle";
   const finalReport = progress?.phase === "saving" ? progress.report : session?.reports.at(-1);
-  const needsReview = status === "completed" && finalReport?.passed === false;
+  const needsReview = status === "completed" && (finalReport?.passed === false ||
+    (currentIssueCount ?? session?.issues?.filter(issue => issue.status === "closed").length ?? 0) > 0);
   const reviewComplete = progress?.phase === "reviewing" && progress.report?.round === progress.round;
   const label = status === "idle" ? "准备开始" : status === "preparing" ? "正在准备"
     : status === "failed" ? "生成已中断" : status === "completed" ? needsReview ? "已保存 · 待复核" : "正文已保存"
@@ -81,12 +121,17 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
     : progress ? PHASE_COPY[progress.phase].label : "正在处理";
   const StatusIcon = status === "failed" ? CirclePause : status === "completed" ? needsReview ? TriangleAlert : CircleCheck : active ? LoaderCircle : Feather;
   const currentPhase = progress?.phase === "revising" ? "drafting" : progress?.phase;
+  const revisionReview = Boolean(progress?.reviewRunId);
+  const reviewPhases = [
+    ["review-basic", "基础校验"], ["review-logic", "逻辑校验"], ["revising", "逐项修复"],
+    ["review-verification", "逐项验收"], ["review-style", "文风评分"],
+  ] as const;
   const jointSteps: typeof STEPS = [STEPS[0]!, { phase: "reviewing", label: "整章审校", short: "审校" }, STEPS[4]!];
   const joint = session?.jointReview ?? progress?.phase === "reviewing";
   const steps = joint ? jointSteps : STEPS;
   const currentIndex = steps.findIndex(step => step.phase === currentPhase);
   const elapsed = session ? Math.max(0, Math.floor(((session.endedAt ?? now) - session.startedAt) / 1000)) : 0;
-  const duration = elapsed < 60 ? `${elapsed} 秒` : `${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒`;
+  const duration = session?.startedAt === 0 ? "" : elapsed < 60 ? `${elapsed} 秒` : `${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒`;
   const results = [...(progress?.stageResults ?? [])];
   // 当前轮完整报告同样是实际结果，兼容未收到逐项结果的旧消息。
   if (progress?.report && (progress.report.round === progress.round || progress.phase === "saving")) {
@@ -112,9 +157,9 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
       <span className={`writing-status ${needsReview ? "warning" : status}`} role="status"><StatusIcon size={14} aria-hidden />{label}</span>
     </div>
     {session ? <details className="writing-process-details" open={status !== "completed"}>
-      <summary><span>{needsReview ? "仍有未达标项，展开审校记录" : "查看本次生成过程与审校记录"}</span><span>{progress ? `第 ${progress.round} 轮 · ${duration}` : duration}</span><ChevronDown size={14} aria-hidden /></summary>
-      <div className="writing-meta"><span><RefreshCw size={13} aria-hidden />{progress ? `第 ${progress.round} / ${progress.totalRounds} 轮` : "准备章节资料"}</span><span><Clock3 size={13} aria-hidden />{duration}</span></div>
-      <ol className="progress-steps writing-steps" data-joint={joint || undefined} aria-label="正文生成步骤">
+      <summary><span>{needsReview ? "仍有未达标项，展开审校记录" : "查看本次生成过程与审校记录"}</span><span>{progress ? [`第 ${progress.round} 轮`, duration].filter(Boolean).join(" · ") : duration}</span><ChevronDown size={14} aria-hidden /></summary>
+      <div className="writing-meta"><span><RefreshCw size={13} aria-hidden />{progress ? `第 ${progress.round} / ${progress.totalRounds} 轮` : "准备章节资料"}</span>{duration ? <span><Clock3 size={13} aria-hidden />{duration}</span> : null}</div>
+      {!revisionReview ? <ol className="progress-steps writing-steps" data-joint={joint || undefined} aria-label="正文生成步骤">
         {steps.map((step, index) => {
           const state = stageState(step.phase, index);
           const skipped = state === "skipped";
@@ -124,19 +169,37 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
             <span>{step.short}</span><span className="writing-step-accessible">{skipped ? "（已跳过）" : state === "pending" ? "（等待中）" : ""}</span>
           </li>;
         })}
-      </ol>
+      </ol> : null}
       <div className={`writing-current ${needsReview ? "warning" : status}`}>
         <StatusIcon size={18} aria-hidden /><div><strong>{label}</strong>
           <p>{status === "preparing" ? "正在准备章节资料与写作模型，进度将在这里更新。"
             : status === "failed" ? session.error ?? "生成意外结束，未收到保存完成确认。"
-            : status === "completed" ? needsReview ? "已保存复核过的稿件，展开报告查看待复核项。" : "本章正文已完成并保存，可以继续阅读。"
+            : status === "completed" ? needsReview ? "正文已保存，可展开查看待人工处理的问题。" : "本章正文已完成并保存，可以继续阅读。"
             : progress ? PHASE_COPY[progress.phase].description : "正在等待生成进度。"}</p>
           {progress?.note ? <p>{progress.note}</p> : null}
         </div>
       </div>
-      {status === "failed" ? <div className="writing-recovery"><p>{session.replacing ? "原有正文仍保留，可继续阅读。重新尝试前仍需确认覆盖。" : "本次生成尚未确认保存。重新尝试将重新生成本章正文。"}</p>
+      {status === "failed" ? <div className="writing-recovery"><p>{revisionReview ? "可以从已保存的步骤继续校审。" : session.replacing ? "原有正文仍保留，可继续阅读。" : "本次生成尚未确认保存。重新尝试将重新生成本章正文。"}</p>
         {onRetry ? <button className="primary" disabled={disabled} onClick={onRetry}><RefreshCw size={15} aria-hidden />重新尝试</button> : null}</div> : null}
-      {progress ? <div className="writing-reviews">
+      {revisionReview ? (
+        <div className="writing-reviews">
+          <ol className="progress-steps writing-steps" aria-label="正文校审阶段">
+            {reviewPhases.map(([phase, stepLabel]) => {
+              const current = active && progress?.phase === phase;
+              const skipped = status === "completed" && (
+                (phase === "review-style" && progress?.note === "未启用参考文风") ||
+                ((phase === "revising" || phase === "review-verification") && !session.issues?.length)
+              );
+              return <li key={phase} className={current ? "current" : skipped ? "skipped" : status === "completed" ? "done" : "pending"}
+                aria-current={current ? "step" : undefined}>{stepLabel}{skipped ? " · 已跳过" : ""}</li>;
+            })}
+          </ol>
+          {progress?.revision ? <p>最近已保存正文 · 第 {progress.revision} 版</p> : null}
+          {progress?.issue ? <p>{progress.issue.description} · 已尝试 {progress.issue.attempts}/{progress.totalRounds} 次</p> : null}
+          {(session.issues ?? []).map(issue => <RevisionIssue key={issue.id} issue={issue} />)}
+        </div>
+      ) : null}
+      {progress && !revisionReview ? <div className="writing-reviews">
         {STEPS.slice(1, 4).map((step, index) => {
           const stage = results.find((item) => item.phase === step.phase);
           const state = joint && !stage ? "pending" : stageState(step.phase, index + 1);
@@ -164,8 +227,8 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
           </div>
         </details>)}
       </div> : null}
-    </details> : <div className="writing-launch"><p>依据本章概述展开正文，经内容与自洽校验后保存；参考文风只评分记录，不影响是否通过。内容或自洽未通过时会自动修订。</p>
-      <div><span><ShieldCheck size={14} aria-hidden />生成 · 三项审校 · 保存</span><button className="primary" disabled={disabled} onClick={onStart}><PenLine size={15} aria-hidden />{disabled ? disabledReason ?? "其他章节正在生成…" : "生成本章正文"}</button></div>
+    </details> : <div className="writing-launch"><p>初稿写完即保存，随后检查文本、剧情逻辑并逐项修复和验收。启用参考文风时会对最终稿评分。</p>
+      <div><span><ShieldCheck size={14} aria-hidden />生成 · 保存初稿 · 校审</span><button className="primary" disabled={disabled} onClick={onStart}><PenLine size={15} aria-hidden />{disabled ? disabledReason ?? "其他章节正在生成…" : "生成本章正文"}</button></div>
     </div>}
   </section>;
 }

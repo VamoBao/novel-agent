@@ -13,7 +13,13 @@
 
 2026-11-26 的运行时改造已实施（schema v26）：运行状态由 `workflow_instances` 承载，一次逻辑调用一行，父子按 `parent_id` 递归恢复；每个 ReAct 调用是一个 `react-loop` 子实例，消息与接纳凭据落在该行。[目标架构](docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) · [实施计划](docs/superpowers/plans/2026-11-26-workflow-recovery.md) · [审核修复计划](docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)
 
-### 正文联合审校与段落修订（2026-11-26）
+### 正文五阶段校审与修订版本（2026-12-07）
+
+- SQLite v30 解除 `documents.chapter_id` 单列唯一约束，按章节分配单调 `revision`，用部分唯一索引约束 `is_current`。旧正文迁入第 1 版，保留路径、作者状态、文风分和章节点指针。新版本独立存文件并记录绝对路径。
+- 校审由 `revision-review.ts` 编排，`chapter-review-store.ts` 保存队列、尝试记录和阶段。初稿与每轮结果以完整版本落盘。关闭问题按 document 维护可追溯快照，程序可以从持久化稿件、阶段及操作结果续跑。
+- 协议 v7 更新章内进度。正文编辑经 `edit-document-revision` 提交暂存、恢复、放弃和提升请求。章卡按当前版本显示正文和待人工处理项，通过 `document-history` 查看或切回整版。[模块设计](apps/agent/src/workflows/ARCHITECTURE.md#正文五阶段校审与修订版本) · [规格](docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
+
+### 历史实现 · 正文联合审校与段落修订（2026-11-26）
 
 workflows 对每份完整稿件发起一次联合审校，用带段号和短引的报告限定修改范围。写作模型返回定点补丁，程序按原文偏移整批应用，再对合并稿复核整章。文风以宽松量表评分，**只记录分数、不设合格线**（2026-12-07 起）：分数落 `documents.style_score`，只在章节页展示。协议 v4 传递整章审校进度、三项结果、候选回退和保存稿号。[模块架构](apps/agent/src/workflows/ARCHITECTURE.md#正文联合审校与段落修订) · [设计规格](docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md)
 
@@ -49,7 +55,7 @@ workflows 对每份完整稿件发起一次联合审校，用带段号和短引�
 
 `document_statuses` 在库打开时幂等建表，按 `documents.id` 关联记录，缺省为草稿。单条语句校验小说归属并写状态，保留文件和正文更新时间。旧正文被替换或删除时清理关联状态。章节点的 `completed` 继续表示生成已完成。
 
-### 正文手动编辑（2026-12-07）
+### 历史实现 · 正文手动编辑（2026-12-07）
 
 草稿与定稿的正文可在章卡内原位编辑（`chapter-writing/ChapterDocumentEditor.tsx`）；已发布、正文文件缺失与本章生成中禁用入口并说明原因，编辑中隐藏「重新生成」、禁用重试生成与「正文状态」下拉（重新生成会换掉正文记录，与在编辑的草稿冲突）。
 

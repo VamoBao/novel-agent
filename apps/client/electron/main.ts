@@ -1,3 +1,4 @@
+import { documentEntrySchema, documentHistoryRequestSchema, documentRevisionRequestSchema, documentRevisionResultSchema } from "@novel/shared";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from "electron";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -178,6 +179,7 @@ function childEnv(): NodeJS.ProcessEnv {
     }
   }
   Object.assign(env, resolveWritingEnv(settings, dotenv, process.env));
+  if (settings.chapterRepairAttempts !== undefined) env.NOVEL_CHAPTER_REPAIR_ATTEMPTS = String(settings.chapterRepairAttempts);
   return env;
 }
 
@@ -537,7 +539,21 @@ ipcMain.handle(
   },
 );
 
+ipcMain.handle("library:documentHistory", async (_event, input: unknown) => {
+  const request = documentHistoryRequestSchema.parse(input);
+  return documentEntrySchema.parse(await runLibraryQuery(["document-history"], 8000, JSON.stringify(request)));
+});
+
+ipcMain.handle("library:editDocumentRevision", async (_event, input: unknown) => {
+  const request = documentRevisionRequestSchema.parse(input);
+  const result = await runLibraryQuery(["edit-document-revision"], 8000, JSON.stringify(request));
+  return documentRevisionResultSchema.parse(result);
+});
+
 /** 渲染进程对关闭询问的回报：可以关闭则退出应用；有未保存修改未能保存则留在应用内 */
+ipcMain.handle("app:close-awaiting-user", () => {
+  if (closeCoordinator.askedAt !== null) closeCoordinator.awaitingUser = true;
+});
 ipcMain.handle("app:close", (_event, shouldClose: unknown) => {
   resolveCloseRequest(closeCoordinator, shouldClose === true);
   if (shouldClose === true) app.quit();

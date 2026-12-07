@@ -1,3 +1,5 @@
+import { documentHistoryRequestSchema, documentRevisionRequestSchema } from "@novel/shared";
+import { ChapterReviewStore } from "./state/chapter-review-store";
 import { unlinkSync } from "node:fs";
 import { WorkflowInstanceStore } from "./state/workflow-instance-store";
 import {
@@ -134,9 +136,11 @@ export function buildNovelDetail(
       keyPlotPoints: stored.node.keyPlotPoints,
       characterIds: stored.node.characterIds,
     }));
-  const documents: DocumentEntry[] = new DocumentStore(db)
+  const reviewStore = new ChapterReviewStore(db);
+  const documentStore = new DocumentStore(db);
+  const documents: DocumentEntry[] = documentStore
     .listDocuments(novelId)
-    .map(({ id, chapterId, filePath, wordCount, status, styleScore, updatedAt }) => ({
+    .map(({ id, chapterId, filePath, wordCount, status, styleScore, updatedAt, revision }) => ({
       id,
       chapterId,
       filePath,
@@ -144,6 +148,9 @@ export function buildNovelDetail(
       status,
       styleScore,
       updatedAt,
+      revision,
+      issues: reviewStore.documentIssues(id),
+      stagedSessionId: documentStore.stagedSession(id),
       content: readDocumentArtifact(filePath, outputDir),
     }));
   // 伏笔条目：foreshadows 表全量行（按入库顺序），章卡按 appearChapterId / recoverChapterIds 取用
@@ -174,6 +181,8 @@ export function buildNovelDetail(
     migrations,
     migrationVersions,
     outlineNodes,
+    chapterReviews: reviewStore.latestForNovel(novelId),
+    documentHistory: documentStore.history(novelId),
     documents,
     foreshadows,
     locations,
@@ -271,10 +280,14 @@ export function deleteNovel(
   novelId: string,
   outputDir: string = OUTPUT_DIR,
 ): NovelDeletedResult {
-  const documents = new DocumentStore(db).listDocuments(novelId);
+  const documents = new DocumentStore(db).listDocuments(novelId, true);
+  const paths = new Set([
+    ...documents.map(document => document.filePath),
+    ...new ChapterReviewStore(db).workPaths(novelId),
+  ]);
   new NovelStore(db).deleteNovel(novelId);
-  for (const document of documents) {
-    removeDocumentArtifact(document.filePath, outputDir);
+  for (const path of paths) {
+    try { removeDocumentArtifact(path, outputDir); } catch { /* 元数据已删除，尽力清理文件。 */ }
   }
   try {
     unlinkSync(outlineFilePath(novelId, outputDir));
@@ -551,6 +564,22 @@ async function main(argv: string[]): Promise<number> {
         process.stdout.write(`${JSON.stringify(status)}\n`);
         return 0;
       }
+      case "document-history": {
+        const request = documentHistoryRequestSchema.parse(JSON.parse(await Bun.stdin.text()));
+        const doc = new DocumentStore(db).readHistory(request);
+        const result = {
+          ...doc, content: readDocumentArtifact(doc.filePath),
+          issues: new ChapterReviewStore(db).documentIssues(doc.id),
+        };
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+        return 0;
+      }
+      case "edit-document-revision": {
+        const request = documentRevisionRequestSchema.parse(JSON.parse(await Bun.stdin.text()));
+        const result = new DocumentStore(db).editRevision(request);
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+        return 0;
+      }
       case "save-document-content": {
         const [documentId] = rest;
         if (!novelId || rest.length !== 1 || !documentId) break;
@@ -641,7 +670,7 @@ async function main(argv: string[]): Promise<number> {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | edit-document-revision（JSON 经 stdin） | document-history（JSON 经 stdin） | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }

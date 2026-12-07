@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-12-07 [feat] 正文五阶段校审与修订版本。初稿先落盘，两次初审形成持久化问题队列，修复和验收各自运行，程序按冻结的重试上限推进。验收每轮完整建版，达到上限的问题随稿保存，文风独立评最终稿。验收中断能从剩余问题继续。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md) · [实现与验收](../../../../docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
+
 - 2026-12-01 [fix] 缺陷 5「润色复用旧根」修复（问题与方案见「流程审核登记」同名条目）：`runWorkflow` 新增 `reusePending`（默认 `true`），角色润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根（`agents/workflow-runner.ts`、`workflows/agents/character-polish-agent/index.ts`）。schema 升 28：`idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；27→28 迁移段 DROP 后按基线 DDL 重建，语义只放宽不收紧（`state/db.ts`）。回归用例四处：中断后以新表单再点润色得到新 runId 且旧根 seedForm 不变、`reusePending: false` 不接续 / 缺省仍接续、v27 升 28 后润色根可并存而 create 仍唯一。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过；移除 `reusePending: false` 后新用例即失败，确认可复现缺陷。
 
 - 2026-11-30 [feat] 新建小说连续采集类型、视角和受众并进行一次汇总确认。修改类型时刷新候选，修改其余项保留同组草稿的其他字段。新确认和三项写入同事务，旧版运行可继续恢复。核心冲突支持重填确认。集成测试覆盖确认前后中止、关闭连接后恢复草稿、提交故障回滚和修改后入库。
@@ -17,15 +19,9 @@
 
 - 2026-11-26 [feat] Workflow 与 Agent 循环分层恢复（复杂需求，设计 [`docs/superpowers/specs/2026-11-26-workflow-recovery-design.md`](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md) + 计划 [`.../plans/2026-11-26-workflow-recovery.md`](../../../../docs/superpowers/plans/2026-11-26-workflow-recovery.md)，7 任务逐一实施）：schema 26 以 `workflow_instances`（一次逻辑调用一行，根四类 / 子七类，`(parent_id,parent_stage,call_key)` 唯一、复合自引用外键禁跨小说、执行权只在根且校验 token、三态 + 两值 reason 由 CHECK 约束）替代三张旧运行表；新增 `agents/workflow-context.ts`（`runStage` 命中即复用、`commit` 让副作用与阶段推进同事务、`runChild` 递归驱动子实例并按 `delivery` 交付、`acceptResult` 终态接纳凭据）与 `agents/workflow-runner.ts`（查找/创建/领取同事务、已完成返回 `final`、失败根 `retryRoot` 显式重试、取消保持 pending 不写 failure、`failChain` 标记异常链、`classifyFailure` 分派 llm/workflow error）+ `agents/cancellation.ts`（CLI/stdio/Electron 统一取消信号）；四条主流程全部迁入（create 八阶段 + worldview/character/outline 子实例、regen-outline 两阶段 + outline 子实例、plan-chapters 八阶段 + chapter-plan/auto-characters/refine-recoveries 子实例、polish-character 三阶段）；`runReactAgent` 按 SDK step 把已发送消息写入所属实例、写入失败主动中断；query `pendingRuns` 与 `list-runs` 改读 `listPendingRoots`；headless EOF 与 SIGTERM 接同一取消路径。删除 `workflow-run-store.ts` / `workflow-cache.ts` / `session-context.ts` 及其 3 个测试；25→26 迁移在同一事务内建新表、删三张旧表，旧运行记录舍弃而业务数据与正文文件完整保留。AC：typecheck 3 工程 / lint / 全量 768 项（75 文件）通过——净增 45（实例契约 21 + 调度与取消 23 + 中断矩阵 10，另有旧机制测试随删除退役）；中断矩阵按「关闭原连接另起连接」覆盖阶段边界、父子断点、重复调用位置、优雅停止、SIGKILL 接管、过期 token、确定性写入回滚与根列表隔离。
 
-- 2026-11-26 [feat] 正文联合审校与段落修订接入首次生成与重生成。校审报告按段带证据，程序限制补丁范围，对新稿复核并保护修前稿。三维文风采用宽松评分，合格线照常生效。旧版 100 项定向测试建立基础，新版 typecheck、lint、全量 731 项、客户端 build、React/IPC 通过。四份虚构初稿对照预期均命中，审校请求 9 → 4。已知矛盾稿由真实模型补丁修复，第 2 轮通过，两个未授权段字面一致。生产质量与费用待观测，Electron 组件截图受系统权限限制。[验收记录](../../../../docs/superpowers/plans/2026-11-26-chapter-review-repair.md)。
-
-- 2026-11-13 [feat] 三段审校接入独立校审模型（用户直接指令，根档同名条目）：writeChapter 缺省校审模型由 agent-model 单例改为 providers/review-model 的 `getReviewModel()`——REVIEW_MODEL_* 三项齐全用独立校审模型，任一未配置整体回落 Agent 会话模型；Options.reviewModel 注入、审校共享前缀/守卫/进度契约与 headless AGENT_MODEL_API_KEY 启动检查（回落兜底）保持，两级架构文档「配置先行」表述同步退役。AC：typecheck 3 工程 / lint / 全量 726 项（71 文件）通过——净增 writeChapter 缺省模型解析用例（三项齐独立实例 / 未配置 Agent 单例）与 sdk.test 独立校审端点用例（真实 SDK/HTTP 替身：审校走校审端点与模型名、写作端点不变、Key 不进日志）。
-
-- 2026-11-13 [perf] 正文审校共享前缀：reviewChapter 每稿组装公共 system/资料消息，内容、文风、自洽三次独立 generateObject 共用固定 schema，仅末尾任务变化；统一 styleRating/结构化 issues/rationale 经阶段评分及类别守卫转换为既有 ReviewReport。小说及相关部/幕资料与写作同源，角色/迁移/伏笔/文风/正文随前缀注入，Claude 显式断点位于资料末尾。AC：模块98项、全量724项（71文件）、typecheck/lint通过；真实三provider SDK/HTTP验证最终请求前缀/schema/断点/稿件隔离，修订/进度/失败保护回归通过，独立审查无阻塞。线上KV命中/费用和文学质量未验证；方案与计划见 docs/superpowers/plans/2026-11-13-chapter-review-prefix.md。
-
-- 2026-11-09 [refactor] 按调用关系归拢 Agent 专属模块：章节规划的登场角色绑定与伏笔回收细化移入 chapter-agent；正文生成及角色/前后章上下文、伏笔上下文、三段审校移入新目录 chapter-writing-agent；独立角色润色移入 character-polish-agent。共迁移 7 个实现与 8 个测试，公共伏笔入库/回收解析、地点入库、缓存恢复与顶层编排保留；模块出口、测试子进程路径/cwd、定向测试脚本及文档同步。AC：typecheck 三工程 / lint / 全量 696 项（65 文件）通过；17 个变动代码/测试文件除路径与 cwd 外内容一致，定向测试脚本路径存在。
-
 ## 历史归档
+
+- 2026-11-09～2026-11-26 [归档摘要] Agent 模块按调用关系归拢，正文接入共享审校前缀、独立校审模型及带引文的联合审校。既往验收见 Git 历史与正文审校设计。
 
 - 2026-11-09 [归档摘要] Agent 归拢到各自的同名目录。新建小说的世界观、角色、大纲、角色补全、受众分析和冲突整理接入活动状态与工具提问关联。完整验收见根进度与 Git 历史。
 

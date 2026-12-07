@@ -14,7 +14,66 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
+
+const DOCUMENTS_SQL = `
+  CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    novel_id TEXT NOT NULL REFERENCES novels(id),
+    chapter_id TEXT NOT NULL REFERENCES outlines(id),
+    file_path TEXT NOT NULL DEFAULT '',
+    word_count INTEGER NOT NULL CHECK (word_count >= 0),
+    style_score INTEGER CHECK (style_score IS NULL OR (style_score BETWEEN 0 AND 100)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    is_current INTEGER NOT NULL DEFAULT 1 CHECK (is_current IN (0, 1)),
+    parent_document_id TEXT REFERENCES documents(id),
+    source TEXT NOT NULL DEFAULT 'generated' CHECK (source IN ('generated', 'reviewed', 'manual')),
+    owner_id TEXT,
+    UNIQUE (chapter_id, revision)
+  );
+  CREATE INDEX IF NOT EXISTS idx_documents_novel_id ON documents(novel_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_current ON documents(chapter_id) WHERE is_current = 1;
+  CREATE TABLE IF NOT EXISTS document_statuses (
+    document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('draft', 'final', 'published'))
+  );
+`;
+
+const CHAPTER_REVIEW_SQL = `
+  CREATE TABLE IF NOT EXISTS chapter_revision_counters (
+    chapter_id TEXT PRIMARY KEY REFERENCES outlines(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS document_edit_sessions (
+    id TEXT PRIMARY KEY,
+    chapter_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
+    base_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('editing', 'committed', 'discarded'))
+  );
+  CREATE TABLE IF NOT EXISTS chapter_review_runs (
+    id TEXT PRIMARY KEY,
+    chapter_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
+    state TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_active_chapter_review
+    ON chapter_review_runs(chapter_id) WHERE active = 1;
+  CREATE TABLE IF NOT EXISTS chapter_review_issues (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES chapter_review_runs(id) ON DELETE CASCADE,
+    closed_document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    state TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS document_review_issues (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    issue_id TEXT NOT NULL REFERENCES chapter_review_issues(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('closed', 'fixed')),
+    PRIMARY KEY (document_id, issue_id)
+  );
+`;
+
 
 const CREATE_TOKEN_USAGE_SQL = `
   CREATE TABLE IF NOT EXISTS llm_token_usage (
@@ -164,7 +223,7 @@ const CREATE_CHARACTER_MIGRATION_VERSIONS_SQL = `
     id TEXT PRIMARY KEY,
     migration_id TEXT NOT NULL REFERENCES character_migrations(id),
     novel_id TEXT NOT NULL REFERENCES novels(id),
-    revision INTEGER NOT NULL CHECK (revision >= 1),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
     migration TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
@@ -759,12 +818,49 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         }
         db.exec("PRAGMA user_version = 29;");
       }).immediate();
+      db.transaction(() => {
+        const locked = db.query("PRAGMA user_version").get() as { user_version: number };
+        if (locked.user_version >= 30) return;
+        const columns = db.query("PRAGMA table_info(documents)").all() as { name: string }[];
+        if (columns.length && !columns.some(column => column.name === "revision")) {
+          db.exec(`
+            CREATE TEMP TABLE document_statuses_backup (document_id TEXT, status TEXT);
+          `);
+          if (db.query("SELECT 1 FROM sqlite_master WHERE name = 'document_statuses' AND type = 'table'").get()) {
+            db.exec(`
+              INSERT INTO document_statuses_backup SELECT document_id, status FROM document_statuses;
+              DROP TABLE document_statuses;
+            `);
+          }
+          db.exec("DROP INDEX IF EXISTS idx_documents_novel_id; ALTER TABLE documents RENAME TO documents_legacy;");
+          db.exec(DOCUMENTS_SQL);
+          db.exec(`
+            INSERT INTO documents (
+              id, novel_id, chapter_id, file_path, word_count, style_score, created_at, updated_at,
+              revision, is_current, source
+            )
+            SELECT id, novel_id, chapter_id, file_path, word_count, style_score, created_at, updated_at,
+              1, 1, 'generated' FROM documents_legacy;
+            INSERT INTO document_statuses SELECT document_id, status FROM document_statuses_backup;
+            DROP TABLE document_statuses_backup;
+            DROP TABLE documents_legacy;
+          `);
+        }
+        db.exec(CHAPTER_REVIEW_SQL);
+        db.exec("PRAGMA user_version = 30;");
+      }).immediate();
     } else {
       // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
       db.exec("DROP TABLE IF EXISTS workflow_instances;");
       db.exec("DROP TABLE IF EXISTS agent_message_traces;");
       db.exec("DROP TABLE IF EXISTS workflow_steps;");
       db.exec("DROP TABLE IF EXISTS workflow_runs;");
+      db.exec("DROP TABLE IF EXISTS document_review_issues;");
+      db.exec("DROP TABLE IF EXISTS chapter_review_issues;");
+      db.exec("DROP TABLE IF EXISTS chapter_review_runs;");
+      db.exec("DROP TABLE IF EXISTS chapter_revision_counters;");
+      db.exec("DROP TABLE IF EXISTS document_edit_sessions;");
+      db.exec("DROP TABLE IF EXISTS document_statuses;");
       db.exec("DROP TABLE IF EXISTS documents;");
       db.exec("DROP TABLE IF EXISTS outlines;");
       db.exec("DROP TABLE IF EXISTS locations;");
@@ -879,27 +975,8 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
     ON outlines(novel_id, COALESCE(parent_id, ''), sort)
     WHERE is_current_version = 1;
   `);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS documents (
-      id TEXT PRIMARY KEY,
-      novel_id TEXT NOT NULL REFERENCES novels(id),
-      chapter_id TEXT NOT NULL UNIQUE REFERENCES outlines(id),
-      file_path TEXT NOT NULL DEFAULT '',
-      word_count INTEGER NOT NULL CHECK (word_count >= 0),
-      style_score INTEGER CHECK (style_score IS NULL OR (style_score BETWEEN 0 AND 100)),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-  `);
-  db.exec(
-    "CREATE INDEX IF NOT EXISTS idx_documents_novel_id ON documents(novel_id);",
-  );
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS document_statuses (
-      document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      status TEXT NOT NULL CHECK (status IN ('draft', 'final', 'published'))
-    );
-  `);
+  db.exec(DOCUMENTS_SQL);
+  db.exec(CHAPTER_REVIEW_SQL);
   db.exec(`
     CREATE TABLE IF NOT EXISTS locations (
       id TEXT PRIMARY KEY,

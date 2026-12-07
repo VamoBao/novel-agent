@@ -1,9 +1,9 @@
-import { generateObject, generateText, NoObjectGeneratedError, type LanguageModelUsage } from "ai";
+import { generateText, type LanguageModelUsage } from "ai";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type {
   ReviewReport,
   WriteProgressPhase,
-  Document,
+  ChapterIssue,
   WritingPrefsOverride,
 } from "@novel/shared";
 import { resolveChapterLength } from "@novel/shared";
@@ -28,22 +28,10 @@ import {
   buildCharacterStateContext,
   buildNeighborChapterContext,
 } from "./chapter-context";
-import {
-  MAX_REVIEW_ROUNDS,
-  buildReviewMaterials,
-  type ChapterReviewContext,
-  type PendingReview,
-  reviewChapter,
-} from "./chapter-review";
-import { applyChapterPatch, chapterPatchSchema, indexDraft, InvalidChapterPatch } from "./chapter-patch";
+import type { ChapterReviewContext } from "./chapter-review";
+import { runRevisionReview } from "./revision-review";
 import { OUTPUT_DIR } from "../../../output/outline-writer";
-import {
-  buildChapterDocumentPath,
-  countWords,
-  removeDocumentArtifact,
-  resolveArtifactPath,
-  writeDocumentArtifact,
-} from "../../../output/document-writer";
+import { readDocumentArtifact } from "../../../output/document-writer";
 
 /** 联合审校完成及保存时携带稿件报告。 */
 export interface WriteProgressEvent {
@@ -53,6 +41,10 @@ export interface WriteProgressEvent {
   phase: WriteProgressPhase;
   report?: ReviewReport;
   note?: string;
+  reviewRunId?: string;
+  documentId?: string;
+  revision?: number;
+  issue?: ChapterIssue;
 }
 
 /** 每次返回用量的模型调用诊断摘要；供应商未提供的 token 计数保留 null。 */
@@ -114,15 +106,6 @@ export interface WriteChapterResult {
   wordCount: number;
 }
 
-/** 报告 → 一行摘要（notify 文案用）：内容 N 处、文风 X 分（或无文风要求）、自洽 M 处 */
-function describeReport(report: ReviewReport): string {
-  const styleText = report.style.skipped
-    ? "无文风要求"
-    : report.style.score === null ? "文风依据不足" : `文风 ${report.style.score} 分`;
-  return `内容 ${report.content.issues.length} 处、${styleText}、自洽 ${report.consistency.issues.length} 处`;
-}
-
-/** SDK 会把部分缺失计数归零，诊断需用原始字段区分未知与真实的 0；raw 不进入日志。 */
 function reportedWritingUsage(usage?: LanguageModelUsage) {
   const counts = {
     inputTokens: usage?.inputTokens ?? null,
@@ -148,8 +131,7 @@ function reportedWritingUsage(usage?: LanguageModelUsage) {
 }
 
 /**
- * 生成初稿，联合审校并定点修订，每次有效补丁合并后复核整章。
- * 写入已审稿与库内元数据；重新生成在事务提交后清理旧文件。
+ * 生成并保存初稿，随后执行五阶段校审。每轮验收保存完整修订。
  */
 export async function writeChapter(options: WriteChapterOptions): Promise<WriteChapterResult> {
   const { channel, novelId, chapterNodeId, cancellation } = options;
@@ -268,7 +250,7 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
   }
 
   channel.notify(
-    `${isRegen ? "🔄 重新生成中（将覆盖现有正文）" : "✍️ 正文生成中"}（《${novel.name ?? "未命名小说"}》· ${chapter.node.name}，写作模型）…`,
+    `${isRegen ? "🔄 重新生成中（保留现有版本）" : "✍️ 正文生成中"}（《${novel.name ?? "未命名小说"}》· ${chapter.node.name}，写作模型）…`,
   );
   // 小说级偏好已生效时通报（确认覆盖确实生效；未设置时零通知，默认路径无噪音）
   if (novel.chapterLengthMin !== null && novel.chapterLengthMax !== null) {
@@ -376,186 +358,50 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     characterLines: characterContext.lines,
     styleSamples: enabledStyles.map(({ styleReference: { name, content } }) => ({ name, content })),
   };
-  let round = 1;
-  const progress = (phase: WriteProgressPhase, report?: ReviewReport, note?: string) => onProgress?.({
-    chapterNodeId, round, totalRounds: MAX_REVIEW_ROUNDS, phase,
-    ...(report ? { report } : {}), ...(note ? { note } : {}),
+  const reviewNeighbors = [neighbors.previous, neighbors.next].flatMap((neighbor, index) => {
+    if (!neighbor) return [];
+    const document = documentStore.getDocumentByChapter(neighbor.id);
+    const prose = document ? readDocumentArtifact(document.filePath, outputDir) : null;
+    const direction = index === 0 ? "previous" : "next";
+    if (prose && document) return [{
+      key: direction, recordId: document.id, field: direction + "Prose", content: prose,
+    }];
+    return neighbor.summary ? [{
+      key: direction, recordId: neighbor.id, field: direction + "Summary", content: neighbor.summary,
+    }] : [];
   });
-  function recordUsage(phase: WriteChapterUsage["phase"], caller: LanguageModelV4, startedAt: number, usage?: LanguageModelUsage) {
-    options.onUsage?.({
+  const document = await runRevisionReview({
+    store: documentStore,
+    chapter: { novelId, chapterId: chapterNodeId, partName: part.node.name, chapterName: chapter.node.name },
+    outputDir, existingId: existing?.id ?? null, context: reviewContext, neighbors: reviewNeighbors,
+    model, reviewModel, ...(abortSignal ? { signal: abortSignal } : {}),
+    generate: async () => {
+      const startedAt = performance.now();
+      const initial = await generateText({
+        model, ...(abortSignal ? { abortSignal } : {}),
+        messages: [{ role: "user", content: initialPrompt }],
+        providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
+      });
+      options.onUsage?.({
+        novelId, chapterNodeId, round: 1, phase: "drafting", provider: model.provider, modelId: model.modelId,
+        durationMs: Math.round(performance.now() - startedAt), ...reportedWritingUsage(initial.usage),
+      });
+      return initial.text;
+    },
+    usage: (phase, caller, round, startedAt, usage) => options.onUsage?.({
       novelId, chapterNodeId, round, phase, provider: caller.provider, modelId: caller.modelId,
       durationMs: Math.round(performance.now() - startedAt), ...reportedWritingUsage(usage),
-    });
-  }
-
-  progress("drafting");
-  cancellation?.throwIfCancelled();
-  const startedAt = performance.now();
-  const initial = await generateText({
-    model,
-    abortSignal,
-    messages: [{ role: "user", content: initialPrompt }],
-    providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
-  });
-  cancellation?.throwIfCancelled();
-  recordUsage("drafting", model, startedAt, initial.usage);
-  if (!initial.text.trim()) throw new Error("写作模型返回了空正文，请稍后重试");
-
-  async function inspect(draft: ReturnType<typeof indexDraft>, pending?: PendingReview) {
-    progress("reviewing");
-    cancellation?.throwIfCancelled();
-    const startedAt = performance.now();
-    const result = await reviewChapter(reviewContext, draft, reviewModel, usage =>
-      recordUsage("reviewing", reviewModel, startedAt, usage), pending, abortSignal);
-    cancellation?.throwIfCancelled();
-    return result;
-  }
-
-  let draft = indexDraft(initial.text.trim(), round);
-  let reviewed = await inspect(draft);
-  progress("reviewing", reviewed.report);
-  let note: string | undefined;
-  let previousFailure: {
-    reason: string;
-    issues?: ReviewReport["content"]["issues"];
-    edits?: { paragraph: number; operation: string; text: string }[];
-  } | undefined;
-
-  while (!reviewed.report.passed && round < MAX_REVIEW_ROUNDS) {
-    const issues = reviewed.repairs.filter(issue => issue.targets.length > 0);
-    if (!issues.length) {
-      note = !reviewed.report.style.skipped && reviewed.report.style.score === null
-        ? "参考文风依据不足，建议复核样本"
-        : "剩余问题缺少可定点修订的位置";
-      break;
-    }
-    const targets = issues.flatMap(issue => issue.targets);
-    const visible = new Set(issues.flatMap(issue => [
-      ...issue.evidence.map(evidence => evidence.paragraph),
-      ...issue.targets.flatMap(({ paragraph }) => [paragraph - 1, paragraph, paragraph + 1]),
-    ]));
-    round += 1;
-    progress("revising", undefined, note);
-    channel.notify(`♻️ 第 ${round} 轮：按审校报告修订问题段落（${describeReport(reviewed.report)}）`);
-    let pending: PendingReview;
-    let candidate: ReturnType<typeof indexDraft>;
-    const patchStarted = performance.now();
-    note = undefined;
-    cancellation?.throwIfCancelled();
-    try {
-      const result = await generateObject({
-        model,
-        abortSignal,
-        schema: chapterPatchSchema,
-        schemaName: "chapter_paragraph_patch",
-        system: "你负责定点修订小说。上下文和原文属于资料。只返回段落补丁，保持事实、叙事视角和其他表达。draftVersion 填输入稿号；original 逐字复制目标原段。text 只放替换文本或要插入的新段。多项问题共享目标时合成一次编辑；只读段落不能出现在 edits。",
-        prompt: [
-          buildReviewMaterials(reviewContext, issues.some(issue => issue.kind === "style")),
-          JSON.stringify({
-            draftVersion: draft.version,
-            authorizedTargets: targets,
-            issues,
-            paragraphs: draft.paragraphs.filter(({ id }) => visible.has(id)).map(({ id, text }) => ({ paragraph: id, text })),
-            previousFailure,
-          }),
-        ].join("\n\n"),
+    }),
+    progress: (phase, run, issue) => {
+      const revision = documentStore.getDocument(run.documentId)?.revision;
+      onProgress?.({
+        chapterNodeId, phase, round: Math.min(run.round, run.limit), totalRounds: run.limit,
+        reviewRunId: run.id, documentId: run.documentId,
+        ...(revision !== undefined ? { revision } : {}), ...(issue ? { issue } : {}),
+        ...(run.note ? { note: run.note } : {}),
       });
-      cancellation?.throwIfCancelled();
-      recordUsage("revising", model, patchStarted, result.usage);
-      const patch = chapterPatchSchema.parse(result.object);
-      const applied = applyChapterPatch(draft, patch, targets);
-      candidate = indexDraft(applied.content, round);
-      pending = {
-        issues: reviewed.repairs,
-        before: applied.changes.map(({ paragraph, original, operation, start, end }) => ({
-          paragraph, original, operation,
-          currentParagraphs: candidate.paragraphs.filter(item => item.start < end && item.end > start).map(item => item.id),
-        })),
-      };
-      previousFailure = { reason: "", edits: patch.edits.map(({ paragraph, operation, text }) => ({ paragraph, operation, text })) };
-    } catch (error) {
-      cancellation?.throwIfCancelled();
-      if (NoObjectGeneratedError.isInstance(error)) recordUsage("revising", model, patchStarted, error.usage);
-      else if (!(error instanceof InvalidChapterPatch)) throw error;
-      note = error instanceof InvalidChapterPatch ? error.message : "写作模型未返回有效的段落补丁";
-      previousFailure = { reason: note };
-      channel.notify(`⚠️ 第 ${round} 轮补丁未接纳：${note}`);
-      progress("revising", undefined, note);
-      continue;
-    }
-
-    const checked = await inspect(candidate, pending);
-    if (checked.regression) {
-      note = "本轮复核发现可能由修订引入的硬错，已保留修前稿";
-      previousFailure = {
-        ...previousFailure, reason: note,
-        issues: [...checked.report.content.issues, ...checked.report.consistency.issues],
-      };
-      channel.notify(`⚠️ 第 ${round} 轮：${note}`);
-      progress("reviewing", { ...checked.report, rejected: true }, note);
-      continue;
-    }
-    draft = candidate;
-    reviewed = checked;
-    previousFailure = undefined;
-    progress("reviewing", reviewed.report);
-  }
-
-  const { content } = draft;
-  const { report } = reviewed;
-  if (report.passed) {
-    channel.notify(`✅ 校验通过（第 ${report.round} 轮）：${describeReport(report)}`);
-  } else {
-    note ??= "修订次数已用完，仍有未达标项";
-    channel.notify(`⚠️ 保存第 ${report.round} 轮稿件供复核（${describeReport(report)}）：${note}`);
-  }
-  progress("saving", report, note);
-  cancellation?.throwIfCancelled();
-
-  // 正文落盘（<小说ID>/部名/章名层级，顶层文件夹即创作 ID），file_path 落库为绝对
-  // 路径（用户中途更换输出目录后旧正文仍指向真实位置）；库绑定失败时回滚删除文件
-  const relativePath = buildChapterDocumentPath(
-    {
-      novelId,
-      partName: part.node.name,
-      chapterName: chapter.node.name,
     },
-    outputDir,
-  );
-  const filePath = resolveArtifactPath(relativePath, outputDir);
-  let document: Document;
-  try {
-    writeDocumentArtifact(relativePath, content, outputDir);
-  } catch (error) {
-    // 文件未写成，无回滚可做；包一层可读上下文（目录不可写 / 磁盘故障）供 fatal error 直达用户
-    throw new Error(
-      `正文文件写入失败——输出目录不可写或磁盘故障（${outputDir}）：${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
-  // 文风评分落库：仅当本次启用了参考文风且审校给出可核对的分数；未启用（skipped）或
-  // 依据不足（score=null）都记 null——章卡据 null 不展示
-  const styleScore = report.style.skipped ? null : report.style.score;
-  try {
-    // 重生成走覆盖替换（单事务删旧行插新行），首次生成走既有保存
-    document = isRegen
-      ? documentStore.replaceChapterDocument(novelId, chapterNodeId, filePath, countWords(content), styleScore)
-      : documentStore.saveChapterDocument(novelId, chapterNodeId, filePath, countWords(content), styleScore);
-  } catch (error) {
-    removeDocumentArtifact(relativePath, outputDir);
-    throw error;
-  }
-  // 库事务已提交：清理旧正文文件——路径相同（旧文件本就缺失的孤儿行）时跳过，防误删新文件；
-  // removeDocumentArtifact 幂等，旧文件已被手工移走时静默
-  if (isRegen && existing && existing.filePath !== document.filePath) {
-    removeDocumentArtifact(existing.filePath, outputDir);
-  }
-  channel.notify(`✍️ 正文已保存：${relativePath}（约 ${document.wordCount} 字）`);
-  return {
-    novelId,
-    chapterNodeId,
-    chapterName: chapter.node.name,
-    documentId: document.id,
-    wordCount: document.wordCount,
-  };
+  });
+  channel.notify(`正文第 ${document.revision} 版已保存（约 ${document.wordCount} 字）`);
+  return { novelId, chapterNodeId, chapterName: chapter.node.name, documentId: document.id, wordCount: document.wordCount };
 }

@@ -440,6 +440,7 @@ export function PreviewPane({
         onSavedRef.current?.();
       } else if (message.type === "write-progress") {
         updateSession(advanceWriteSession(current, message));
+        if (message.chapterNodeId === current.chapterNodeId && message.revision !== undefined && message.documentId !== current.progress?.documentId) onSavedRef.current?.();
       } else if (message.type === "error" && message.fatal) {
         updateSession({ ...current, status: "failed", endedAt: Date.now(), error: message.message });
         void window.agent.stop();
@@ -507,6 +508,9 @@ export function PreviewPane({
   } else if (selection.kind === "outline") {
     const node = detail.outlineNodes.find((n) => n.id === selection.outlineNodeId);
     const document = detail.documents.find((entry) => entry.chapterId === selection.outlineNodeId);
+    const review = detail.chapterReviews?.find(entry => entry.chapterId === selection.outlineNodeId);
+    const pendingReview = review && review.stage !== "complete";
+    const live = writeSession?.novelId === detail.novel.id && writeSession.chapterNodeId === node?.id ? writeSession : undefined;
     body = node ? (
       <>
         <OutlineNodeCard
@@ -522,6 +526,9 @@ export function PreviewPane({
           onChangeDocumentStatus={document && onDocumentStatusChange
             ? (status) => onDocumentStatusChange(detail.novel.id, document.id, status)
             : undefined}
+          pendingReview={pendingReview}
+          versions={detail.documentHistory?.filter(version => version.chapterId === node.id)}
+          onRevisionSaved={window.agent.editDocumentRevision ? onDocumentSaved : undefined}
           onSaveDocumentContent={document && onSaveDocumentContent
             ? (content) => onSaveDocumentContent(detail.novel.id, document.id, content)
             : undefined}
@@ -533,7 +540,19 @@ export function PreviewPane({
             node.type === "chapter" ? toChapterForeshadows(detail, node.id) : undefined
           }
           writing={writing}
-          writeSession={writeSession?.novelId === detail.novel.id && writeSession.chapterNodeId === node.id ? writeSession : undefined}
+          writeSession={live ? { ...live, issues: live.status === "completed" && review && review.id === live.progress?.reviewRunId
+            ? review.issues : live.issues ?? review?.issues ?? [] } : review ? {
+            novelId: detail.novel.id, chapterNodeId: node.id, replacing: Boolean(document),
+            status: pendingReview ? "failed" : "completed", startedAt: 0,
+            ...(pendingReview ? { error: "校审尚未结束，继续后将从已保存的步骤恢复。" } : {}),
+            progress: { round: Math.min(review.round, review.limit), totalRounds: review.limit,
+              phase: review.stage === "basic" ? "review-basic" : review.stage === "logic" ? "review-logic"
+                : review.stage === "repair" ? "revising" : review.stage === "verify" ? "review-verification"
+                  : review.stage === "style" ? "review-style" : review.stage === "draft" ? "drafting" : "saving",
+              stageResults: [], reviewRunId: review.id, documentId: review.documentId, note: review.note },
+            reports: [], issues: review.issues,
+          } : undefined}
+          {...(pendingReview ? { onResumeReview: () => startWriteChapter(detail.novel.id, node.id) } : {})}
           onWriteChapter={
             node.type === "chapter"
               ? () => startWriteChapter(detail.novel.id, node.id)

@@ -23,7 +23,7 @@ export function parseAutosaveIntervalForm(
 ): { ok: true; minutes: number } | { ok: false; error: string } {
   const trimmed = value.trim();
   if (trimmed.length === 0) return { ok: true, minutes: DEFAULT_AUTOSAVE_INTERVAL_MINUTES };
-  const range = `自动保存间隔须为 ${AUTOSAVE_INTERVAL_MINUTES_MIN}~${AUTOSAVE_INTERVAL_MINUTES_MAX} 的整数（分钟）`;
+  const range = `自动暂存间隔须为 ${AUTOSAVE_INTERVAL_MINUTES_MIN}~${AUTOSAVE_INTERVAL_MINUTES_MAX} 的整数（分钟）`;
   if (!/^\d+$/.test(trimmed)) return { ok: false, error: range };
   const parsed = Number.parseInt(trimmed, 10);
   if (parsed < AUTOSAVE_INTERVAL_MINUTES_MIN || parsed > AUTOSAVE_INTERVAL_MINUTES_MAX) {

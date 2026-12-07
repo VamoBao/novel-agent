@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   autosaveIntervalMinutesSchema,
+  DEFAULT_CHAPTER_REPAIR_ATTEMPTS,
   chapterLengthBoundSchema,
   DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
   parseModelProvider,
@@ -72,6 +73,7 @@ export interface AppSettings {
   /** 正文手动编辑的自动保存间隔（分钟，1~60 整数）；旧 settings.json 缺省 / 非法归默认 2。
    *  纯客户端行为（编辑器定时器读取），不注入 agent 子进程 */
   autosaveIntervalMinutes: number;
+  chapterRepairAttempts?: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -83,6 +85,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   writing: { chapterLengthMin: null, chapterLengthMax: null },
   outputDir: "",
   autosaveIntervalMinutes: DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
+  chapterRepairAttempts: DEFAULT_CHAPTER_REPAIR_ATTEMPTS,
 };
 
 /** 单字段还原：非字符串一律空串，字符串 trim（粘贴的换行/空白无效化） */
@@ -159,6 +162,9 @@ export function normalizeSettings(raw: unknown): AppSettings {
     writing: normalizeWritingGroup(source.writing),
     outputDir: normalizeString(source.outputDir),
     autosaveIntervalMinutes: normalizeAutosaveInterval(source.autosaveIntervalMinutes),
+    chapterRepairAttempts: typeof source.chapterRepairAttempts === "number" &&
+      Number.isSafeInteger(source.chapterRepairAttempts) && source.chapterRepairAttempts > 0
+      ? source.chapterRepairAttempts : DEFAULT_CHAPTER_REPAIR_ATTEMPTS,
   };
 }
 

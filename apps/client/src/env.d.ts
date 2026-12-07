@@ -1,3 +1,4 @@
+import type { DocumentEntry, DocumentHistoryRequest, DocumentRevisionRequest, DocumentRevisionResult } from "@novel/shared";
 /// <reference types="vite/client" />
 import type { AppSettings, PickOutputDirResult, SettingsSnapshot } from "../electron/settings";
 import type { UiState } from "../electron/ui-state";
@@ -39,8 +40,11 @@ declare global {
       setNovelCreationParams: (novelId: string, patch: NovelCreationParamsPatch) => Promise<NovelListItem>;
       setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus) => Promise<DocumentStatus>;
       /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, wordCount }（正文 ID 不变） */
+      documentHistory?: (request: DocumentHistoryRequest) => Promise<DocumentEntry>;
+      editDocumentRevision?: (request: DocumentRevisionRequest) => Promise<DocumentRevisionResult>;
       saveDocumentContent: (novelId: string, documentId: string, content: string) => Promise<DocumentSaved>;
       /** 关闭窗口前主进程的询问：保存完未保存的正文修改后经 resolveClose 回报 */
+      deferClose?: () => Promise<void>;
       onCloseRequested: (callback: () => void) => () => void;
       /** 对关闭询问的回报：shouldClose=true 关闭应用；false 留在应用内 */
       resolveClose: (shouldClose: boolean) => Promise<void>;

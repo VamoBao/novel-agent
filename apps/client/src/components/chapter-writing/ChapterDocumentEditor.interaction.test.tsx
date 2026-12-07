@@ -278,7 +278,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
   try {
     const result = await runProbe(dir);
     expect(result.initial).toEqual({
-      edit: true, prose: "旧正文", regen: true, label: "正文 · 约 3 字",
+      edit: true, prose: "旧正文", regen: true, label: "正文 · 第 1 版 · 约 3 字",
     });
     expect(result.published).toEqual({
       disabled: true,
@@ -289,7 +289,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       title: "正文文件缺失或已被移动，无法编辑",
       placeholder: "（正文文件缺失或已被移动）",
     });
-    expect(result.restored).toEqual({ disabled: false, title: "修改本章正文：自动保存，⌘S / Ctrl+S 立即保存" });
+    expect(result.restored).toEqual({ disabled: false, title: "修改本章正文：自动暂存，⌘S / Ctrl+S 立即暂存" });
 
     expect(result.editing).toEqual({
       value: "旧正文",
@@ -299,7 +299,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       statusLine: "已保存3 字自动保存每 2 分钟 · ⌘S 立即保存",
       saveDisabled: true,
       finish: "完成",
-      label: "正文 · 约 3 字 · 编辑中",
+      label: "正文 · 第 1 版 · 约 3 字 · 编辑中",
       banner: false,
     });
     expect(result.dirty).toEqual({
@@ -313,7 +313,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
     expect(result.autosave).toEqual({
       requests: [{ id: "edit-ui", document: "第一章", content: "作者改写的第一章。" }],
       file: "作者改写的第一章。",
-      label: "正文 · 约 9 字 · 编辑中",
+      label: "正文 · 第 1 版 · 约 9 字 · 编辑中",
       statusLine: expect.stringContaining("已保存"),
     });
     expect(result.shortcut).toEqual({
@@ -322,7 +322,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       // 没有未保存修改时：仍阻止默认行为，但不发请求
       idlePrevented: true,
       file: EDITED,
-      label: `正文 · 约 ${EDITED.length} 字 · 编辑中`,
+      label: `正文 · 第 1 版 · 约 ${EDITED.length} 字 · 编辑中`,
       noChangeNoRequest: true,
     });
     // 空白正文不保存
@@ -341,13 +341,13 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       file: EDITED,
       finish: "保存并完成",
     });
-    expect(result.retried).toEqual({ alert: null, file: "保存失败也要留下的修改。", label: "正文 · 约 12 字 · 编辑中" });
+    expect(result.retried).toEqual({ alert: null, file: "保存失败也要留下的修改。", label: "正文 · 第 1 版 · 约 12 字 · 编辑中" });
     expect(result.finished).toEqual({
       editor: false,
       prose: "保存失败也要留下的修改。",
       regen: true,
       statusDisabled: false,
-      label: "正文 · 约 12 字",
+      label: "正文 · 第 1 版 · 约 12 字",
     });
     expect(result.left).toEqual({
       requests: 1,
@@ -486,12 +486,12 @@ test("章卡评分展示：生成后显示评分，手动编辑保存后评分�
     expect(stderr).toBe("");
     expect(exit).toBe(0);
     const result = JSON.parse(stdout) as Record<string, unknown>;
-    expect(result.generated).toEqual({ label: "正文 · 约 7 字 · 文风评分 83 分", enabled: true });
+    expect(result.generated).toEqual({ label: "正文 · 第 1 版 · 约 7 字 · 文风评分 83 分", enabled: true });
     // 停用样本后不显示评分
-    expect(result.disabledStyle).toEqual({ label: "正文 · 约 7 字" });
+    expect(result.disabledStyle).toEqual({ label: "正文 · 第 1 版 · 约 7 字" });
     // 手动改写后评分被清空（库内 null）+ 章卡不再显示
     expect(result.storedStyleScore).toBeNull();
-    expect(result.edited).toEqual({ label: "正文 · 约 10 字" });
+    expect(result.edited).toEqual({ label: "正文 · 第 1 版 · 约 10 字" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,3 +1,4 @@
+import { chapterIssueSchema, chapterReviewSummarySchema, documentRevisionHistoryEntrySchema } from "./chapter-review";
 import { z } from "zod";
 import { characterSchema } from "./character";
 import { characterMigrationEntrySchema, characterMigrationVersionEntrySchema } from "./character-migration";
@@ -84,6 +85,9 @@ export const documentEntrySchema = z.object({
     "审校时的参考文风评分（0-100）；未配置文风、依据不足或正文被手动编辑后为 null（章卡不展示）",
   ),
   updatedAt: z.string().describe("生成时间（ISO 8601）"),
+  revision: z.number().int().positive().optional(),
+  issues: z.array(chapterIssueSchema).optional(),
+  stagedSessionId: z.string().optional(),
   content: z
     .string()
     .nullable()
@@ -144,6 +148,8 @@ export const novelDetailSchema = z.object({
   outlineNodes: z
     .array(outlineNodeEntrySchema)
     .describe("大纲节点（读 outlines 表当前版本，按父级分组 + sort 排序）；未生成为空数组"),
+  chapterReviews: z.array(chapterReviewSummarySchema).optional(),
+  documentHistory: z.array(documentRevisionHistoryEntrySchema).optional(),
   documents: z
     .array(documentEntrySchema)
     .describe("章节正文（一章一份，未生成为空数组；章节点预览按 chapterId 取用）"),

@@ -190,3 +190,5 @@ export {
 } from "./query";
 export { AGENT_BIN_TARGETS, agentBinFileName, type AgentBinEntry } from "./agent-bin";
 export { localUsageDate, tokenUsageSnapshotSchema, tokenUsageYearSchema, type TokenUsageSnapshot } from "./token-usage";
+
+export * from "./chapter-review";

@@ -1,3 +1,4 @@
+import type { DocumentEntry, DocumentHistoryRequest, DocumentRevisionRequest, DocumentRevisionResult } from "@novel/shared";
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppSettings, PickOutputDirResult, SettingsSnapshot } from "./settings";
 import type { UiState } from "./ui-state";
@@ -62,6 +63,10 @@ contextBridge.exposeInMainWorld("agent", {
   setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus): Promise<DocumentStatus> =>
     ipcRenderer.invoke("library:setDocumentStatus", novelId, documentId, status),
   /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, wordCount }（正文 ID 不变） */
+  documentHistory: (request: DocumentHistoryRequest): Promise<DocumentEntry> =>
+    ipcRenderer.invoke("library:documentHistory", request),
+  editDocumentRevision: (request: DocumentRevisionRequest): Promise<DocumentRevisionResult> =>
+    ipcRenderer.invoke("library:editDocumentRevision", request),
   saveDocumentContent: (novelId: string, documentId: string, content: string): Promise<DocumentSaved> =>
     ipcRenderer.invoke("library:saveDocumentContent", novelId, documentId, content),
   deleteNovel: (novelId: string): Promise<{ deleted: string }> =>
@@ -112,6 +117,7 @@ contextBridge.exposeInMainWorld("agent", {
   pickOutputDirectory: (): Promise<PickOutputDirResult> =>
     ipcRenderer.invoke("dialog:pick-output-dir"),
   /** 关闭窗口前主进程的询问：保存完未保存的正文修改后经 resolveClose 回报 */
+  deferClose: (): Promise<void> => ipcRenderer.invoke("app:close-awaiting-user"),
   onCloseRequested: (callback: () => void): (() => void) => {
     const listener = () => callback();
     ipcRenderer.on("app:close-requested", listener);

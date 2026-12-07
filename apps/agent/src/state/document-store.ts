@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import type { Database } from "bun:sqlite";
 import {
   documentSavedSchema,
@@ -6,11 +8,15 @@ import {
   type Document,
   type DocumentSaved,
   type DocumentStatus,
+  type DocumentRevisionRequest,
+  type DocumentRevisionResult,
+  type DocumentHistoryRequest,
+  documentRevisionHistoryEntrySchema,
 } from "@novel/shared";
 import { DEFAULT_DB_PATH, getDefaultDatabase, openDatabase } from "./db";
 import { generateUuidV7 } from "./id";
 import { OUTPUT_DIR } from "../output/outline-writer";
-import { countWords, overwriteDocumentArtifact } from "../output/document-writer";
+import { countWords, overwriteDocumentArtifact, readDocumentArtifact, removeDocumentArtifact, sanitizePathSegment, writeFileAtomically, type ChapterDocumentPathInput } from "../output/document-writer";
 
 /** outlines 表行中与章节点绑定相关的列（保存正文时同事务回写） */
 interface ChapterRow {
@@ -31,6 +37,11 @@ interface DocumentRow {
   status: string | null;
   created_at: string;
   updated_at: string;
+  revision: number;
+  is_current: number;
+  parent_document_id: string | null;
+  owner_id: string | null;
+  source: string;
 }
 
 const COLUMNS = "id, novel_id, chapter_id, file_path, word_count, style_score, created_at, updated_at";
@@ -52,24 +63,237 @@ function rowToDocument(row: DocumentRow): Document {
     styleScore: row.style_score,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    revision: row.revision,
+    isCurrent: row.is_current === 1,
+    parentDocumentId: row.parent_document_id,
   });
 }
 
-/**
- * 章节正文持久化（元数据）：documents 表一章一份（chapter_id 唯一索引保证），
- * **正文内容存文件系统**（output/document-writer 写 `<output>/<小说ID>/<部名>/<章名>.md`），
- * 库内保存 file_path、字数和作者手动标记的状态，历史相对路径由读取层兼容。
- * `saveChapterDocument` 单事务完成「插入元数据 + 章节点回写 document_id 并置
- * status=completed」——文件先写、库后入（由工作流编排，库失败时回滚删除文件），
- * 两处指向同一份文件。手动编辑经 `updateDocumentContent` 原地覆盖文件并更新字数
- * （正文 ID、状态与生成时间不变，文件与库行一起成功或一起保持原样）。
- */
+interface NewRevision {
+  id: string;
+  novelId: string;
+  chapterId: string;
+  parentId: string | null;
+  source: "generated" | "reviewed" | "manual";
+  ownerId: string;
+  content: string;
+  outputDir: string;
+  path: ChapterDocumentPathInput;
+  currentFrom?: string | null;
+  completed?: boolean;
+}
+
+/** 正文文件元数据、当前版切换和人工编辑会话。 */
 export class DocumentStore {
   /** 共享数据库连接构造（与其他 store 同库不同表） */
   constructor(private readonly db: Database) {}
 
   static open(path: string = DEFAULT_DB_PATH): DocumentStore {
     return new DocumentStore(openDatabase(path));
+  }
+
+  getDocument(id: string): Document | undefined {
+    const row = this.getRow(id);
+    return row ? rowToDocument(row) : undefined;
+  }
+
+  private getRow(id: string) {
+    return this.db.prepare(`${SELECT_SQL} WHERE documents.id = ?;`).get(id) as DocumentRow | null;
+  }
+
+  /** 文件先准备，库事务同时提交版本与调用方的阶段结果。 */
+  createRevision(input: NewRevision, commit?: (document: Document) => void): Document {
+    const previous = this.getDocument(input.id);
+    if (previous) return previous;
+    const part = sanitizePathSegment(input.path.partName, "未分部");
+    const chapterName = sanitizePathSegment(input.path.chapterName, "未命名章节").slice(0, 40);
+    const filePath = resolve(input.outputDir, input.novelId, part, `${chapterName}-${input.id}.md`);
+    let prepared = false;
+    try {
+      return this.db.transaction(() => {
+        const saved = this.getDocument(input.id);
+        if (saved) return saved;
+        this.requireChapter(input.novelId, input.chapterId);
+        const parent = input.parentId ? this.getRow(input.parentId) : null;
+        if (input.parentId && parent?.chapter_id !== input.chapterId) throw new Error("修订基版不存在");
+        const revision = this.nextRevision(input.chapterId);
+        const wordCount = countWords(input.content);
+        if (!wordCount) throw new Error("正文不能为空。");
+        mkdirSync(dirname(filePath), { recursive: true });
+        writeFileAtomically(filePath, input.content);
+        prepared = true;
+        const now = new Date().toISOString();
+        const generatedAt = input.source === "manual" && parent ? parent.updated_at : now;
+        this.db.prepare(`
+          INSERT INTO documents (${COLUMNS}, revision, is_current, parent_document_id, source, owner_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?);
+        `).run(input.id, input.novelId, input.chapterId, filePath, wordCount, null, now,
+          generatedAt, revision, input.parentId, input.source, input.ownerId);
+        if (input.source === "manual" && parent) {
+          const parentContent = readDocumentArtifact(parent.file_path, input.outputDir);
+          if (parentContent === null) throw new Error("正文文件不存在或无法读取。");
+          this.db.prepare("UPDATE documents SET style_score = ? WHERE id = ?;")
+            .run(parentContent === input.content ? parent.style_score : null, input.id);
+          if (parent.status) this.db.prepare("INSERT INTO document_statuses VALUES (?, ?);")
+            .run(input.id, parent.status);
+        }
+        if (input.currentFrom !== undefined) {
+          this.promote(input.novelId, input.chapterId, input.id, input.currentFrom, input.completed ?? false, input.outputDir);
+        }
+        const document = this.getDocument(input.id)!;
+        commit?.(document);
+        return document;
+      }).immediate();
+    } catch (error) {
+      if (prepared && !this.getDocument(input.id)) removeDocumentArtifact(filePath);
+      throw error;
+    }
+  }
+
+  promote(novelId: string, chapterId: string, id: string, expected: string | null, completed = true, outputDir = OUTPUT_DIR): void {
+    this.db.transaction(() => {
+      const document = this.getDocument(id);
+      if (!document || document.novelId !== novelId || document.chapterId !== chapterId ||
+          readDocumentArtifact(document.filePath, outputDir) === null) throw new Error("目标正文版本不可用");
+      const current = this.getDocumentByChapter(chapterId)?.id ?? null;
+      if (current !== id && current !== expected) throw new Error("当前正文版本已变化，请刷新后重试");
+      this.db.prepare("UPDATE documents SET is_current = 0 WHERE chapter_id = ? AND is_current = 1;").run(chapterId);
+      this.db.prepare("UPDATE documents SET is_current = 1 WHERE id = ?;").run(id);
+      this.db.prepare(`
+        UPDATE outlines SET document_id = ?, status = CASE WHEN ? THEN 'completed' ELSE status END WHERE id = ?;
+      `).run(id, Number(completed), chapterId);
+    }).immediate();
+  }
+
+  setStyleScore(id: string, score: number | null): void {
+    this.db.prepare("UPDATE documents SET style_score = ? WHERE id = ?;").run(score, id);
+  }
+
+  private nextRevision(chapterId: string): number {
+    const row = this.db.prepare(`
+      INSERT INTO chapter_revision_counters (chapter_id, revision)
+      VALUES (?, (SELECT COALESCE(MAX(revision), 0) + 1 FROM documents WHERE chapter_id = ?))
+      ON CONFLICT(chapter_id) DO UPDATE SET revision = max(excluded.revision, chapter_revision_counters.revision + 1)
+      RETURNING revision;
+    `).get(chapterId, chapterId) as { revision: number };
+    return row.revision;
+  }
+
+  stagedSession(baseId: string): string | undefined {
+    const row = this.db.prepare(`
+      SELECT s.id FROM document_edit_sessions s JOIN documents d ON d.owner_id = s.id AND d.source = 'manual'
+      WHERE s.base_id = ? AND s.status = 'editing' ORDER BY d.revision DESC LIMIT 1;
+    `).get(baseId) as { id: string } | null;
+    return row?.id;
+  }
+
+  editRevision(request: DocumentRevisionRequest, outputDir = OUTPUT_DIR): DocumentRevisionResult {
+    const base = this.getRow(request.baseId);
+    if (!base || base.novel_id !== request.novelId) throw new Error("找不到修订基版");
+    const chapterId = base.chapter_id;
+    let discarded: string[] = [];
+    const result = this.db.transaction(() => {
+      const session = this.db.prepare("SELECT chapter_id, base_id, status FROM document_edit_sessions WHERE id = ?;")
+        .get(request.sessionId) as { chapter_id: string; base_id: string; status: string } | null;
+      if (session && (session.chapter_id !== chapterId || session.base_id !== base.id)) throw new Error("编辑会话不匹配");
+      const latest = this.db.prepare(`${SELECT_SQL} WHERE owner_id = ? AND source = 'manual' ORDER BY revision DESC LIMIT 1;`)
+        .get(request.sessionId) as DocumentRow | null;
+      if (request.action === "discard") {
+        if (session?.status === "committed") throw new Error("修订已经提交");
+        this.db.prepare(`
+          INSERT INTO document_edit_sessions VALUES (?, ?, ?, 'discarded')
+          ON CONFLICT(id) DO UPDATE SET status = 'discarded';
+        `).run(request.sessionId, chapterId, base.id);
+        const rows = this.db.prepare("SELECT file_path FROM documents WHERE owner_id = ? AND source = 'manual' AND is_current = 0;")
+          .all(request.sessionId) as { file_path: string }[];
+        discarded = rows.map(row => row.file_path);
+        this.db.prepare("DELETE FROM documents WHERE owner_id = ? AND source = 'manual' AND is_current = 0;").run(request.sessionId);
+        return null;
+      }
+      if (session?.status === "committed" && request.action === "commit" && latest?.id === request.revisionId) {
+        return { id: latest.id, revision: latest.revision };
+      }
+      if (session && session.status !== "editing") throw new Error("编辑会话已结束");
+      this.requireEditable(request.novelId, base.id);
+      if (this.db.prepare("SELECT 1 FROM chapter_review_runs WHERE chapter_id = ? AND active = 1;").get(chapterId)) {
+        throw new Error("本章校审尚未结束，请先完成校审");
+      }
+      if (request.action === "recover") {
+        const text = latest ? readDocumentArtifact(latest.file_path, outputDir) : null;
+        if (!session || !latest || text === null) throw new Error("暂存文件已不存在");
+        return { id: latest.id, revision: latest.revision, text };
+      }
+      if (request.action === "stage") {
+        if (latest && readDocumentArtifact(latest.file_path, outputDir) === request.text) {
+          return { id: latest.id, revision: latest.revision };
+        }
+        this.db.prepare("INSERT OR IGNORE INTO document_edit_sessions VALUES (?, ?, ?, 'editing');")
+          .run(request.sessionId, chapterId, base.id);
+        const chapter = this.requireChapter(request.novelId, chapterId);
+        const part = this.db.prepare(`
+          SELECT part.name FROM outlines chapter JOIN outlines act ON act.id = chapter.parent_id
+          JOIN outlines part ON part.id = act.parent_id WHERE chapter.id = ?;
+        `).get(chapterId) as { name: string } | null;
+        const document = this.createRevision({
+          id: generateUuidV7(), novelId: request.novelId, chapterId, parentId: base.id, source: "manual",
+          ownerId: request.sessionId, content: request.text, outputDir,
+          path: { novelId: request.novelId, partName: part?.name ?? "未分部", chapterName: chapter.name },
+        });
+        return { id: document.id, revision: document.revision };
+      }
+      if (!latest || latest.id !== request.revisionId) throw new Error("请选择本次编辑最新的暂存版本");
+      const tracked = this.db.prepare("SELECT issue_id, status FROM document_review_issues WHERE document_id = ?;")
+        .all(base.id) as { issue_id: string; status: string }[];
+      const fixed = new Set(request.fixedIds);
+      if ([...fixed].some(id => !tracked.some(issue => issue.issue_id === id && issue.status === "closed"))) {
+        throw new Error("标记的问题并不属于当前修订");
+      }
+      this.promote(request.novelId, chapterId, latest.id, base.id);
+      const insert = this.db.prepare("INSERT INTO document_review_issues VALUES (?, ?, ?);");
+      for (const issue of tracked) insert.run(latest.id, issue.issue_id, fixed.has(issue.issue_id) ? "fixed" : issue.status);
+      this.db.prepare("UPDATE document_edit_sessions SET status = 'committed' WHERE id = ?;").run(request.sessionId);
+      return { id: latest.id, revision: latest.revision };
+    }).immediate();
+    for (const path of discarded) removeDocumentArtifact(path, outputDir);
+    return result;
+  }
+
+  history(novelId: string) {
+    const rows = this.db.prepare(`
+      SELECT id, chapter_id, revision, is_current, source, created_at FROM documents
+      WHERE novel_id = ? AND (source != 'manual' OR is_current = 1 OR EXISTS (
+        SELECT 1 FROM document_edit_sessions s WHERE s.id = owner_id AND s.status = 'committed'
+        AND revision = (SELECT MAX(d.revision) FROM documents d WHERE d.owner_id = s.id AND d.source = 'manual')
+      )) ORDER BY chapter_id, revision DESC;
+    `).all(novelId) as Pick<DocumentRow, "id" | "chapter_id" | "revision" | "is_current" | "source" | "created_at">[];
+    return rows.map(row => documentRevisionHistoryEntrySchema.parse({
+      id: row.id, chapterId: row.chapter_id, revision: row.revision, isCurrent: row.is_current === 1,
+      source: row.source, createdAt: row.created_at,
+    }));
+  }
+
+  readHistory(request: DocumentHistoryRequest, outputDir = OUTPUT_DIR): Document {
+    return this.db.transaction(() => {
+      const document = this.getDocument(request.documentId);
+      if (!document || document.chapterId !== request.chapterId || document.novelId !== request.novelId ||
+          !this.history(request.novelId).some(entry => entry.id === document.id)) {
+        throw new Error("找不到该正文版本");
+      }
+      if (request.expectedCurrent !== undefined) {
+        const base = this.requireEditable(request.novelId, request.expectedCurrent);
+        if (base.chapter_id !== request.chapterId) throw new Error("正文基版与章节不匹配");
+        if (readDocumentArtifact(document.filePath, outputDir) === null) throw new Error("历史正文文件缺失");
+        if (this.db.prepare("SELECT 1 FROM chapter_review_runs WHERE chapter_id = ? AND active = 1;").get(request.chapterId)) {
+          throw new Error("本章校审尚未结束");
+        }
+        this.promote(request.novelId, request.chapterId, document.id, base.id, true, outputDir);
+      }
+      return this.getDocument(document.id)!;
+    }).immediate();
+  }
+
+  get database(): Database {
+    return this.db;
   }
 
   /**
@@ -86,7 +310,7 @@ export class DocumentStore {
   ): Document {
     const chapter = this.requireChapter(novelId, chapterNodeId);
     if (
-      this.db.prepare("SELECT 1 FROM documents WHERE chapter_id = ?;").get(chapterNodeId)
+      this.db.prepare("SELECT 1 FROM documents WHERE chapter_id = ? AND is_current = 1;").get(chapterNodeId)
     ) {
       throw new Error(`章「${chapter.name}」已有正文，请走重新生成`);
     }
@@ -100,11 +324,10 @@ export class DocumentStore {
   }
 
   /**
-   * 重新生成场景的覆盖替换（事务原子）：删旧 documents 行 → 插新行 →
+   * 已有调用方的当前版替换（事务原子）：保留旧行 → 插新行 →
    * 同事务 UPDATE outlines 回写 document_id + status='completed'；
    * 无旧行时等同首次保存。目标校验同 save（不拒已有正文）。
-   * 新旧文件的清理时序由调用方编排（新文件先写、事务提交后删旧文件、
-   * 失败回滚删新文件——本方法只保证库行原子切换）。
+   * 文件由调用方先写。本方法保证库行原子切换。
    */
   replaceChapterDocument(
     novelId: string,
@@ -116,7 +339,7 @@ export class DocumentStore {
     this.requireChapter(novelId, chapterNodeId);
     const validated = this.validatePayload(filePath, wordCount, styleScore);
     const replace = this.db.transaction(() => {
-      this.db.prepare("DELETE FROM documents WHERE chapter_id = ?;").run(chapterNodeId);
+      this.db.prepare("UPDATE documents SET is_current = 0 WHERE chapter_id = ? AND is_current = 1;").run(chapterNodeId);
       this.insertDocumentRow(novelId, chapterNodeId, validated);
       this.bindChapterNode(chapterNodeId);
     });
@@ -129,7 +352,7 @@ export class DocumentStore {
     const value = documentStatusSchema.parse(status);
     const { changes } = this.db.prepare(`
       INSERT INTO document_statuses (document_id, status)
-      SELECT id, ? FROM documents WHERE novel_id = ? AND id = ?
+      SELECT id, ? FROM documents WHERE novel_id = ? AND id = ? AND is_current = 1
       ON CONFLICT (document_id) DO UPDATE SET status = excluded.status;
     `).run(value, novelId, documentId);
     if (changes === 0) throw new Error("找不到要更新的正文，可能已被替换。请刷新后重试。");
@@ -196,7 +419,7 @@ export class DocumentStore {
     const row = this.db
       .prepare(`${SELECT_SQL} WHERE documents.id = ?;`)
       .get(documentId) as DocumentRow | null;
-    if (!row || row.novel_id !== novelId) {
+    if (!row || row.novel_id !== novelId || row.is_current !== 1) {
       throw new Error("找不到要编辑的正文，可能已被替换。请刷新后重试。");
     }
     if ((row.status ?? "draft") === "published") {
@@ -236,7 +459,7 @@ export class DocumentStore {
     const id = generateUuidV7();
     const now = new Date().toISOString();
     this.db
-      .prepare(`INSERT INTO documents (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`)
+      .prepare(`INSERT INTO documents (${COLUMNS}, revision, is_current, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'generated');`)
       .run(
         id,
         novelId,
@@ -246,13 +469,14 @@ export class DocumentStore {
         validated.styleScore,
         now,
         now,
+        this.nextRevision(chapterNodeId),
       );
   }
 
   private bindChapterNode(chapterNodeId: string): void {
     this.db
       .prepare(
-        "UPDATE outlines SET document_id = (SELECT id FROM documents WHERE chapter_id = ?), status = 'completed', updated_at = ? WHERE id = ?;",
+        "UPDATE outlines SET document_id = (SELECT id FROM documents WHERE chapter_id = ? AND is_current = 1), status = 'completed', updated_at = ? WHERE id = ?;",
       )
       .run(chapterNodeId, new Date().toISOString(), chapterNodeId);
   }
@@ -260,15 +484,15 @@ export class DocumentStore {
   /** 按章节点取正文元数据；无记录返回 undefined */
   getDocumentByChapter(chapterNodeId: string): Document | undefined {
     const row = this.db
-      .prepare(`${SELECT_SQL} WHERE documents.chapter_id = ?;`)
+      .prepare(`${SELECT_SQL} WHERE documents.chapter_id = ? AND is_current = 1;`)
       .get(chapterNodeId) as DocumentRow | null;
     return row ? rowToDocument(row) : undefined;
   }
 
   /** 某本小说的全部正文元数据（章节点预览按 chapterId 取用，内容由查询层读文件） */
-  listDocuments(novelId: string): Document[] {
-    const rows = this.db.prepare(`${SELECT_SQL} WHERE documents.novel_id = ? ORDER BY documents.chapter_id;`)
-      .all(novelId) as DocumentRow[];
+  listDocuments(novelId: string, includeHistory = false): Document[] {
+    const rows = this.db.prepare(`${SELECT_SQL} WHERE documents.novel_id = ? AND (? OR is_current = 1) ORDER BY documents.chapter_id, revision;`)
+      .all(novelId, Number(includeHistory)) as DocumentRow[];
     return rows.map(rowToDocument);
   }
 
