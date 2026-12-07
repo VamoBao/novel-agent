@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Library, Play, Plus, Settings } from "lucide-react";
 import type {
   CharacterEntry,
+  DocumentSaved,
   DocumentStatus,
   NovelCreationParamsPatch,
   NovelDetail,
@@ -269,17 +270,24 @@ export function App() {
     }
   };
 
-  /** 正文手动编辑保存成功：原地更新字数与内容（正文 ID 不变，编辑器不重挂载、选中保持）。
-   *  文风评分一并清空——保存链路已把 style_score 置 NULL（正文被改写，审校时的分数不再
-   *  代表当前内容），详情不回全量故须在此同步，否则章卡会继续显示旧分数。 */
-  const handleDocumentContentSave = async (novelId: string, documentId: string, content: string): Promise<void> => {
+  /** 正文手动编辑保存成功：保存链路新建人工修订版本并提升为当前版（旧版保留可回溯），
+   *  返回的 ID 已不是基版 ID——先按返回 ID 更新本章正文的字数、内容与清空的文风评分
+   *  （编辑体验即时），再整份刷新详情：版本列表、问题快照与章节点绑定都变了。
+   *  返回值交给草稿仓，后续保存自动跟到新版本 ID。 */
+  const handleDocumentContentSave = async (
+    novelId: string,
+    documentId: string,
+    content: string,
+  ): Promise<DocumentSaved> => {
     const saved = await window.agent.saveDocumentContent(novelId, documentId, content);
     setDetail((current) => current?.novel.id === novelId ? {
       ...current,
       documents: current.documents.map((entry) => entry.id === documentId
-        ? { ...entry, wordCount: saved.wordCount, styleScore: null, content }
+        ? { ...entry, id: saved.id, wordCount: saved.wordCount, styleScore: null, content }
         : entry),
     } : current);
+    if (saved.id !== documentId && selectedId === novelId) void reloadDetail(novelId);
+    return saved;
   };
   const saveContentRef = useRef(handleDocumentContentSave);
   saveContentRef.current = handleDocumentContentSave;

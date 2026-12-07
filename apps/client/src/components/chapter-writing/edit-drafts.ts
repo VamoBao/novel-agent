@@ -24,16 +24,18 @@ export interface EditDraft {
 
 export type SaveOutcome = { ok: true } | { ok: false; error: string };
 
-/** 保存依赖：由调用方注入（渲染层接 window.agent.saveDocumentContent，测试注入替身） */
+/** 保存依赖：由调用方注入（渲染层接 window.agent.saveDocumentContent，测试注入替身）；
+ *  resolveNewId 把「保存后的当前正文 ID」告诉草稿仓（服务端可能已新建修订版本） */
 export interface DraftSaveDeps {
   save: (novelId: string, documentId: string, content: string) => Promise<unknown>;
+  resolveNewId?: (result: unknown) => string | undefined;
 }
 
 const OK: SaveOutcome = { ok: true };
 const EMPTY_MESSAGE = "正文不能为空。";
 
 const drafts = new Map<string, EditDraft>();
-const inflight = new Map<string, Promise<SaveOutcome>>();
+const inflight = new Map<string, Promise<SaveOutcome & { nextId?: string }>>();
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -102,6 +104,23 @@ export function setDraftText(
   notify();
 }
 
+/**
+ * 正文被保存为新版本（正文 ID 变化）时，把旧 ID 的草稿交给新 ID：保存期间新输入的文字
+ * 仍留在仓里，下一次保存打到新版本上，不会因为 ID 被替换而丢字。已与保存内容一致的
+ * 草稿没有留下的必要，直接清除。
+ */
+export function handoffEditDraft(oldDocumentId: string, newDocumentId: string, savedText: string): void {
+  const draft = drafts.get(oldDocumentId);
+  if (!draft) return;
+  drafts.delete(oldDocumentId);
+  if (draft.text !== savedText) {
+    drafts.set(newDocumentId, {
+      ...draft, base: savedText, status: draft.status === "saving" ? "saving" : "dirty", error: undefined,
+    });
+  }
+  notify();
+}
+
 /** 丢弃某正文的草稿（不再需要记住，例如正文已被重新生成替换） */
 export function discardDraft(documentId: string): void {
   if (drafts.delete(documentId)) notify();
@@ -123,8 +142,10 @@ export function pruneEditDrafts(novelId: string, existingDocumentIds: ReadonlySe
   return changed;
 }
 
-/** 单次保存尝试：发出请求并按结果更新条目；空白正文直接判失败 */
-function attemptSave(deps: DraftSaveDeps, documentId: string): Promise<SaveOutcome> {
+/** 单次保存尝试：发出请求并按结果更新条目；空白正文直接判失败。
+ *  成功时若服务端把正文保存为新版本（返回了不同 ID），条目迁到新 ID 上继续跟踪
+ *  （保存期间的新输入仍留在仓里，下一次保存打到新版本）；返回的 nextId 供保存循环跟进。 */
+function attemptSave(deps: DraftSaveDeps, documentId: string): Promise<SaveOutcome & { nextId?: string }> {
   const draft = drafts.get(documentId);
   if (!draft || !editIsDirty(draft)) return Promise.resolve(OK);
   if (isBlankDraft(draft.text)) {
@@ -138,20 +159,26 @@ function attemptSave(deps: DraftSaveDeps, documentId: string): Promise<SaveOutco
   const attempt = deps
     .save(draft.novelId, documentId, text)
     .then(
-      (): SaveOutcome => OK,
-      (error: unknown): SaveOutcome => ({ ok: false, error: saveErrorMessage(error) }),
+      (result: unknown): { outcome: SaveOutcome; newId?: string } => {
+        const newId = deps.resolveNewId?.(result);
+        return { outcome: OK, ...(newId && newId !== documentId ? { newId } : {}) };
+      },
+      (error: unknown): { outcome: SaveOutcome; newId?: string } => ({
+        outcome: { ok: false, error: saveErrorMessage(error) },
+      }),
     )
-    .then((outcome) => {
+    .then(({ outcome, newId }) => {
       inflight.delete(documentId);
-      const latest = drafts.get(documentId);
+      if (newId !== undefined) handoffEditDraft(documentId, newId, text);
+      const latest = drafts.get(newId ?? documentId);
       // 条目已被丢弃（正文被替换 / 已改回原样）：结果不再写回
       if (latest !== undefined) {
         if (outcome.ok) {
           const saved: EditDraft = { ...latest, base: text, savedAt: Date.now(), error: undefined };
           if (editIsDirty(saved)) {
-            drafts.set(documentId, { ...saved, status: "dirty" });
+            drafts.set(newId ?? documentId, { ...saved, status: "dirty" });
           } else {
-            drafts.delete(documentId);
+            drafts.delete(newId ?? documentId);
           }
         } else if (editIsDirty(latest)) {
           drafts.set(documentId, { ...latest, status: "error", error: outcome.error });
@@ -161,7 +188,7 @@ function attemptSave(deps: DraftSaveDeps, documentId: string): Promise<SaveOutco
         }
       }
       notify();
-      return outcome;
+      return newId === undefined ? outcome : { ...outcome, nextId: newId };
     });
   inflight.set(documentId, attempt);
   return attempt;
@@ -171,19 +198,23 @@ function attemptSave(deps: DraftSaveDeps, documentId: string): Promise<SaveOutco
  * 保存到干净为止：有未保存修改就保存，保存期间若又有新输入则接着保存最新文本，
  * 直到文本与已保存内容一致；任一次失败即返回该失败（草稿保留在仓里，可重试）。
  * 没有未保存修改时不发请求。多个调用方并发等待同一正文时共享在途请求。
+ * 服务端把正文存成新版本（新正文 ID）时，后续保存自动跟到新 ID 上。
  */
 export function saveDraft(deps: DraftSaveDeps, documentId: string): Promise<SaveOutcome> {
   return (async (): Promise<SaveOutcome> => {
+    let current = documentId;
     for (;;) {
-      const pending = inflight.get(documentId);
+      const pending = inflight.get(current);
       if (pending) {
         const outcome = await pending;
         if (!outcome.ok) return outcome;
+        current = outcome.nextId ?? current;
         continue;
       }
-      if (!editIsDirty(drafts.get(documentId))) return OK;
-      const outcome = await attemptSave(deps, documentId);
+      if (!editIsDirty(drafts.get(current))) return OK;
+      const outcome = await attemptSave(deps, current);
       if (!outcome.ok) return outcome;
+      current = outcome.nextId ?? current;
     }
   })();
 }

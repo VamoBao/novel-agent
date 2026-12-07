@@ -31,7 +31,8 @@ interface ChapterDocumentEditorProps {
   /** 所属小说 ID：草稿仓按「小说 + 正文」登记，清理已不存在的正文草稿时用 */
   novelId: string;
   document: DocumentEntry;
-  /** 保存请求（浏览页接线到 library:saveDocumentContent，成功后原地更新详情）；失败时 reject */
+  /** 保存请求（浏览页接线到 library:saveDocumentContent，成功后原地更新详情）；失败时 reject。
+   *  返回值里的当前正文 ID（可能是新建的人工修订版本）用于把草稿迁到新版本上 */
   onSave: (content: string) => Promise<unknown>;
   /** 「完成」且没有未保存修改后调用（退出编辑） */
   onFinished: () => void;
@@ -62,11 +63,18 @@ export function ChapterDocumentEditor({ novelId, document, onSave, onFinished }:
   const [finishing, setFinishing] = useState(false);
   const shortcut = useMemo(shortcutLabel, []);
 
-  // 保存依赖只建一次：草稿仓按正文 ID 单飞，不随本组件重渲染换引用
+  // 保存依赖只建一次：草稿仓按正文 ID 单飞，不随本组件重渲染换引用。
+  // 服务端保存会新建人工修订版本（正文 ID 变化），草稿仓据此把条目迁到新 ID。
   const saveRef = useRef(onSave);
   saveRef.current = onSave;
   const deps = useMemo<DraftSaveDeps>(
-    () => ({ save: (_novelId, _documentId, content) => saveRef.current(content) }),
+    () => ({
+      save: (_novelId, _documentId, content) => saveRef.current(content),
+      resolveNewId: (result) => {
+        const id = (result as { id?: unknown } | null)?.id;
+        return typeof id === "string" && id.length > 0 ? id : undefined;
+      },
+    }),
     [],
   );
   const recordSave = (outcome: { ok: boolean }): { ok: boolean } => {

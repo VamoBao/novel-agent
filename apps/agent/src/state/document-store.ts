@@ -16,7 +16,7 @@ import {
 import { DEFAULT_DB_PATH, getDefaultDatabase, openDatabase } from "./db";
 import { generateUuidV7 } from "./id";
 import { OUTPUT_DIR } from "../output/outline-writer";
-import { countWords, overwriteDocumentArtifact, readDocumentArtifact, removeDocumentArtifact, sanitizePathSegment, writeFileAtomically, type ChapterDocumentPathInput } from "../output/document-writer";
+import { countWords, readDocumentArtifact, removeDocumentArtifact, sanitizePathSegment, writeFileAtomically, type ChapterDocumentPathInput } from "../output/document-writer";
 
 /** outlines 表行中与章节点绑定相关的列（保存正文时同事务回写） */
 interface ChapterRow {
@@ -360,19 +360,19 @@ export class DocumentStore {
   }
 
   /**
-   * 手动编辑保存（草稿 / 定稿可编辑）：原地覆盖正文文件并更新字数。正文 ID、作者标记的
-   * 状态与 `updated_at` 均不变——`updated_at` 的语义是「正文生成时间」，章卡「迁移计划
-   * 已更新」提示以它为基准，手动改字不应清掉提示。
-   * 文风评分一并清空（style_score = NULL）：正文已被改写，审校时的分数不再代表当前内容，
-   * 章卡据 NULL 不再展示；重新生成会写入与新正文匹配的分数。
+   * 手动编辑保存（草稿 / 定稿可编辑；历史兼容入口）：与作者修订提交共用同一事务语义，
+   * **不改写已登记的正文版本**——新建一个人工修订版本并提升为当前版，旧版正文、引文与
+   * 问题快照保持可回溯（原地覆盖会让审校引文指向已变更的文本，原稿从历史里消失）。
+   * 本章校审进行中同样拒绝保存（校审写锁），避免校审期间正文被改写。
    *
-   * 校验（任一失败抛可读错误、零写入）：正文存在且属于该小说、状态不是已发布、内容不是
-   * 纯空白、正文文件仍在登记的位置。
+   * 新版本沿用基版的草稿 / 定稿状态与生成时间（`updated_at` 的语义是「正文生成时间」，
+   * 章卡「迁移计划已更新」提示以它为基准，手动改字不应清掉提示）；文风评分置 NULL——
+   * 正文已被改写，审校时的分数不再代表当前内容。内容与当前版完全一致时不建新版本。
    *
-   * immediate 事务内「校验正文行 → 覆盖文件 → 更新字数」一起提交：行校验落在写锁内，
-   * 与其他进程的写入（如重新生成删旧行插新行）串行——轮到本事务时行要么仍在、要么
-   * 已被替换而拒绝。文件写入失败则事务回滚、原文件不动；库更新失败则事务回滚并把
-   * 文件还原为保存前内容——任一环节失败，旧正文的文件与库行都保持原样。
+   * 返回保存后的当前正文 ID 与修订号：内容有变化时 ID 是新版本的 ID。
+   *
+   * immediate 事务内「校验正文行 + 校审写锁 → 新建版本文件与库行 → 提升当前版 +
+   * 继承问题快照」一起提交：与其他进程的写入串行，任一环节失败整体回滚并清理新文件。
    */
   updateDocumentContent(
     novelId: string,
@@ -384,33 +384,55 @@ export class DocumentStore {
       throw new Error("正文不能为空。");
     }
     const wordCount = documentSchema.shape.wordCount.parse(countWords(content));
-    /** 文件已被换成新内容的凭据：失败时据此判断是否需要还原 */
-    const replaced: { filePath?: string; previous?: string } = {};
+    const created: { filePath?: string } = {};
     try {
-      // transaction(fn).immediate() 即「以 BEGIN IMMEDIATE 执行」，不是配置后再调用
-      this.db.transaction(() => {
-        const document = this.requireEditable(novelId, documentId);
-        replaced.previous = overwriteDocumentArtifact(document.file_path, content, outputDir);
-        replaced.filePath = document.file_path;
-        this.db
-          .prepare("UPDATE documents SET word_count = ?, style_score = NULL WHERE id = ?;")
-          .run(wordCount, documentId);
-      }).immediate();
-    } catch (error) {
-      if (replaced.filePath !== undefined && replaced.previous !== undefined) {
-        // 文件已换成新内容而库行回滚：还原旧正文，保持文件与库行一致
-        try {
-          overwriteDocumentArtifact(replaced.filePath, replaced.previous, outputDir);
-        } catch (restoreError) {
-          const reason = error instanceof Error ? error.message : String(error);
-          throw new Error(`保存失败（${reason}），且旧正文还原未成功——请先备份正文文件再重试`, {
-            cause: restoreError,
-          });
+      const saved = this.db.transaction(() => {
+        const base = this.requireEditable(novelId, documentId);
+        if (this.db.prepare("SELECT 1 FROM chapter_review_runs WHERE chapter_id = ? AND active = 1;").get(base.chapter_id)) {
+          throw new Error("本章校审尚未结束，请先完成校审");
         }
+        const current = readDocumentArtifact(base.file_path, outputDir);
+        if (current === null) throw new Error("正文文件不存在或无法读取。");
+        if (current === content) {
+          return { id: base.id, wordCount, revision: base.revision };
+        }
+        // 与 editRevision 的 stage + commit 共用同一套版本语义：新版本作为暂存行，
+        // 提升为当前版后连同问题快照（未勾选任何修复）一起生效
+        const sessionId = generateUuidV7();
+        const chapter = this.requireChapter(novelId, base.chapter_id);
+        const part = this.db.prepare(`
+          SELECT part.name FROM outlines chapter JOIN outlines act ON act.id = chapter.parent_id
+          JOIN outlines part ON part.id = act.parent_id WHERE chapter.id = ?;
+        `).get(base.chapter_id) as { name: string } | null;
+        const document = this.createRevision({
+          id: generateUuidV7(), novelId, chapterId: base.chapter_id, parentId: base.id, source: "manual",
+          ownerId: sessionId, content, outputDir,
+          path: { novelId, partName: part?.name ?? "未分部", chapterName: chapter.name },
+        });
+        created.filePath = document.filePath;
+        this.db.prepare("INSERT INTO document_edit_sessions VALUES (?, ?, ?, 'committed');")
+          .run(sessionId, base.chapter_id, base.id);
+        this.promote(novelId, base.chapter_id, document.id, base.id, false, outputDir);
+        const tracked = this.db.prepare("SELECT issue_id, status FROM document_review_issues WHERE document_id = ?;")
+          .all(base.id) as { issue_id: string; status: string }[];
+        const insert = this.db.prepare("INSERT INTO document_review_issues VALUES (?, ?, ?);");
+        for (const issue of tracked) insert.run(document.id, issue.issue_id, issue.status);
+        return { id: document.id, wordCount: document.wordCount, revision: document.revision };
+      }).immediate();
+      return documentSavedSchema.parse(saved);
+    } catch (error) {
+      // 事务已回滚而新文件已落盘（同事务后续步骤失败）：清理，避免留下无主版本文件
+      if (created.filePath !== undefined && !this.getDocumentByPath(created.filePath)) {
+        removeDocumentArtifact(created.filePath, outputDir);
       }
       throw error;
     }
-    return documentSavedSchema.parse({ id: documentId, wordCount });
+  }
+
+  /** 按登记路径判断版本行是否仍在（失败清理时用） */
+  private getDocumentByPath(filePath: string): string | undefined {
+    const row = this.db.prepare("SELECT id FROM documents WHERE file_path = ?;").get(filePath) as { id: string } | null;
+    return row?.id;
   }
 
   /** 编辑保存的目标校验（调用方在写锁内调用）：正文存在且属于该小说、状态不是已发布；

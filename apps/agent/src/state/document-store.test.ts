@@ -307,24 +307,58 @@ describe("DocumentStore.updateDocumentContent（手动编辑保存）", () => {
     };
   }
 
-  test("保存成功：文件内容与字数更新，正文 ID / 状态 / 生成时间不变；草稿与定稿均可保存", async () => {
+  test("保存成功：新建人工修订版并提升为当前，旧版保留可回溯；状态与生成时间沿用", async () => {
     const f = await editableFixture();
     const before = f.store().getDocumentByChapter(f.chapterNodeId)!;
     const edited = "新正文第一段。\n\n新正文第二段。";
     const reopened = f.reopen();
-    expect(reopened.updateDocumentContent(NOVEL_ID, f.document.id, edited, f.outputDir)).toEqual({
-      id: f.document.id,
-      wordCount: countWords(edited),
-    });
-    expect(readFileSync(f.filePath, "utf8")).toBe(edited);
-    expect(reopened.getDocumentByChapter(f.chapterNodeId)).toEqual({ ...before, wordCount: countWords(edited) });
+    const saved = reopened.updateDocumentContent(NOVEL_ID, f.document.id, edited, f.outputDir);
+    // 返回保存后的当前正文：新版本 ID 与修订号
+    expect(saved.id).not.toBe(f.document.id);
+    expect(saved).toEqual({ id: saved.id, revision: before.revision + 1, wordCount: countWords(edited) });
+    const current = reopened.getDocumentByChapter(f.chapterNodeId)!;
+    expect(current.id).toBe(saved.id);
+    expect(current.revision).toBe(before.revision + 1);
+    // 新版本沿用基版的作者状态与生成时间；旧版正文文件与行都保留
+    expect(current).toMatchObject({ status: before.status, updatedAt: before.updatedAt, styleScore: null });
+    expect(readFileSync(current.filePath, "utf8")).toBe(edited);
+    expect(readFileSync(before.filePath, "utf8")).toBe(ORIGINAL);
+    expect(reopened.getDocument(before.id)).toMatchObject({ revision: before.revision, isCurrent: false });
 
-    reopened.setDocumentStatus(NOVEL_ID, f.document.id, "final");
-    reopened.updateDocumentContent(NOVEL_ID, f.document.id, "定稿后的修改", f.outputDir);
+    reopened.setDocumentStatus(NOVEL_ID, saved.id, "final");
+    const next = reopened.updateDocumentContent(NOVEL_ID, saved.id, "定稿后的修改", f.outputDir);
+    expect(next.id).not.toBe(saved.id);
     expect(reopened.getDocumentByChapter(f.chapterNodeId)).toMatchObject({
       status: "final",
       wordCount: countWords("定稿后的修改"),
+      updatedAt: before.updatedAt,
     });
+    f.close();
+  });
+
+  test("内容与当前版一致：不建新版本，返回当前正文 ID 与修订号", async () => {
+    const f = await editableFixture();
+    const before = f.store().getDocumentByChapter(f.chapterNodeId)!;
+    expect(f.store().updateDocumentContent(NOVEL_ID, before.id, ORIGINAL, f.outputDir)).toEqual({
+      id: before.id,
+      revision: before.revision,
+      wordCount: countWords(ORIGINAL),
+    });
+    expect(f.store().listDocuments(NOVEL_ID, true)).toHaveLength(1);
+    f.close();
+  });
+
+  test("校审进行中拒绝保存（与修订提交共用校审写锁）", async () => {
+    const f = await editableFixture();
+    f.raw().exec(`
+      INSERT INTO chapter_review_runs (id, chapter_id, active, state)
+      VALUES ('active-run', '${f.chapterNodeId}', 1, '{}');
+    `);
+    expect(() => f.store().updateDocumentContent(NOVEL_ID, f.document.id, "校审中改写", f.outputDir)).toThrow(
+      "本章校审尚未结束",
+    );
+    expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
+    expect(f.store().listDocuments(NOVEL_ID, true)).toHaveLength(1);
     f.close();
   });
 
@@ -394,33 +428,37 @@ describe("DocumentStore.updateDocumentContent（手动编辑保存）", () => {
       chmodSync(folder, 0o700);
       expect(failure).toBeInstanceOf(Error);
       const reopened = f.reopen();
-      expect(reopened.getDocumentByChapter(f.chapterNodeId)!.wordCount).toBe(f.document.wordCount);
+      expect(reopened.getDocumentByChapter(f.chapterNodeId)!.id).toBe(f.document.id);
       expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
       expect(readdirSync(folder)).toEqual(["第一章.md"]);
-      // 目录恢复可写后重试成功
-      reopened.updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
-      expect(readFileSync(f.filePath, "utf8")).toBe("新正文");
+      // 目录恢复可写后重试成功：新建版本文件，旧版文件保持原样
+      const saved = reopened.updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
+      expect(readFileSync(reopened.getDocument(saved.id)!.filePath, "utf8")).toBe("新正文");
+      expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
       f.close();
     },
   );
 
-  test("断点：库更新失败 → 事务回滚且文件被还原；重新打开库断言库行与文件均为旧正文", async () => {
+  test("断点：提升当前版失败 → 事务回滚、新版本行与文件均不残留", async () => {
     const f = await editableFixture();
     f.raw().exec(`
-      CREATE TRIGGER reject_word_count BEFORE UPDATE OF word_count ON documents
-      BEGIN SELECT RAISE(ABORT, '注入的库更新失败'); END;
+      CREATE TRIGGER reject_current BEFORE UPDATE OF is_current ON documents
+      WHEN NEW.is_current = 1 BEGIN SELECT RAISE(ABORT, '注入的提升失败'); END;
     `);
     expect(() => f.store().updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir)).toThrow(
-      "注入的库更新失败",
+      "注入的提升失败",
     );
-    f.raw().exec("DROP TRIGGER reject_word_count;");
+    f.raw().exec("DROP TRIGGER reject_current;");
     const reopened = f.reopen();
-    expect(reopened.getDocumentByChapter(f.chapterNodeId)!.wordCount).toBe(f.document.wordCount);
+    expect(reopened.getDocumentByChapter(f.chapterNodeId)!.id).toBe(f.document.id);
+    expect(reopened.listDocuments(NOVEL_ID, true)).toHaveLength(1);
     expect(readFileSync(f.filePath, "utf8")).toBe(ORIGINAL);
-    expect(readdirSync(dirname(f.filePath))).toEqual(["第一章.md"]);
-    // 故障排除后重试成功
-    reopened.updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
-    expect(readFileSync(f.filePath, "utf8")).toBe("新正文");
+    // 新版本文件已清理（版本文件按 <小说>/<部>/<章>-<ID>.md 落盘，只余自动建的目录）
+    const created = readdirSync(join(f.outputDir, NOVEL_ID, "第一部"));
+    expect(created).toEqual([]);
+    const saved = reopened.updateDocumentContent(NOVEL_ID, f.document.id, "新正文", f.outputDir);
+    expect(reopened.getDocumentByChapter(f.chapterNodeId)!.id).toBe(saved.id);
+    expect(readFileSync(reopened.getDocument(saved.id)!.filePath, "utf8")).toBe("新正文");
     f.close();
   });
 });

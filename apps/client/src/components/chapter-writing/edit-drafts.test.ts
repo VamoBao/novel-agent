@@ -119,6 +119,35 @@ describe("正文编辑草稿仓", () => {
     expect(getEditDraft("doc")).toBeUndefined();
   });
 
+  test("服务端把正文存成新版本（返回新 ID）：草稿迁到新 ID，保存期间的输入续存到新版本", async () => {
+    const calls: { documentId: string; content: string }[] = [];
+    const pending: { resolve: () => void }[] = [];
+    let nextId = "doc-v2";
+    const deps: DraftSaveDeps = {
+      save: (novelId, documentId, content) => new Promise<{ id: string }>((resolve) => {
+        calls.push({ documentId, content });
+        pending.push({ resolve: () => { resolve({ id: nextId }); nextId = "doc-v3"; } });
+      }),
+      resolveNewId: (result) => (result as { id?: string } | null)?.id,
+    };
+    setDraftText("doc", "novel", "第一版", "旧正文");
+    const saving = saveDraft(deps, "doc");
+    await tick();
+    // 保存进行中继续输入：条目跟着旧 ID 保持 saving，返回后迁到新 ID 再续存
+    setDraftText("doc", "novel", "第二版", "旧正文");
+    pending[0]!.resolve();
+    await tick();
+    expect(calls.map((call) => call.documentId)).toEqual(["doc", "doc-v2"]);
+    expect(calls.map((call) => call.content)).toEqual(["第一版", "第二版"]);
+    // 旧 ID 不再有条目，新 ID 承接尚未保存的文本
+    expect(getEditDraft("doc")).toBeUndefined();
+    expect(getEditDraft("doc-v2")).toMatchObject({ text: "第二版", base: "第一版", status: "saving" });
+    pending[1]!.resolve();
+    expect(await saving).toEqual({ ok: true });
+    expect(getEditDraft("doc-v2")).toBeUndefined();
+    expect(hasEditDrafts()).toBe(false);
+  });
+
   test("保存失败：草稿保留并标明原因（IPC 前缀去掉），重试成功后清除", async () => {
     const spy = saveSpy();
     setDraftText("doc", "novel", "新正文", "旧正文");

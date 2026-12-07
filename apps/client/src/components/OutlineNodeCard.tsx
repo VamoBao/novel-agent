@@ -10,7 +10,7 @@ import {
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
-import type { DocumentEntry, DocumentStatus, OutlineNodeEntry } from "@novel/shared";
+import type { DocumentEntry, DocumentSaved, DocumentStatus, OutlineNodeEntry } from "@novel/shared";
 import { ChapterDocumentEditor } from "./chapter-writing/ChapterDocumentEditor";
 import { ChapterDocumentStatus } from "./chapter-writing/ChapterDocumentStatus";
 import { ChapterWritingProgress } from "./chapter-writing/ChapterWritingProgress";
@@ -72,7 +72,7 @@ interface OutlineNodeCardProps {
   versions?: DocumentRevisionHistoryEntry[] | undefined;
   pendingReview?: boolean | undefined;
   onResumeReview?: () => void;
-  onSaveDocumentContent?: ((content: string) => Promise<void>) | undefined;
+  onSaveDocumentContent?: ((content: string) => Promise<DocumentSaved | void>) | undefined;
   /** 本章登场人物名（章节规划确认时绑定的 characterIds 经详情 characters 解析，
    *  未匹配兜底原 ID；未绑定（旧数据）传 null/undefined 不渲染区块） */
   castNames?: string[] | null;

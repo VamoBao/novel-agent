@@ -878,23 +878,25 @@ describe("query CLI save-document-content（手动编辑保存）", () => {
     return { db, dir, outputDir, id, document, chapterNodeId: chapters[0]!.id };
   }
 
-  test("函数级：写回原文件并更新字数，返回 { id, wordCount }；已发布 / 空内容拒绝且零写入", async () => {
+  test("函数级：新建人工修订版并提升为当前，返回 { id, revision, wordCount }；已发布 / 空内容拒绝且零写入", async () => {
     const { db, outputDir, id, document } = await documentFixture();
     try {
       const edited = "作者改过的正文。\n换行一段，含 \"引号\" 与 \\反斜杠\\。";
-      expect(saveDocumentContent(db, id, document.id, edited, outputDir)).toEqual({
-        id: document.id,
-        wordCount: countDocumentWords(edited),
-      });
+      const saved = saveDocumentContent(db, id, document.id, edited, outputDir);
+      expect(saved.id).not.toBe(document.id);
+      expect(saved).toEqual({ id: saved.id, revision: 2, wordCount: countDocumentWords(edited) });
       const entry = buildNovelDetail(db, id, outputDir).documents[0]!;
-      expect(entry).toMatchObject({ id: document.id, content: edited, status: "draft", updatedAt: document.updatedAt });
+      // 当前版是新版本：内容为新正文；生成时间（updatedAt）沿用基版
+      expect(entry).toMatchObject({
+        id: saved.id, revision: 2, content: edited, status: "draft", updatedAt: document.updatedAt,
+      });
 
       for (const blank of ["", "  \n"]) {
-        expect(() => saveDocumentContent(db, id, document.id, blank, outputDir)).toThrow("正文不能为空");
+        expect(() => saveDocumentContent(db, id, saved.id, blank, outputDir)).toThrow("正文不能为空");
       }
       expect(() => saveDocumentContent(db, id, "no-such-document", "改动", outputDir)).toThrow("找不到要编辑的正文");
-      new DocumentStore(db).setDocumentStatus(id, document.id, "published");
-      expect(() => saveDocumentContent(db, id, document.id, "再改", outputDir)).toThrow("已发布的正文不可编辑");
+      new DocumentStore(db).setDocumentStatus(id, saved.id, "published");
+      expect(() => saveDocumentContent(db, id, saved.id, "再改", outputDir)).toThrow("已发布的正文不可编辑");
       // 以上拒绝均零写入
       expect(buildNovelDetail(db, id, outputDir).documents[0]).toMatchObject({ content: edited, wordCount: countDocumentWords(edited) });
     } finally {
@@ -923,18 +925,21 @@ describe("query CLI save-document-content（手动编辑保存）", () => {
     };
     // 远超 Windows 命令行 32K 字符上限的长文：经 stdin 不受限制
     const longText = '他说："走。"\n'.repeat(9000);
-    expect(run(document.id, longText)).toEqual({ id: document.id, wordCount: countDocumentWords(longText) });
+    const saved = run(document.id, longText);
+    expect(saved).toEqual({ id: saved.id, revision: 2, wordCount: countDocumentWords(longText) });
+    expect(saved.id).not.toBe(document.id);
     const reopened = openDatabase(dbPath);
     try {
       expect(buildNovelDetail(reopened, id, outputDir).documents[0]).toMatchObject({
-        id: document.id,
+        id: saved.id,
+        revision: 2,
         content: longText,
         wordCount: countDocumentWords(longText),
       });
     } finally {
       reopened.close();
     }
-    expect(stderrOf(document.id, "")).toContain("正文不能为空");
+    expect(stderrOf(saved.id, "")).toContain("正文不能为空");
     expect(stderrOf("no-such-document", "改动")).toContain("找不到要编辑的正文");
     // 用参数个数不合法同样非零退出并给出用法
     expect((() => {

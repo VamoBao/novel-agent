@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDatabase } from "../../../../agent/src/state/db";
 import { buildNovelDetail } from "../../../../agent/src/query";
+import { saveShortcutLabel } from "./edit-drafts";
 
 /**
  * 真实 React + DOM → 草稿仓 → query CLI 保存函数 → SQLite 与正文文件：IPC 是进程边界，
@@ -148,17 +149,19 @@ async function runProbe(dir: string): Promise<Record<string, unknown>> {
       requests: requests.length,
     };
 
-    // 自动保存到点：真实写入文件与库；随后详情刷新 → 字数标签更新、状态行「已保存」
+    // 自动保存到点：真实写入文件与库（保存会新建修订版本）；随后详情刷新 → 字数标签更新、状态行「已保存」
     await settle(() => { tick(); });
     await render();
-    // 请求只看「哪本小说 / 哪份正文 / 什么内容」——正文 ID 是库内标识，不进断言字面量
+    // 请求只看「哪本小说 / 哪一章 / 什么内容」——正文 ID 与版本号是库内标识，不进断言字面量
     const brief = (list) => list.map((request) => ({
-      id: request.id, document: request.documentId === firstDocument.id ? '第一章' : request.documentId,
+      id: request.id,
+      document: documentStore.getDocument(request.documentId)?.chapterId === first ? '第一章' : '第二章',
       content: request.content,
     }));
+    const currentText = () => readFileSync(documentStore.getDocumentByChapter(first).filePath, 'utf8');
     out.autosave = {
       requests: brief(requests),
-      file: readFileSync(filePath, 'utf8'),
+      file: currentText(),
       label: label(),
       statusLine: statusLine(),
     };
@@ -174,7 +177,7 @@ async function runProbe(dir: string): Promise<Record<string, unknown>> {
       metaPrevented,
       ctrlPrevented,
       idlePrevented,
-      file: readFileSync(filePath, 'utf8'),
+      file: currentText(),
       label: label(),
       noChangeNoRequest: requests.length === afterShortcuts,
     };
@@ -197,13 +200,13 @@ async function runProbe(dir: string): Promise<Record<string, unknown>> {
       alert: q('.chapter-editor-error')?.textContent ?? null,
       value: textarea().value,
       statusLine: statusLine(),
-      file: readFileSync(filePath, 'utf8'),
+      file: currentText(),
       finish: q('.chapter-editor-actions .primary').textContent,
     };
     failSave = false;
     await settle(() => button('保存').click());
     await render();
-    out.retried = { alert: q('.chapter-editor-error') ?? null, file: readFileSync(filePath, 'utf8'), label: label() };
+    out.retried = { alert: q('.chapter-editor-error') ?? null, file: currentText(), label: label() };
 
     // 「完成」：没有未保存修改时直接退出编辑
     await click(button('完成'));
@@ -225,7 +228,7 @@ async function runProbe(dir: string): Promise<Record<string, unknown>> {
     await render({ kind: 'outline', outlineNodeId: first });
     out.left = {
       requests: leftRequests - beforeLeave,
-      file: readFileSync(filePath, 'utf8'),
+      file: currentText(),
       editor: !!textarea(),
       prose: q('.prose-content').textContent,
       banner: !!q('.chapter-draft-banner'),
@@ -250,7 +253,7 @@ async function runProbe(dir: string): Promise<Record<string, unknown>> {
     out.continued = { value: textarea().value, banner: !!q('.chapter-draft-banner') };
     await settle(() => button('保存并完成').click());
     await render();
-    out.recovered = { editor: !!textarea(), banner: !!q('.chapter-draft-banner'), prose: q('.prose-content').textContent, file: readFileSync(filePath, 'utf8') };
+    out.recovered = { editor: !!textarea(), banner: !!q('.chapter-draft-banner'), prose: q('.prose-content').textContent, file: currentText() };
     out.finalRequests = requests.length - beforeLost;
 
     await act(async () => root.unmount());
@@ -273,7 +276,10 @@ async function runProbe(dir: string): Promise<Record<string, unknown>> {
 const EDITED = "作者改写的第一章，再补一句。";
 const FINAL = "离开时没能保存的修改。";
 
-test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写回文件和库、失败保留、离开自动保存", async () => {
+// 状态行的快捷键文案按平台（macOS ⌘S / 其他 Ctrl+S），断言用 saveShortcutLabel 同源推导
+const shortcutLabel = saveShortcutLabel(navigator.platform);
+
+test("章卡内编辑正文：入口按状态禁用、自动保存与保存快捷键写回文件和库、失败保留、离开自动保存", async () => {
   const dir = mkdtempSync(join(tmpdir(), "novel-chapter-editor-"));
   try {
     const result = await runProbe(dir);
@@ -296,14 +302,14 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       regen: false,
       statusDisabled: true,
       intervalMs: 120_000,
-      statusLine: "已保存3 字自动保存每 2 分钟 · ⌘S 立即保存",
+      statusLine: `已保存3 字自动保存每 2 分钟 · ${shortcutLabel} 立即保存`,
       saveDisabled: true,
       finish: "完成",
       label: "正文 · 第 1 版 · 约 3 字 · 编辑中",
       banner: false,
     });
     expect(result.dirty).toEqual({
-      statusLine: "有未保存的修改9 字自动保存每 2 分钟 · ⌘S 立即保存",
+      statusLine: `有未保存的修改9 字自动保存每 2 分钟 · ${shortcutLabel} 立即保存`,
       saveDisabled: false,
       finish: "保存并完成",
       banner: false,
@@ -313,7 +319,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
     expect(result.autosave).toEqual({
       requests: [{ id: "edit-ui", document: "第一章", content: "作者改写的第一章。" }],
       file: "作者改写的第一章。",
-      label: "正文 · 第 1 版 · 约 9 字 · 编辑中",
+      label: "正文 · 第 2 版 · 约 9 字 · 编辑中",
       statusLine: expect.stringContaining("已保存"),
     });
     expect(result.shortcut).toEqual({
@@ -322,7 +328,7 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       // 没有未保存修改时：仍阻止默认行为，但不发请求
       idlePrevented: true,
       file: EDITED,
-      label: `正文 · 第 1 版 · 约 ${EDITED.length} 字 · 编辑中`,
+      label: `正文 · 第 3 版 · 约 ${EDITED.length} 字 · 编辑中`,
       noChangeNoRequest: true,
     });
     // 空白正文不保存
@@ -341,13 +347,13 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
       file: EDITED,
       finish: "保存并完成",
     });
-    expect(result.retried).toEqual({ alert: null, file: "保存失败也要留下的修改。", label: "正文 · 第 1 版 · 约 12 字 · 编辑中" });
+    expect(result.retried).toEqual({ alert: null, file: "保存失败也要留下的修改。", label: "正文 · 第 4 版 · 约 12 字 · 编辑中" });
     expect(result.finished).toEqual({
       editor: false,
       prose: "保存失败也要留下的修改。",
       regen: true,
       statusDisabled: false,
-      label: "正文 · 第 1 版 · 约 12 字",
+      label: "正文 · 第 4 版 · 约 12 字",
     });
     expect(result.left).toEqual({
       requests: 1,
@@ -368,12 +374,13 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
     // 失败一次 + 恢复后成功一次
     expect(result.finalRequests).toBe(2);
 
-    // 子进程已退出：直接核对库与文件的最终状态——正文 ID 与生成时间不变、字数更新
+    // 子进程已退出：直接核对库与文件的最终状态——当前正文为新修订版本，旧版文件保留可回溯
     const db = openDatabase(join(dir, "test.db"));
     try {
       const entry = buildNovelDetail(db, "edit-ui", join(dir, "output")).documents[0]!;
       expect(entry).toMatchObject({ content: FINAL, wordCount: FINAL.length, status: "draft" });
-      expect(readFileSync(join(dir, "output", "第一章.md"), "utf8")).toBe(FINAL);
+      expect(readFileSync(join(dir, "output", "第一章.md"), "utf8")).toBe("旧正文");
+      expect(readFileSync(buildNovelDetail(db, "edit-ui", join(dir, "output")).documents[0]!.filePath, "utf8")).toBe(FINAL);
       expect(readFileSync(join(dir, "output", "第二章.md"), "utf8")).toBe("第二章旧正文");
     } finally {
       db.close();
@@ -489,9 +496,9 @@ test("章卡评分展示：生成后显示评分，手动编辑保存后评分�
     expect(result.generated).toEqual({ label: "正文 · 第 1 版 · 约 7 字 · 文风评分 83 分", enabled: true });
     // 停用样本后不显示评分
     expect(result.disabledStyle).toEqual({ label: "正文 · 第 1 版 · 约 7 字" });
-    // 手动改写后评分被清空（库内 null）+ 章卡不再显示
+    // 手动改写后评分被清空（库内 null）+ 章卡不再显示；保存新建人工修订版本（第 2 版）
     expect(result.storedStyleScore).toBeNull();
-    expect(result.edited).toEqual({ label: "正文 · 第 1 版 · 约 10 字" });
+    expect(result.edited).toEqual({ label: "正文 · 第 2 版 · 约 10 字" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

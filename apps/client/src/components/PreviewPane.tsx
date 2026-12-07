@@ -3,6 +3,7 @@ import { BookOpen, CircleAlert, CircleCheck, CirclePause, LoaderCircle, Pencil }
 import type { ReactElement } from "react";
 import type {
   CharacterEntry,
+  DocumentSaved,
   DocumentStatus,
   ForeshadowEntry,
   LocationEntry,
@@ -50,8 +51,9 @@ interface PreviewPaneProps {
   /** 章节正文生成完成（run_finished）后刷新详情（章节点 id 稳定，选中保持） */
   onDocumentSaved?: () => void;
   onDocumentStatusChange?: (novelId: string, documentId: string, status: DocumentStatus) => Promise<void>;
-  /** 保存手动编辑后的正文（草稿 / 定稿）；不传则章卡不显示编辑入口 */
-  onSaveDocumentContent?: (novelId: string, documentId: string, content: string) => Promise<void>;
+  /** 保存手动编辑后的正文（草稿 / 定稿）；不传则章卡不显示编辑入口。
+   *  服务端可能新建人工修订版本——返回保存后的当前正文 ID 与修订号，供编辑器跟进 */
+  onSaveDocumentContent?: (novelId: string, documentId: string, content: string) => Promise<DocumentSaved | void>;
   /** 新建文风态（App 持有，镜像新建角色）：提交 / 取消 / 改选节点时退出 */
   creatingStyle?: boolean;
   onStyleCreatedSubmitted?: (entry: StyleReferenceEntry) => void;
