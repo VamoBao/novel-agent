@@ -246,8 +246,17 @@ async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewS
     }
     const updated = { ...run, paragraphs: updatedParagraphs, step: run.step + 1, ...(nextPath ? { workPath: nextPath } : {}) };
     queue.transaction(() => {
-      queue.saveIssue({ ...issue, attempts: issue.attempts + 1, status: "awaitingVerification",
-        history: [...issue.history, { round: run.round, proposal, reason, changes }] });
+      // unresolved 不是一次有效修复（没有补丁，验收也必然不通过）：不消耗业务尝试次数，
+      // 只把工作稿步号与记录往前推，交给有限的执行重试——否则连续三次「定位不到」会把
+      // 一条从未收到有效补丁的记录直接关闭。
+      const attempt = { round: run.round, proposal, reason, changes };
+      if (proposal === "unresolved") {
+        queue.saveIssue({ ...issue, status: "pending", reason,
+          history: [...issue.history, attempt] });
+      } else {
+        queue.saveIssue({ ...issue, attempts: issue.attempts + 1, status: "awaitingVerification",
+          history: [...issue.history, attempt] });
+      }
       queue.saveRun(updated);
     });
     if (nextPath && run.workPath && run.workPath !== nextPath) rmSync(run.workPath, { force: true });
@@ -374,6 +383,17 @@ function issueTouched(issue: StoredIssue, touched: TouchedEvidence): boolean {
     touched.paragraphIds.has(anchor.paragraphId)
     || touched.quotes.has(anchor.quote)
     || touched.changed.some(change => change.includes(anchor.quote)));
+}
+
+/** 该问题历史尾部连续「定位失败」的次数（跨轮累计，遇到任何有效提交即清零） */
+function trailingUnresolved(issue: StoredIssue | undefined): number {
+  if (!issue) return 0;
+  let count = 0;
+  for (let index = issue.history.length - 1; index >= 0; index -= 1) {
+    if (issue.history[index]!.proposal !== "unresolved") break;
+    count += 1;
+  }
+  return count;
 }
 
 async function verifyIssue(options: RevisionReviewOptions, queue: ChapterReviewStore, run: ReviewRun, issue: StoredIssue, text: string, references: ReviewReference[], recheck = false) {
@@ -516,14 +536,24 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
           });
           break;
         }
-        case "repair":
+        case "repair": {
           for (const issue of queue.issues(run.id)) {
             if (issue.status !== "pending" && issue.status !== "verificationFailed") continue;
             progress("revising", run, issue);
             await repairIssue(options, queue, run, issue, document);
+            const latest = queue.issues(run.id).find(item => item.id === issue.id);
+            const unresolved = trailingUnresolved(latest);
+            if (latest && latest.status === "pending" && unresolved >= run.limit) {
+              // 连续定位失败已到执行重试上限：标记为本次结算的失败项，由结算统一转人工并
+              // 绑定版本（不消耗业务尝试——该问题从未收到有效补丁）
+              queue.saveIssue({ ...latest, status: "verificationFailed",
+                reason: `连续 ${unresolved} 次无法定位可修改位置：${latest.history.at(-1)?.reason ?? ""}` });
+              options.notify?.(`⚠️ 有一项问题连续 ${unresolved} 次无法定位，将转人工处理`);
+            }
           }
           update({ stage: "verify" });
           break;
+        }
         case "verify": {
           const workPath = run.workPath;
           // 工作稿检查点被移走（磁盘清理、外部移动）时不再反复失败锁章：
@@ -556,11 +586,16 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
             await verifyIssue(options, queue, run, issue, settled, references, true);
           }
           const failed = queue.issues(run.id).filter(issue => issue.status === "verificationFailed");
-          const closed = failed.filter(issue => issue.attempts >= run.limit);
+          // 关闭条件：修满业务尝试次数，或定位失败已达执行重试上限（attempts 为 0 也不卡住）
+          const closed = failed.filter(issue =>
+            issue.attempts >= run.limit || trailingUnresolved(issue) >= run.limit);
+          // 仍有待修复项（本轮定位失败等未提交有效补丁的）时回到修复阶段，不提前进文风评分
+          const stillPending = queue.issues(run.id).some(issue => issue.status === "pending");
           signal?.throwIfAborted();
           if (!run.nextDocumentId) update({ nextDocumentId: generateUuidV7() });
           saveVersion(run.nextDocumentId!, document.id, settled, "reviewed", {
-            stage: failed.length > closed.length ? "repair" : "style", round: run.round + Number(failed.length > closed.length),
+            stage: failed.length > closed.length || stillPending ? "repair" : "style",
+            round: run.round + Number(failed.length > closed.length),
           }, closed);
           if (workPath) rmSync(workPath, { force: true });
           break;
