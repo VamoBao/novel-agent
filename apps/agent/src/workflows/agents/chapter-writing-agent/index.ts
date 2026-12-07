@@ -6,7 +6,7 @@ import type {
   Document,
   WritingPrefsOverride,
 } from "@novel/shared";
-import { resolveChapterLength, resolveStylePassScore } from "@novel/shared";
+import { resolveChapterLength } from "@novel/shared";
 import type { SessionCancellation } from "../../../agents/cancellation";
 import type { UiChannel } from "../../../ui/channel";
 import { getWritingModel } from "../../../providers/writing-model";
@@ -51,8 +51,6 @@ export interface WriteProgressEvent {
   round: number;
   totalRounds: number;
   phase: WriteProgressPhase;
-  /** 会话开始时解析的生效文风合格线，与审核判定同源 */
-  stylePassScore: number;
   report?: ReviewReport;
   note?: string;
 }
@@ -92,8 +90,8 @@ export interface WriteChapterOptions {
   onUsage?: (event: WriteChapterUsage) => void;
   /** 正文产物根目录；缺省 output（NOVEL_OUTPUT_DIR，协议模式下宿主传绝对路径），测试注入临时目录 */
   outputDir?: string;
-  /** 系统级写作偏好（章节篇幅 + 文风合格线的系统设置）；缺省读环境变量
-   *  NOVEL_CHAPTER_LENGTH_MIN/MAX + NOVEL_STYLE_PASS_SCORE（客户端 childEnv 注入），测试注入替身 */
+  /** 系统级写作偏好（章节篇幅的系统设置）；缺省读环境变量
+   *  NOVEL_CHAPTER_LENGTH_MIN/MAX（客户端 childEnv 注入），测试注入替身 */
   systemWritingPrefs?: WritingPrefsOverride;
   novelStore?: NovelStore;
   outlineStore?: OutlineStore;
@@ -172,11 +170,10 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     throw new Error(`小说不存在，无法生成正文：${novelId}`);
   }
 
-  // 写作偏好生效值：小说级（novels 行）> 系统级（环境变量，客户端设置注入）> 内置默认
-  //（篇幅 2000~3000 / 文风合格线 80）；篇幅 min/max 为整体覆盖，半设/乱序的级防御性跳过
+  // 篇幅生效值：小说级（novels 行）> 系统级（环境变量，客户端设置注入）> 内置默认 2000~3000；
+  // min/max 为整体覆盖，半设/乱序的级防御性跳过。文风自 2026-12-07 起不再设合格线，只评分记录
   const systemWritingPrefs = options.systemWritingPrefs ?? resolveSystemWritingPrefs();
   const chapterLength = resolveChapterLength(novel, systemWritingPrefs);
-  const stylePassScore = resolveStylePassScore(novel, systemWritingPrefs);
 
   const chapter = outlineStore.getOutlineNode(chapterNodeId);
   if (!chapter || chapter.novelId !== novelId) {
@@ -276,9 +273,6 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
   // 小说级偏好已生效时通报（确认覆盖确实生效；未设置时零通知，默认路径无噪音）
   if (novel.chapterLengthMin !== null && novel.chapterLengthMax !== null) {
     channel.notify(`📏 本小说篇幅偏好：约 ${chapterLength.min}~${chapterLength.max} 字（覆盖系统设置）`);
-  }
-  if (novel.stylePassScore !== null) {
-    channel.notify(`📏 本小说文风合格线：${stylePassScore} 分（覆盖系统设置）`);
   }
   if (characterContext.planCount > 0) {
     channel.notify(
@@ -381,11 +375,10 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     foreshadowLines: foreshadowContext.lines,
     characterLines: characterContext.lines,
     styleSamples: enabledStyles.map(({ styleReference: { name, content } }) => ({ name, content })),
-    stylePassScore,
   };
   let round = 1;
   const progress = (phase: WriteProgressPhase, report?: ReviewReport, note?: string) => onProgress?.({
-    chapterNodeId, round, totalRounds: MAX_REVIEW_ROUNDS, phase, stylePassScore,
+    chapterNodeId, round, totalRounds: MAX_REVIEW_ROUNDS, phase,
     ...(report ? { report } : {}), ...(note ? { note } : {}),
   });
   function recordUsage(phase: WriteChapterUsage["phase"], caller: LanguageModelV4, startedAt: number, usage?: LanguageModelUsage) {
@@ -540,11 +533,14 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
       { cause: error },
     );
   }
+  // 文风评分落库：仅当本次启用了参考文风且审校给出可核对的分数；未启用（skipped）或
+  // 依据不足（score=null）都记 null——章卡据 null 不展示
+  const styleScore = report.style.skipped ? null : report.style.score;
   try {
     // 重生成走覆盖替换（单事务删旧行插新行），首次生成走既有保存
     document = isRegen
-      ? documentStore.replaceChapterDocument(novelId, chapterNodeId, filePath, countWords(content))
-      : documentStore.saveChapterDocument(novelId, chapterNodeId, filePath, countWords(content));
+      ? documentStore.replaceChapterDocument(novelId, chapterNodeId, filePath, countWords(content), styleScore)
+      : documentStore.saveChapterDocument(novelId, chapterNodeId, filePath, countWords(content), styleScore);
   } catch (error) {
     removeDocumentArtifact(relativePath, outputDir);
     throw error;

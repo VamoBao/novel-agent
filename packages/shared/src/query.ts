@@ -11,7 +11,6 @@ import { novelCreationParamsSchema } from "./novel";
 import { workflowInstanceSummarySchema } from "./workflow-instance";
 import {
   chapterLengthBoundSchema,
-  stylePassScoreSchema,
 } from "./writing-prefs";
 
 /**
@@ -38,9 +37,6 @@ const novelWritingPrefsFields = {
     .default(null),
   chapterLengthMax: chapterLengthBoundSchema.nullable()
     .describe("章节篇幅上限（字），小说级覆盖；未设置为 null（回落系统设置）")
-    .default(null),
-  stylePassScore: stylePassScoreSchema.nullable()
-    .describe("文风相似度合格线（0-100），小说级覆盖；未设置为 null（回落系统设置）")
     .default(null),
 };
 
@@ -84,6 +80,9 @@ export const documentEntrySchema = z.object({
   filePath: z.string().min(1).describe("正文文件绝对路径（历史旧行可能存相对路径，查询时兼容解析）"),
   wordCount: z.number().int().min(0).describe("正文字数（不含空白字符）"),
   status: documentSchema.shape.status,
+  styleScore: documentSchema.shape.styleScore.describe(
+    "审校时的参考文风评分（0-100）；未配置文风、依据不足或正文被手动编辑后为 null（章卡不展示）",
+  ),
   updatedAt: z.string().describe("生成时间（ISO 8601）"),
   content: z
     .string()

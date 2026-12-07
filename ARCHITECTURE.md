@@ -15,7 +15,7 @@
 
 ### 正文联合审校与段落修订（2026-11-26）
 
-workflows 对每份完整稿件发起一次联合审校，用带段号和短引的报告限定修改范围。写作模型返回定点补丁，程序按原文偏移整批应用，再对合并稿复核整章。文风以宽松量表评分，保留会话生效合格线。协议 v4 传递整章审校进度、三项结果、候选回退和保存稿号。[模块架构](apps/agent/src/workflows/ARCHITECTURE.md#正文联合审校与段落修订) · [设计规格](docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md)
+workflows 对每份完整稿件发起一次联合审校，用带段号和短引的报告限定修改范围。写作模型返回定点补丁，程序按原文偏移整批应用，再对合并稿复核整章。文风以宽松量表评分，**只记录分数、不设合格线**（2026-12-07 起）：分数落 `documents.style_score`，只在章节页展示。协议 v4 传递整章审校进度、三项结果、候选回退和保存稿号。[模块架构](apps/agent/src/workflows/ARCHITECTURE.md#正文联合审校与段落修订) · [设计规格](docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md)
 
 ### macOS 原生窗口移动边界（2026-11-11）
 
@@ -86,8 +86,8 @@ apps/agent/src/
 │                         #   +大纲当前版本节点+章节正文 documents+伏笔 foreshadows+地点 locations
 │                         #   +参考文风 style_references 全量行按入库顺序）+ 管理
 │                         #   （rename / pin / unpin / favorite / unfavorite / delete
-│                         #   / set-writing-prefs——写作偏好小说级覆盖（篇幅 min/max + 文风合格线
-│                         #   三项全量替换，null=清空回落系统设置，schema 成对校验）
+│                         #   / set-writing-prefs——写作偏好小说级覆盖（篇幅 min/max
+│                         #   两项全量替换，null=清空回落系统设置，schema 成对校验）
 │                         #   / save-document-content <novelId> <documentId>——手动编辑正文
 │                         #   （正文经 stdin 读入，原地覆盖 + 更新字数，返回 { id, wordCount }）
 │                         #   / add-character / update-character——角色版本化编辑
@@ -125,7 +125,7 @@ apps/agent/src/
 │   │                     #   独立校审默认 OpenAI；非法 provider 抛可读错误），任一未配置回落
 │   │                     #   同一 Agent 模型实例
 │   └── writing-prefs.ts  # 系统级写作偏好读取 resolveSystemWritingPrefs——NOVEL_CHAPTER_LENGTH_MIN/MAX
-│                         #   + NOVEL_STYLE_PASS_SCORE 环境变量（客户端 childEnv 注入；协议宿主/CLI 可直设），
+│                         #   环境变量（客户端 childEnv 注入；协议宿主/CLI 可直设），
 │                         #   非整数/越界静默归 null（该级未覆盖），与小说级共同交 shared 解析纯函数取生效值
 ├── agents/
 │   ├── react.ts          # 通用 ReAct Agent 运行器：按 SDK step 保存原生消息；断点写失败/工具内中止即打断本次请求
@@ -304,7 +304,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 │                        #   StyleEditForm（参考文风编辑/新建共用：
 │                        #   名字 + 内容（软上限 20000 字符）+ 启用开关，编辑态附删除 confirm）/
 │                        #   WritingPrefsDialog（顶栏与书库页选中操作组的「写作偏好」弹窗：加载小说现值、
-│                        #   篇幅 min/max + 文风合格线三项编辑，留空=跟随系统设置，经
+│                        #   篇幅 min/max 两项编辑，留空=跟随系统设置，经
 │                        #   set-writing-prefs 直写库刷新详情）/ SettingsPage（设置页——独立整页：
 │                        #   左导航分类「模型设置 / 写作偏好 / 外观」（默认模型设置、会话内保持）
 │                        #   + 右内容区纵向铺开、右栏底部一次保存全部，返回按钮 / Esc 回浏览页；
@@ -394,7 +394,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 1. **前置校验**（全部抛可读错误，由协议入口转 fatal error）：小说存在 → 章节点存在、同小说且类型为 chapter → 章剧情概述非空（旧数据缺内容拒绝）→ 所属幕与部节点存在 → 世界观已确认（worldviews 表有记录）；已有正文不再拒绝——检测到既有 document 即走重新生成路径（isRegen 分流 notify 与保存路径，流程与首次生成完全一致）
 2. **上下文组装（全取自库）**：书名 / logline + 叙事视角（novels.narrative_pov，未采集零注入——随【小说】块注入并要求正文叙述全程保持该视角、人称与信息范围不得中途漂移）+ 世界观 JSON + 本章角色完整参考（全部已设定字段；人物属性与作者指导分开，基准叠加已结束迁移）+ 同大纲版本已确认的已结束完整迁移历史与本章变化计划（角色/字段/旧值→目标/起止章/诱因/过渡/序号/修订；未来、草案、取消不注入；计划区间结束不证明正文已兑现）+ 部名与部梗概 + 幕名与幕梗概及关键情节点 + 本章名与剧情概述 + 全书跨幕前后章衔接（上一章正文在 8000 字符预算内优先、缺失或超预算回退概述，下一章只取概述）+ **本章绑定伏笔（可选增强）**：`buildChapterForeshadowContext`（workflows/agents/chapter-writing-agent/foreshadow-context）——登场注入卡片、回收组按登场章全局章序升序注入卡片 + 登场章上下文（正文优先、8000 字符预算内整条注入，未生成/文件缺失/超预算降级概述）+ 多步回收既往回收章概述，【本章伏笔】块插【下一章】块后【参考文风】段前、写作要求条件附加编号顺延、生成前 notify「🔮 本章伏笔」统计与降级计数；无绑定伏笔零注入零通知 + **参考文风（可选增强）**：style_references 表按启用过滤（enabled=1），非空在 prompt 尾部【下一章】块之后插【参考文风】段（每条「（名字）\n内容」，长样本置尾不推远核心上下文且紧邻风格指令）、写作要求附模仿条（模仿叙事语言 / 句式节奏 / 描写风格，不抄袭具体情节与专有名词）、生成前 notify「🖋️ 本次参考文风：名单」；无启用文风零注入零通知（行为与无此功能逐字节一致）
-3. **审校与段落修订**：写作偏好按小说级 > 系统级 > 内置默认取生效值。写作模型生成初稿，校审模型每稿一次返回内容、自洽、文风三项。通过要求内容和自洽零硬错，文风跳过或达到合格线。未达标时写作模型最多两次提交结构化段落补丁，程序核对稿号、授权范围和原文后整批合并。有效候选稿做整章复核，可能引入硬错时回到修前稿。预算用尽或没有可执行的局部修法时保存最后已接纳的稿件，显示待复核。
+3. **审校与段落修订**：写作偏好按小说级 > 系统级 > 内置默认取生效值。写作模型生成初稿，校审模型每稿一次返回内容、自洽、文风三项。通过要求内容和自洽零硬错；文风只评分记录，不参与通过判定也不产生返修项（偏差建议仍展示给作者）。未达标时写作模型最多两次提交结构化段落补丁，程序核对稿号、授权范围和原文后整批合并。有效候选稿做整章复核，可能引入硬错时回到修前稿。预算用尽或没有可执行的局部修法时保存最后已接纳的稿件，显示待复核。
    `write-progress` 以 `reviewing` 表示审校活动，结束时附当轮完整报告。保存时附实际选中稿的报告，轮次按实际尝试显示。正文写至 `<输出目录>/<小说ID>/<部名>/<章名>.md`，章名冲突时加后缀。
 4. **元数据入库绑定**：首次生成走 `saveChapterDocument`、重新生成走 `replaceChapterDocument`（单事务删旧行插新行）插 documents 行（file_path 绝对路径 + 字数，内容不进库）+ 章节点回写 `document_id` 并置 `status=completed`；重生成在事务提交后清理旧正文文件（新旧路径相同——旧文件本就缺失——时跳过防误删新文件；幂等容忍缺失）；任一环节失败回滚删新文件，旧正文行与文件零影响；notify 保存路径与字数；run_finished 携带小说 ID 供客户端刷新详情（章节点 ID 稳定，选中与正文展示保持）；大纲重生成只降级归档章节点，documents 行与正文文件保留（旧正文与归档章的关联留存）
 
@@ -422,7 +422,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
   - `WRITING_MODEL_NAME` / `WRITING_MODEL_API_KEY` / `WRITING_MODEL_BASE_URL`：可选，写作模型（模型名 / Key / Base URL 三项需同时配置）——正文创作时使用，接口类型可与 Agent 会话模型不同；任一未配置回落 Agent 会话模型，正文生成开箱即用
   - `REVIEW_MODEL_PROVIDER`：可选，独立校审模型接口类型（同上三选）；留空按有效地址迁移（独立校审默认 `openai`），非法值在审校启用前抛可读错误（首段审校调用即报出，不静默换协议）
   - `REVIEW_MODEL_NAME` / `REVIEW_MODEL_API_KEY` / `REVIEW_MODEL_BASE_URL`：可选，校审模型（三项需同时配置）——章节正文联合审校专用，接口类型可与 Agent / 写作模型不同；任一未配置回落 Agent 会话模型（providers/review-model.ts，writeChapter 缺省经 getReviewModel() 取用）
-  - `NOVEL_CHAPTER_LENGTH_MIN` / `NOVEL_CHAPTER_LENGTH_MAX` / `NOVEL_STYLE_PASS_SCORE`：可选，写作偏好**系统级默认**（章节篇幅下限/上限字数 + 文风相似度合格线）——客户端设置页「写作偏好（默认）」维护并经 childEnv 注入（三级优先级同模型配置），协议宿主 / CLI 可直设；未配置时正文生成用内置默认（篇幅 2000~3000 字、合格线 80 分），单本小说的书库级覆盖优先级更高（见「写作偏好两级配置」节）
+  - `NOVEL_CHAPTER_LENGTH_MIN` / `NOVEL_CHAPTER_LENGTH_MAX`：可选，写作偏好**系统级默认**（章节篇幅下限/上限字数）——客户端设置页「写作偏好（默认）」维护并经 childEnv 注入（三级优先级同模型配置），协议宿主 / CLI 可直设；未配置时正文生成用内置默认（篇幅 2000~3000 字），单本小说的书库级覆盖优先级更高（见「写作偏好两级配置」节）。历史 `NOVEL_STYLE_PASS_SCORE` 已废弃：读取时忽略，不再注入
   - `NOVEL_DB_PATH`：可选，SQLite 路径，默认 `data/novel.db`
   - `NOVEL_OUTPUT_DIR`：可选，大纲输出目录，默认 `output`；协议模式下由宿主进程传绝对路径，`hello` 消息回显校验
 - SQLite：Bun 内置 `bun:sqlite`，各 store 共享默认连接（懒加载单例），`PRAGMA foreign_keys=ON` 按连接开启。**跨进程并发约定**（agent 会话写库 / 查询 CLI 子进程同时打开库）：所有连接统一 `PRAGMA busy_timeout=5000`（短锁冲突等待重试，而非默认 0 立即抛 database is locked）；`journal_mode` 与 `user_version` 的写入仅在真正需要时执行（幂等读检查 / 只在迁移分支内写）——版本匹配的纯浏览打开是零写操作，WAL 下读连接与写连接天然共存。十一张表主键均为应用层生成的 **UUIDv7**（时间有序，索引友好）：`novels`（小说信息，1 的根，`pinned` / `favorite` 为书库管理标记，置顶优先排序、收藏星标不影响排序；`chapter_length_min` / `chapter_length_max` / `style_pass_score` 为写作偏好**小说级覆盖**三可空列（19→20 增量迁移，NULL=未设置——正文生成按「小说级 > 系统设置 > 内置默认」解析生效值））；`characters` 与 characterSchema 对应（1:N，自增序 + `novel_id` 外键索引，`version` / `updated_at` 为历史元数据），创作流确认后入库 version=1 即**固定基准**——基准卡只增不改（`updateCharacter` 已退役、IPC/preload 删除、CLI 命令显式拒绝、客户端角色卡只读），人物变化一律经 `character_migrations` 表达；`character_versions` 为角色历史版本快照表（`character_id` / `novel_id` 外键 + 索引，`version` 记编辑前版本号、`character` 存整卡 JSON 文本）——运行期不再写入，仅供 18→19 升级导入与追溯；`character_migrations`（角色迁移，一行一个角色的一个字段变化：`migrate_field` 受控字段路径（历史读取覆盖全部叶子字段；新增、编辑与确认禁止姓名，应用层校验）、`old_value` 服务端派生只读、`new_value` 目标值（新增一律非空，清空可选字段经编辑 patch）、`start_chapter_id` / `end_chapter_id` 区间（结束章 NULL = 开放区间）、`trigger` / `transition_guidance` 创作计划文本（确认时必填）、`sequence` 同角色内原子分配不复用、`revision` 每次编辑或状态变更递增、`status` CHECK 草案/已确认/已取消（草案与取消项不参与角色状态解析）、`outline_version` 绑定的**全书大纲版本**（取章所在树根节点 version，非章节点自身 version；未绑定草案可空）、`group_id` 同次历史编辑的字段差异关联）；`character_migration_versions`（迁移修订快照，`migration_id` / `novel_id` 外键 + 索引，每次编辑或状态变更前整行 JSON 归档，与角色卡历史表区分）；`worldviews`（1:1，`novel_id` 唯一外键，upsert 覆盖更新，`taboos` 数组存 JSON 文本）；`outlines`（大纲树，`parent_id` 自引用外键 + `novel_id` 外键索引，`type` CHECK 部/幕/章——部/幕为大纲阶段两级，章为章节规划段在幕下批量创建；**内容随节点入库**：`summary` 为部/幕梗概与章剧情概述、`key_plot_points` 为幕级关键情节点（JSON 文本列，仅幕节点携带，schema refine 强约束），供写作期按幕内容生成章节、按章概述写正文；`character_ids` 为章级登场角色 ID 绑定（JSON 文本列，仅章节点携带，schema refine 强约束——章节规划确认、新增角色自动建卡之后由编排层名字→ID 解析回填，未绑定的旧章为 NULL=回退全库角色注入）；`status` CHECK 计划中/写作中/写作完成/已废弃，同节点多版本行并存 `version`+`is_current_version`，部分唯一表达式索引 `(novel_id, COALESCE(parent_id,''), sort) WHERE is_current_version=1` 保证同父级下当前版本 sort 唯一——根节点 parent 为 NULL，SQLite 唯一索引视 NULL 互异故 COALESCE 归一；大纲确认后经 `saveOutlineTree` 整树事务入库，重复保存被唯一索引拒绝；章节规划确认后经 `saveChapters` 幕下事务批量建章（父级须为幕且同小说，同一幕重复保存同样被唯一索引拒绝），各章登场角色绑定经 `setChapterCharacters` 单事务批量回填（置于新增角色自动建卡之后——绑定前名单中全部角色已入库、ID 必然存在）；当前版本切换由调用方先降级旧版再提升新版，`document_id` 为章节正文绑定回写列——documents 表已落地，由 `saveChapterDocument` 入库事务同指针写并置 status=completed，列上外键因 SQLite 不支持 ALTER 补加而由事务与 documents.chapter_id 外键共同保证一致性）；`documents`（章节正文元数据，一章一份：`chapter_id` 唯一外键挂 outlines 章节点、`file_path` 正文文件**绝对路径**——**内容存文件系统** `<输出目录>/<小说ID>/<部名>/<章名>.md`（顶层即创作 ID，sanitize 段清理，同名章冲突 -N 后缀；历史旧行可能存相对路径，读取层经 resolveArtifactPath 兼容解析、24→25 迁移已按 output 根存量绝对化）、`word_count` 不含空白字符字数（入库时计算）——`saveChapterDocument` 单事务「插元数据 + 回写章节点 document_id + status=completed」，重复保存被唯一索引拒绝；deleteNovel 级联时先于 outlines 删元数据行并逐文件清理；小说 rename 零文件联动（ID 文件夹与名字无关）；10→11 迁移把存量 content 内联按「小说名-ID」层级落文件）；`locations`（小说世界的地理位置，`parent_id` 自引用外键成层级（城市→大陆）+ `novel_id` 外键索引，`description` 一句话定位、坐标 `x`/`y` REAL、图层 `layer` 自由文本（天上/地面/地底等）、`population` 可空非负整数——x/y/layer/population 均可空（12→13 放宽：自动入库只产生「名字+定位」，地图向坐标留给未来地图功能编辑）——**创作流采集已接入**（大纲与章节规划确认后经 `location-intake.ts` 确定性入库），查询 CLI 已读（novelDetail.locations → 客户端结构树地点组））；`foreshadows`（伏笔，`novel_id` 外键索引：`surface_action` 表面行为 / `hidden_truth` 隐藏的真相必填，`attention_level` CHECK 1-10 读者注意度（1 易发现→10 难发现），`recovery_status` CHECK 枚举 unrecovered/partial/recovered 默认未回收，埋线方式 / 创作目的可选，`appear_chapter_id` 出现章节为可空裸列（chapter 节点写作期落地后补约束，先例 document_id），`act_node_id` 埋设幕节点与 `recover_act_node_id` 回收幕节点同为可空裸列（大纲阶段挂幕，章节规划按幕圈定回传「未绑登场章」与「待回收」伏笔并分别绑定登场/回收章；SQLite 不支持 ALTER 补外键，一致性由写入方保证，先例 outlines.document_id），`recover_chapter_ids` 回收章节 / `character_ids` 服务角色存 JSON 文本多值——完整 CRUD 支持回收状态流转，服务角色应用层校验同小说——**创作流采集与回收规划均已接入**（大纲确认挂幕与回收幕、章节规划绑定登场与回收章、编辑表单手动规划回收章），客户端浏览 UI 为后续需求）；`style_references`（参考文风，`novel_id` 外键索引：`name` 名字 / `content` 文本内容必填——**内容直接进库不落文件**（文风是喂给 LLM 的素材而非人类阅读产物、体量小而恒定、每次生成正文全量注入无懒加载空间，决策见 DECISIONS），`enabled` CHECK 0/1 启用开关默认启用——生成正文只注入启用条目——**客户端结构树「文风」组与 query CLI 三命令（add-style / update-style / delete-style）已接入**（不走创作流、无确认门，编辑表单直写库；小说改名零联动、删除随 deleteNovel 级联））。schema 变更用 `PRAGMA user_version` 版本号管理（当前 28）：**4→5 起 client 书库已投产，仅做保数据的 ALTER 增量迁移**（4→5 为 novels 增列 pinned / favorite；5→6 为 outlines 增列 summary / key_plot_points，旧行留 NULL 不回填；6→7 为纯新增 locations 表、7→8 为纯新增 foreshadows 表，均由 CREATE TABLE IF NOT EXISTS 幂等落地；8→9 为 characters 增列 version（ALTER，DEFAULT 1 旧行不回填）+ 新增 character_versions 快照表、9→10 为纯新增 documents 表（均由 CREATE TABLE IF NOT EXISTS 幂等落地）、10→11 为 documents 去 content 列改文件存储（存量行 content 先按层级落文件再 DROP 列，file_path 回填）；11→12 为 foreshadows 增列 act_node_id（守卫 `version >= 8 && version <= 11`——foreshadows 表自 v8 起已存在，8~11 的库都持无此列的旧表形态，CREATE TABLE IF NOT EXISTS 对其不生效，故守卫须覆盖整段而非仅 version === 11）；12→13 为 locations 表重建迁移——放宽 x/y/layer 可空 + 新增 description 列（SQLite 无法 ALTER 放宽 NOT NULL，按官方重建流程：FK 关闭 → 改名旧表 → 建新表 → 拷数据 → 删旧表 → FK 重开，自引用外键下拷贝顺序无关化；守卫 `version >= 7 && version <= 12`，表异常缺失时跳过重建由基线 DDL 直建新形态）；13→14 为 foreshadows 增列 recover_act_node_id（守卫 `version >= 8 && version <= 13`，表异常缺失时跳过由基线 DDL 直建，同 11→12 先例）；14→15 为纯新增 style_references 表（CREATE TABLE IF NOT EXISTS 幂等落地，无 ALTER，同 9→10 先例）；15→16 为 novels 增列 genre / audience / core_conflict（创作条件直接绑定小说，补列与版本号在 immediate 事务中原子提交、取得写锁后复查版本防并发重复迁移，段内显式写 16 供链式直升继续）；16→17 为 outlines 增列 character_ids（登场角色绑定，补列与版本同事务提交，表缺失或列已存在时只写版本标记）；17→18 为 characters 增列 updated_at（角色卡最近更新时间，补列后回填「最新编辑快照时间，从未编辑则取 created_at」——存量数据语义即末次变更时刻；段内显式写 18 供链式直升继续）；18→19 为固定角色基准与角色迁移——新增 character_migrations 与 character_migration_versions 两表（幂等建表），并在**同一 immediate 事务**内完成「version>1 的角色从 character_versions 第 1 版快照恢复基准写入主行（id / novel_id / created_at / version / updated_at 稳定）+ 沿『快照版本升序 + 当前卡』变化链逐字段比较，改动项各建一条 draft 迁移（同次编辑的多个字段共用 group_id，未改字段不建迁移；历史草案不猜测起始章 / 结束章 / 诱因 / 过渡过程）」；找不到或校验不过第一版时**抛错回滚**（绝不把当前卡冒充第一版），建表 / 恢复 / 导入与版本推进原子提交、导入前复查迁移表为空保证重复打开不重复导入；旧正文文件与章节不被改写；19→20 为 novels 增列写作偏好三列（chapter_length_min / chapter_length_max / style_pass_score——小说级覆盖，NULL=未设置即「跟随系统设置」语义、不回填；补列与版本同 immediate 事务原子提交、锁内复查防并发，表缺失或列已存在时只写版本标记，段内显式写 20 供链式直升继续）；20→21 为 novels 增列 narrative_pov（叙事视角创作条件，NULL=未采集——历史小说与大纲重生成按缺省省略；同款 immediate 事务补列 + 锁内复查 + 段内显式写 21）；21→22 为纯新增三张旧运行缓存表（v26 退役，仅保留迁移链）；22→23 为 foreshadows 增列 recover_act_node_ids JSON 数组与 edit_revision（旧单幕迁单元素数组）；23→24 为 novels 增列 theme（大纲主题——大纲 JSON 产物退役后随确认回填，NULL=未采集）；24→25 为 documents.file_path 存量绝对化（相对路径以 output 根 resolve 成绝对路径回填、已是绝对路径跳过，读取层对未迁移相对行保留兼容解析）；25→26 为建 `workflow_instances` 并删除三张旧运行表（旧运行记录全部舍弃、业务数据与正文文件完整保留）；26→27 为纯新增 `llm_token_usage` 用量账本（2026-11-30）；27→28 为放宽 `idx_workflow_instances_root_target`（谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；DROP 后按基线 DDL 重建，只放宽不收紧）；迁移分支按版本链式逐级补列——每段显式写各自目标版本号（非 SCHEMA_VERSION），否则链式直升时后续段会被短路——每段以来源版本守卫（`version === 4` / `version <= 5`），已是目标形态的段不重放，否则重复 ALTER 报 duplicate column），DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底。NovelState 保留内存接口，由持久化主步骤结果在恢复时重建；整本删除（书库管理）由 `deleteNovel` 单事务级联清各表（outlines / locations 自引用树单语句整删；character_migration_versions 先于 character_migrations、character_migrations 与 character_versions 先于 characters 删除——migration_id / character_id 外键约束；style_references 无文件联动直接随级联清理）并由查询入口逐文件清理正文产物与历史大纲 JSON 残留（`outlineFilePath`）
@@ -468,13 +468,23 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 ## 写作偏好两级配置（2026-10-14）
 
-章节篇幅与文风合格线按「小说级 > 系统级 > 内置默认」解析，正文生成（writeChapter）在组上下文前解析一次生效值：篇幅条直接进写作 prompt（`篇幅约 X~Y 字`），合格线用于 chapter-review 的评分提示和通过判定。各阶段进度事件携带同一 `stylePassScore`，经 headless → shared `write-progress` 协议 → PreviewPane → OutlineNodeCard → ChapterWritingProgress 传递，阶段警告与整改建议使用该会话阈值（含 0 分）；旧消息缺字段时使用内置默认 80。
+章节篇幅按「小说级 > 系统级 > 内置默认」解析，正文生成（writeChapter）在组上下文前解析一次生效值：篇幅条直接进写作 prompt（`篇幅约 X~Y 字`）。**文风自 2026-12-07 起不再有合格线**，只按宽松量表评分并把分数落库（见「文风评分只记录不设阈值」节）。
 
-- **小说级**：novels 表三可空列（chapter_length_min / chapter_length_max / style_pass_score，19→20 迁移、NULL=跟随系统设置），客户端书库管理弹层「写作偏好」经 WritingPrefsDialog → set-writing-prefs 直写库（全量替换、schema 成对校验）；小说级覆盖生效时生成前 notify 通报。
-- **系统级**：settings.json `writing` 组（normalizeSettings 逐字段校验、非法归 null），childEnv 经 resolveWritingEnv 三级优先级（设置 > .env > 继承环境变量）注入 NOVEL_CHAPTER_LENGTH_MIN/MAX + NOVEL_STYLE_PASS_SCORE；agent 侧 `providers/writing-prefs.ts` 读取（非法值静默归 null），协议宿主 / CLI 亦可直设。
-- **内置默认**：篇幅 2000~3000 字（沿用历史值）；文风合格线 80（用户指定，替代历史硬编码 90）。
-- 解析规则（shared `writing-prefs.ts` 纯函数）：篇幅 min/max 为**一个整体**覆盖——某级只有一半或 min > max 时该级整体视为未设置（不拼接两级端点）；文风合格线独立覆盖、逐层取第一个非空合法值。
+- **小说级**：novels 表两可空列（chapter_length_min / chapter_length_max，19→20 迁移、NULL=跟随系统设置；`style_pass_score` 在 28→29 迁移中物理删除），客户端书库管理弹层「写作偏好」经 WritingPrefsDialog → set-writing-prefs 直写库（全量替换、schema 成对校验）；小说级覆盖生效时生成前 notify 通报。
+- **系统级**：settings.json `writing` 组（normalizeSettings 逐字段校验、非法归 null），childEnv 经 resolveWritingEnv 三级优先级（设置 > .env > 继承环境变量）注入 NOVEL_CHAPTER_LENGTH_MIN/MAX；agent 侧 `providers/writing-prefs.ts` 读取（非法值静默归 null），协议宿主 / CLI 亦可直设。历史 `NOVEL_STYLE_PASS_SCORE` 已不再注入，agent 侧也忽略该变量。
+- **内置默认**：篇幅 2000~3000 字（沿用历史值）。
+- 解析规则（shared `writing-prefs.ts` 纯函数）：篇幅 min/max 为**一个整体**覆盖——某级只有一半或 min > max 时该级整体视为未设置（不拼接两级端点）。
 - 客户端刷新：保存偏好始终刷新书库，仅目标为当前选中小说时重载详情；详情刷新完成或失败时复查最新选中 ID，切换后丢弃迟到响应。WritingPrefsDialog 加载失败显示原始错误与取消按钮，仅加载成功后显示保存入口。
+
+## 文风评分只记录不设阈值（2026-12-07）
+
+用户决定删掉「文风合格线」这一设置项：文风相似度不是可判定的硬标准，把它当通过/返修门槛会迫使模型为凑分改写本来合适的段落。改为**只评分、只展示**。
+
+- **审校侧**（`workflows/agents/chapter-writing-agent/chapter-review.ts`）：prompt 不再给合格线，只要求「依据量表独立给参考文风打分（仅记录，不作为是否通过或返修的判据）」；`passed` 只看内容约束与章内自洽；`repairs` 过滤掉全部 `kind === "style"` 项，文风偏差不触发定点修订，但 `style.issues` 里的偏差建议仍在过程卡展示。
+- **落库**：`writeChapter` 保存正文时把 `report.style.skipped ? null : report.style.score` 作为 `styleScore` 传给 `saveChapterDocument / replaceChapterDocument`，写进 `documents.style_score`（0~100 或 NULL）。NULL 的三种来源——未配置参考文风（skipped）、审校依据不足（score 为 null）、正文被手动改写（`updateDocumentContent` 显式置 NULL，旧分数不再代表当前内容）。
+- **展示**：只在章节页章卡正文行——`OutlineNodeCard` 同时满足「`styleScore !== null`」与「本小说有启用的参考文风样本」（`PreviewPane` 传 `styleEnabled`）才渲染 ` · 文风评分 N 分`；进度卡把文风阶段改为「有分数即完成、依据不足标待复核」，文案 `${score} 分（仅供参考）`。
+- **协议与迁移**：`write-progress` 去掉 `stylePassScore` 字段（PROTOCOL_VERSION 仍为 6，历史消息中的该字段被忽略）；schema 28→29 删除 `novels.style_pass_score` 并在 `documents` 增列 `style_score`。
+- **客户端原地更新**：`App.handleDocumentContentSave` 在保存成功后必须同时把详情的 `styleScore` 置 null——详情不回全量，否则章卡会继续显示旧分数（真实 Electron 隔离验证发现的缺陷，`App.interaction.test.tsx` 有回归）。
 
 ## 分层运行实例与恢复（2026-11-26）
 

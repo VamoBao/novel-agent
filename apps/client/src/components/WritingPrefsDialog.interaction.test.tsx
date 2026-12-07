@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 /**
  * WritingPrefsDialog 交互冒烟（happy-dom + 真实 React，独立子进程隔离模块缓存——
- * 与 SettingsPage.interaction 同款 harness）：打开加载小说现值 → 编辑三项 →
+ * 与 SettingsPage.interaction 同款 harness）：打开加载小说现值 → 编辑两项 →
  * 保存提交载荷正确；半设篇幅被表单校验拦截零提交。
  */
 test("写作偏好弹窗：加载现值、编辑保存载荷正确、半设篇幅拦截", async () => {
@@ -21,7 +21,7 @@ test("写作偏好弹窗：加载现值、编辑保存载荷正确、半设篇�
           id: 'n-1', name: '灵脉拾遗', pinned: false, favorite: false,
           createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
           genre: null, audience: null, coreConflict: null,
-          chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85,
+          chapterLengthMin: 3000, chapterLengthMax: 4500,
         },
         worldview: null, characters: [], migrations: [], migrationVersions: [],
         outlineNodes: [], documents: [], foreshadows: [], locations: [], styleReferences: [],
@@ -42,7 +42,7 @@ test("写作偏好弹窗：加载现值、编辑保存载荷正确、半设篇�
       }));
     });
     const inputs = dom.document.querySelectorAll('.dialog input');
-    const loaded = { count: inputs.length, min: inputs[0].value, max: inputs[1].value, score: inputs[2].value };
+    const loaded = { count: inputs.length, min: inputs[0].value, max: inputs[1].value };
     const set = (input, value) => {
       Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value').set.call(input, value);
       input.dispatchEvent(new dom.Event('input', { bubbles: true }));
@@ -54,11 +54,10 @@ test("写作偏好弹窗：加载现值、编辑保存载荷正确、半设篇�
     });
     const errorText = dom.document.querySelector('.form-error')?.textContent ?? '';
     const submittedBeforeFix = submitted.length;
-    // 补齐三项后保存（保存成功后按钮停在保存中态，由父级 onSaved 卸载收尾——对齐 App 行为）
+    // 补齐两项后保存（保存成功后按钮停在保存中态，由父级 onSaved 卸载收尾——对齐 App 行为）
     await act(async () => {
       set(inputs[0], ' 2500 ');
       set(inputs[1], '4000');
-      set(inputs[2], '95');
     });
     await act(async () => { dom.document.querySelector('button.primary').click(); });
     await act(async () => root.unmount());
@@ -80,13 +79,14 @@ test("写作偏好弹窗：加载现值、编辑保存载荷正确、半设篇�
   expect(stderr).toBe("");
   expect(exit).toBe(0);
   const result = JSON.parse(stdout);
-  expect(result.loaded).toEqual({ count: 3, min: "3000", max: "4500", score: "85" });
+  // 2026-12-07 起文风不再设合格线：弹窗只有篇幅下限 / 上限两个输入
+  expect(result.loaded).toEqual({ count: 2, min: "3000", max: "4500" });
   expect(result.saved).toBe(true);
   expect(result.submittedBeforeFix).toBe(0);
   expect(result.submitted).toEqual([
     {
       novelId: "n-1",
-      prefs: { chapterLengthMin: 2500, chapterLengthMax: 4000, stylePassScore: 95 },
+      prefs: { chapterLengthMin: 2500, chapterLengthMax: 4000 },
     },
   ]);
   expect(result.errorText).toContain("同时");

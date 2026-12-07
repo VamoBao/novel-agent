@@ -262,13 +262,15 @@ export function App() {
     }
   };
 
-  /** 正文手动编辑保存成功：原地更新字数与内容（正文 ID 不变，编辑器不重挂载、选中保持） */
+  /** 正文手动编辑保存成功：原地更新字数与内容（正文 ID 不变，编辑器不重挂载、选中保持）。
+   *  文风评分一并清空——保存链路已把 style_score 置 NULL（正文被改写，审校时的分数不再
+   *  代表当前内容），详情不回全量故须在此同步，否则章卡会继续显示旧分数。 */
   const handleDocumentContentSave = async (novelId: string, documentId: string, content: string): Promise<void> => {
     const saved = await window.agent.saveDocumentContent(novelId, documentId, content);
     setDetail((current) => current?.novel.id === novelId ? {
       ...current,
       documents: current.documents.map((entry) => entry.id === documentId
-        ? { ...entry, wordCount: saved.wordCount, content }
+        ? { ...entry, wordCount: saved.wordCount, styleScore: null, content }
         : entry),
     } : current);
   };

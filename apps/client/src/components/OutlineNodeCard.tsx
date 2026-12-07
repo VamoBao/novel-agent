@@ -59,6 +59,10 @@ interface OutlineNodeCardProps {
   onPlanChapters?: () => void;
   /** 本章已生成的正文（详情 documents 按 chapterId 匹配）；无则显示生成入口 */
   document?: DocumentEntry;
+  /** 本小说是否有启用的参考文风样本：与正文评分同时非空才展示评分（评分本身即
+   *  「本次生成启用了文风」的落库结果，此处再校一次现状可避免用户停用全部文风后
+   *  仍看到旧分数而误以为当前仍按文风审校） */
+  styleEnabled?: boolean;
   onChangeDocumentStatus?: ((status: DocumentStatus) => Promise<void>) | undefined;
   /** 保存手动编辑后的正文（草稿 / 定稿）；不传则不显示编辑入口 */
   onSaveDocumentContent?: ((content: string) => Promise<void>) | undefined;
@@ -105,6 +109,7 @@ export function OutlineNodeCard({
   hasChapters = false,
   onPlanChapters,
   document,
+  styleEnabled = false,
   onChangeDocumentStatus,
   onSaveDocumentContent,
   castNames,
@@ -179,7 +184,11 @@ export function OutlineNodeCard({
       {node.type === "chapter" && document ? (
         <section className="viewcard">
           <div className="chapter-document-header">
-            <p className="card-label">正文 · 约 {document.wordCount} 字{editing ? " · 编辑中" : ""}</p>
+            <p className="card-label">
+              正文 · 约 {document.wordCount} 字
+              {document.styleScore !== null && styleEnabled ? ` · 文风评分 ${document.styleScore} 分` : ""}
+              {editing ? " · 编辑中" : ""}
+            </p>
             <div className="chapter-document-tools">
               {showEditEntry ? (
                 <button

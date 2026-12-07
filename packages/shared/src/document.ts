@@ -22,6 +22,16 @@ export const documentSchema = z.object({
     .describe("正文文件绝对路径，历史记录也可能使用相对路径"),
   wordCount: z.number().int().min(0).describe("正文字数（不含空白字符，入库时计算）"),
   status: documentStatusSchema.default("draft").describe("作者标记的正文状态"),
+  styleScore: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .nullable()
+    .default(null)
+    .describe(
+      "审校时的参考文风评分（0-100）；未配置文风、依据不足或正文被手动编辑后为 null（不展示）",
+    ),
   createdAt: z.string().describe("生成时间（ISO 8601）"),
   updatedAt: z.string().describe("最近更新时间（ISO 8601）"),
 });

@@ -112,9 +112,12 @@ mock.module("ai", () => ({
     const consistency = (nextReviewObject("consistency").issues ?? []).map(issue => reviewIssue(issue, paragraphs, "consistency"));
     const sampleQuote = prompt.match(/【参考文风样本】\n\n样本 1（[^\n]+）\n([^\n]+)/)?.[1];
     const styleStage = nextReviewObject("style");
-    const scores = styleStage.score === 82 ? [90, 80, 80] : [90, 90, 90];
+    // 脚本 score=null 表示「各维依据不足」（三维全 null → 平均分 null）；82 → 90/80/80（均分 83）
+    const scores: (number | null)[] = styleStage.score === null ? [null, null, null]
+      : styleStage.score === 82 ? [90, 80, 80] : [90, 90, 90];
     const dimensions = scores.map(score => ({ score, rationale: styleStage.rationale,
-      evidence: { paragraph: 1, quote: paragraphs[0]!.text.slice(0, 10) }, sample: 1, sampleQuote }));
+      evidence: score === null ? null : { paragraph: 1, quote: paragraphs[0]!.text.slice(0, 10) },
+      sample: score === null ? null : 1, sampleQuote: score === null ? null : sampleQuote }));
     const style = sampleQuote ? {
       language: dimensions[0], rhythm: dimensions[1], description: dimensions[2],
       issues: (styleStage.suggestions ?? []).map(suggestion => reviewIssue({
@@ -165,7 +168,6 @@ const WRITING_ENV_KEYS = [
   "WRITING_MODEL_BASE_URL",
   "NOVEL_CHAPTER_LENGTH_MIN",
   "NOVEL_CHAPTER_LENGTH_MAX",
-  "NOVEL_STYLE_PASS_SCORE",
 ] as const;
 let savedEnv: Record<string, string | undefined> = {};
 
@@ -434,26 +436,20 @@ describe("writeChapter", () => {
     expect(channel.notifies.some((line) => line.includes("本章角色变化计划"))).toBe(false);
   });
 
-  test("写作偏好小说级覆盖：篇幅进 prompt、合格线进校验与通过判定、通报覆盖生效", async () => {
+  test("写作偏好小说级覆盖：篇幅进 prompt 与通报，文风评分只记录不触发返修", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);
-    // 小说级：篇幅 3000~4500 + 合格线 85；系统级（注入）：1500~2500 + 60
+    // 小说级：篇幅 3000~4500；系统级（注入）：1500~2500
     ctx.novelStore.updateWritingPrefs(NOVEL_ID, {
       chapterLengthMin: 3000,
       chapterLengthMax: 4500,
-      stylePassScore: 85,
     });
     ctx.styleReferenceStore.addStyleReference(NOVEL_ID, { name: "样本", content: "文风文本。" });
     generateTextCalls = [];
     generateObjectCalls = [];
-    generateTextQueue = [PROSE, "　　按 85 分合格线修订后的第二版正文。"];
-    // 文风首轮 83（高于系统 60、低于小说级 85 → 不通过），修订轮 90（达标）
-    reviewScript = {
-      style: [
-        { score: 82, rationale: "句式偏短促", suggestions: ["增加环境描写"] },
-        { score: 90, rationale: "贴合样本", suggestions: [] },
-      ],
-    };
+    patchCalls = [];
+    // 文风三维 90/80/80 → 平均 83 分：低于历史上任何合格线档位，但不再影响通过判定
+    reviewScript = { style: { score: 82, rationale: "句式偏短促", suggestions: ["增加环境描写"] } };
 
     const channel = new FakeChannel([]);
     const events: WriteProgressEvent[] = [];
@@ -462,7 +458,7 @@ describe("writeChapter", () => {
       novelId: NOVEL_ID,
       model: DUMMY_MODEL,
       onProgress: (event) => events.push(event),
-      systemWritingPrefs: { chapterLengthMin: 1500, chapterLengthMax: 2500, stylePassScore: 60 },
+      systemWritingPrefs: { chapterLengthMin: 1500, chapterLengthMax: 2500 },
       ...ctx,
     });
 
@@ -470,30 +466,52 @@ describe("writeChapter", () => {
     const prompt = writingMessage(0);
     expect(prompt).toContain("篇幅约 3000~4500 字");
     expect(prompt).not.toContain("1500~2500");
-    // 合格线：文风校验 prompt 使用小说级 85；83 分判不通过 → 进入第 2 轮修订
+    // 文风：prompt 只要求打分记录，不含合格线表述
     const stylePrompt = generateObjectCalls.find((call) => call.prompt.includes("文风比对评审"))!.prompt;
-    expect(stylePrompt).toContain("85 分及以上为合格");
+    expect(stylePrompt).toContain("仅记录");
+    expect(stylePrompt).not.toContain("分及以上为合格");
+    // 83 分也一次通过：不进入第 2 轮修订
     expect(generateTextCalls).toHaveLength(1);
-    expect(patchCalls).toHaveLength(1);
+    expect(patchCalls).toHaveLength(0);
+    // 进度事件不再携带阈值；覆盖通报只有篇幅一条
     expect(events.length).toBeGreaterThan(0);
-    expect(events.every((event) => event.stylePassScore === 85)).toBeTrue();
-    // 低于 85 分时，修订输入包含可执行建议
-    const revisionPrompt = patchCalls[0]!;
-    expect(revisionPrompt).toContain("增加环境描写");
-    // 覆盖生效通报（篇幅与合格线各一条）
+    expect(events.every((event) => !("stylePassScore" in event))).toBeTrue();
     expect(channel.notifies.some((n) => n.includes("📏 本小说篇幅偏好：约 3000~4500 字（覆盖系统设置）"))).toBeTrue();
-    expect(channel.notifies.some((n) => n.includes("📏 本小说文风合格线：85 分（覆盖系统设置）"))).toBeTrue();
-    expect(channel.notifies.some((n) => n.includes("♻️ 第 2 轮：按审校报告修订问题段落（内容 0 处、文风 83 分、自洽 0 处）"))).toBeTrue();
+    expect(channel.notifies.some((n) => n.includes("文风合格线"))).toBeFalse();
+    // 评分落库：83 分写入 documents.style_score，供章卡展示
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!.styleScore).toBe(83);
+  });
+
+  test("文风评分落库：未启用参考文风或依据不足记 null", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextCalls = [];
+    generateObjectCalls = [];
+
+    // 未启用参考文风 → style.skipped → 记 null
+    await writeChapter({
+      channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL,
+      systemWritingPrefs: { chapterLengthMin: 1200, chapterLengthMax: 1800 }, ...ctx,
+    });
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!.styleScore).toBeNull();
+
+    // 启用文风但三维依据不足（score=null）→ 记 null
+    ctx.styleReferenceStore.addStyleReference(NOVEL_ID, { name: "样本", content: "文风文本。" });
+    reviewScript = { style: { score: null, rationale: "无法比较", suggestions: [] } };
+    await writeChapter({
+      channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL,
+      systemWritingPrefs: { chapterLengthMin: 1200, chapterLengthMax: 1800 }, ...ctx,
+    });
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)!.styleScore).toBeNull();
   });
 
   test("写作偏好系统级回落：小说未设置时用系统值，无覆盖通报；小说级半设篇幅防御性忽略", async () => {
     const ctx = await setupDb();
     cleanupAll.push(ctx.cleanup);
-    // 小说级只设了阈值（篇幅未设）→ 篇幅走系统级，阈值走小说级
+    // 小说级篇幅未设 → 篇幅走系统级
     ctx.novelStore.updateWritingPrefs(NOVEL_ID, {
       chapterLengthMin: null,
       chapterLengthMax: null,
-      stylePassScore: 90,
     });
     ctx.styleReferenceStore.addStyleReference(NOVEL_ID, { name: "样本", content: "文风文本。" });
     generateTextCalls = [];
@@ -505,18 +523,14 @@ describe("writeChapter", () => {
       channel,
       novelId: NOVEL_ID,
       model: DUMMY_MODEL,
-      systemWritingPrefs: { chapterLengthMin: 1200, chapterLengthMax: 1800, stylePassScore: 60 },
+      systemWritingPrefs: { chapterLengthMin: 1200, chapterLengthMax: 1800 },
       ...ctx,
     });
 
     const prompt = writingMessage(0);
     expect(prompt).toContain("篇幅约 1200~1800 字");
-    // 阈值 90 生效：默认脚本 95 分照常通过；文风 prompt 带 90
-    const stylePrompt = generateObjectCalls.find((call) => call.prompt.includes("文风比对评审"))!.prompt;
-    expect(stylePrompt).toContain("90 分及以上为合格");
-    // 篇幅未设小说级 → 只有阈值覆盖通报，无篇幅通报
+    // 篇幅未设小说级 → 无覆盖通报（文风已无阈值可通报）
     expect(channel.notifies.some((n) => n.includes("本小说篇幅偏好"))).toBeFalse();
-    expect(channel.notifies.some((n) => n.includes("📏 本小说文风合格线：90 分（覆盖系统设置）"))).toBeTrue();
 
     // 库内半设篇幅（绕过 store 校验的手改形态）：该级篇幅整体忽略，回落系统级
     ctx.db
@@ -527,7 +541,7 @@ describe("writeChapter", () => {
       channel: new FakeChannel([]),
       novelId: NOVEL_ID,
       model: DUMMY_MODEL,
-      systemWritingPrefs: { chapterLengthMin: 1200, chapterLengthMax: 1800, stylePassScore: 60 },
+      systemWritingPrefs: { chapterLengthMin: 1200, chapterLengthMax: 1800 },
       ...ctx,
     });
     expect(writingMessage(0)).toContain("篇幅约 1200~1800 字");
@@ -1053,7 +1067,7 @@ describe("writeChapter", () => {
 
     // 一次联合审校提交三个分项
     expect(events.map(event => event.phase)).toEqual(["drafting", "reviewing", "reviewing", "saving"]);
-    expect(events.every(event => event.chapterNodeId === ctx.chapterNodeId && event.totalRounds === 3 && event.stylePassScore === 80)).toBeTrue();
+    expect(events.every(event => event.chapterNodeId === ctx.chapterNodeId && event.totalRounds === 3)).toBeTrue();
     expect(events[1]!.report).toBeUndefined();
     expect(events[2]!.report).toMatchObject({ round: 1, content: { issues: [] }, consistency: { issues: [] }, style: { skipped: false } });
     expect(events[3]!.report).toMatchObject({ passed: true, round: 1 });

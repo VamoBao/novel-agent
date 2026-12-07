@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, CircleCheck, CirclePause, Clock3, Feather, LoaderCircle, Minus, PenLine, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
-import { DEFAULT_STYLE_PASS_SCORE, type ReviewReport, type ReviewStageResult, type WriteProgressPhase } from "@novel/shared";
+import type { ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
 import { isWriting, type ChapterWriteSession } from "./write-session";
 import "./chapter-writing.css";
 
@@ -87,7 +87,6 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
   const currentIndex = steps.findIndex(step => step.phase === currentPhase);
   const elapsed = session ? Math.max(0, Math.floor(((session.endedAt ?? now) - session.startedAt) / 1000)) : 0;
   const duration = elapsed < 60 ? `${elapsed} 秒` : `${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒`;
-  const threshold = progress?.stylePassScore ?? DEFAULT_STYLE_PASS_SCORE;
   const results = [...(progress?.stageResults ?? [])];
   // 当前轮完整报告同样是实际结果，兼容未收到逐项结果的旧消息。
   if (progress?.report && (progress.report.round === progress.round || progress.phase === "saving")) {
@@ -98,7 +97,8 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
   }
   const stageState = (phase: WriteProgressPhase, index: number): string => {
     const stage = results.find((item) => item.phase === phase);
-    if (stage?.phase === "review-style") return stage.result.skipped ? "skipped" : (stage.result.score === null || stage.result.score < threshold) ? "warning" : "done";
+    // 文风只记录评分：无依据（null）标为 warning 提示复核，有分数即 done——不再与合格线比较
+    if (stage?.phase === "review-style") return stage.result.skipped ? "skipped" : stage.result.score === null ? "warning" : "done";
     if (stage) return stage.result.issues.length > 0 ? "warning" : "done";
     if (phase === "reviewing" && results.length) return progress?.report?.passed ? "done" : "warning";
     if (status === "completed") return phase === "drafting" || phase === "saving" ? "done" : "pending";
@@ -140,14 +140,14 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
         {STEPS.slice(1, 4).map((step, index) => {
           const stage = results.find((item) => item.phase === step.phase);
           const state = joint && !stage ? "pending" : stageState(step.phase, index + 1);
-          const failed = state === "warning";
           const skipped = state === "skipped";
           const title = step.label + (skipped ? "（已跳过）" : "");
           return <details key={step.phase} className="writing-review" data-stage={step.phase} data-state={state}>
-            <summary><ShieldCheck size={16} aria-hidden /><span><strong>{title}</strong><span>{stage?.phase === "review-style" ? stage.result.skipped ? "未启用参考文风" : stage.result.score === null ? "依据不足 · 待复核" : `${stage.result.score} 分 · 合格线 ${threshold} 分`
+            <summary><ShieldCheck size={16} aria-hidden /><span><strong>{title}</strong><span>{stage?.phase === "review-style" ? stage.result.skipped ? "未启用参考文风" : stage.result.score === null ? "依据不足 · 待复核" : `${stage.result.score} 分（仅供参考）`
               : stage ? stage.result.issues.length ? `${stage.result.issues.length} 处待调整` : "未发现问题" : state === "failed" ? "检查已中断" : state === "current" ? "正在检查" : "等待检查"}</span></span><ChevronDown size={14} aria-hidden /></summary>
             <div className="writing-review-body">
-              {stage?.phase === "review-style" ? <StyleDetails style={stage.result} showSuggestions={failed} />
+              {/* 偏差建议始终展示：文风只记录不触发返修，但仍要让作者看到可改进项 */}
+              {stage?.phase === "review-style" ? <StyleDetails style={stage.result} showSuggestions={!skipped} />
                 : stage ? stage.result.issues.length ? <Issues issues={stage.result.issues} /> : <p>本项校验已完成，未发现需要调整的问题。</p> : <p>{state === "failed" ? "本项检查已中断，重新尝试后会重新生成并校验。" : "本项结果将在校验结束后显示。"}</p>}
             </div>
           </details>;
@@ -164,7 +164,7 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
           </div>
         </details>)}
       </div> : null}
-    </details> : <div className="writing-launch"><p>依据本章概述展开正文，经内容、文风与自洽校验后保存。未达标时会自动修订。</p>
+    </details> : <div className="writing-launch"><p>依据本章概述展开正文，经内容与自洽校验后保存；参考文风只评分记录，不影响是否通过。内容或自洽未通过时会自动修订。</p>
       <div><span><ShieldCheck size={14} aria-hidden />生成 · 三项审校 · 保存</span><button className="primary" disabled={disabled} onClick={onStart}><PenLine size={15} aria-hidden />{disabled ? disabledReason ?? "其他章节正在生成…" : "生成本章正文"}</button></div>
     </div>}
   </section>;

@@ -160,15 +160,14 @@ describe("protocol schemas", () => {
     expect(agentMessageSchema.safeParse({ type: "write-progress", chapterNodeId: "ch1", round: 0, totalRounds: 3, phase: "drafting" }).success).toBe(false);
   });
 
-  test("write-progress 保留生效文风阈值，兼容旧消息并拒绝非法阈值", () => {
+  test("write-progress 不再携带文风阈值：历史消息中的该字段被忽略", () => {
     const base = { type: "write-progress", chapterNodeId: "ch1", round: 1, totalRounds: 3, phase: "review-style" };
-    for (const stylePassScore of [0, 80, 95, 100]) {
-      expect(agentMessageSchema.parse({ ...base, stylePassScore })).toMatchObject({ stylePassScore });
-    }
     expect(agentMessageSchema.safeParse(base).success).toBe(true);
-    for (const stylePassScore of [-1, 101, 80.5]) {
-      expect(agentMessageSchema.safeParse({ ...base, stylePassScore }).success).toBe(false);
-    }
+    const parsed = agentMessageSchema.parse({ ...base, stylePassScore: 80 });
+    expect(parsed).toMatchObject(base);
+    expect("stylePassScore" in parsed).toBe(false);
+    // 历史载荷里的非法阈值同样不影响解析（该字段已不参与校验）
+    expect(agentMessageSchema.safeParse({ ...base, stylePassScore: 101 }).success).toBe(true);
   });
 
   test("主流程恢复标识保留，缺少运行 ID 的消息被拒绝", () => {

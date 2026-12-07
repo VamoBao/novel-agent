@@ -17,10 +17,10 @@ test("正文过程卡即时准备、保留跨轮报告、保存成功后留存�
     const status=()=>box.querySelector('.writing-process')?.getAttribute('data-status');
     const emit=async data=>act(async()=>message(data));
     await render('a');await click('生成本章正文');const preparing=status();
-    const base={type:'write-progress',chapterNodeId:'a',round:1,totalRounds:3,stylePassScore:95};
+    const base={type:'write-progress',chapterNodeId:'a',round:1,totalRounds:3};
     await emit({...base,phase:'review-style',stageResult:{phase:'review-content',result:{issues:[]}}});
     await emit({...base,phase:'review-consistency',stageResult:{phase:'review-style',result:{skipped:false,score:92,rationale:'节奏偏快',suggestions:['补充环境描写']}}});
-    const threshold=box.querySelector('.writing-process')?.textContent ?? '';
+    const styleStage=box.querySelector('.writing-process')?.textContent ?? '';
     const report={round:1,passed:false,content:{issues:[]},style:{skipped:false,score:92,rationale:'节奏偏快',suggestions:['补充环境描写']},consistency:{issues:[]}};
     await emit({...base,round:2,phase:'revising',report});
     const revision=box.querySelector('.writing-process')?.textContent ?? '';
@@ -31,14 +31,15 @@ test("正文过程卡即时准备、保留跨轮报告、保存成功后留存�
     await emit({...base,round:2,phase:'saving',report:passed});const saving=status();const beforeSaved=saved;
     await emit({type:'run_finished',novelId:'n'});const completed=status();const compact=!box.querySelector('.writing-process-details').open;const completeText=box.querySelector('.writing-process')?.textContent ?? '';
     await act(async()=>exit(0));const afterExit=status();
-    const result={preparing,threshold,revision,isolated,otherDisabled,retained,saving,beforeSaved,completed,compact,completeText,afterExit,saved,starts};
+    const result={preparing,styleStage,revision,isolated,otherDisabled,retained,saving,beforeSaved,completed,compact,completeText,afterExit,saved,starts};
     await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
   `;
   const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("../..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
   const [out,err,code]=await Promise.all([new Response(proc.stdout).text(),new Response(proc.stderr).text(),proc.exited]);
   expect(err).toBe("");expect(code).toBe(0);const r=JSON.parse(out);
   expect(r.preparing).toBe("preparing");
-  expect(r.threshold).toContain("95");expect(r.threshold).toContain("补充环境描写");
+  // 文风只记录分数（92 分仅供参考，不再与阈值比较），偏差建议仍展示给作者
+  expect(r.styleStage).toContain("92 分（仅供参考）");expect(r.styleStage).toContain("补充环境描写");
   expect(r.revision).toContain("第 1 轮");expect(r.revision).toContain("第 2");
   expect(r.isolated).toBe(true);expect(r.otherDisabled).toBe(true);expect(r.retained).toBe(true);
   expect(r.saving).toBe("running");expect(r.beforeSaved).toBe(0);

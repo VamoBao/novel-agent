@@ -18,7 +18,7 @@ test("生成进度使用协议中的会话阈值，并在后续消息中保留",
     };
     const detail = novelDetailSchema.parse({
       novel: { id: 'n1', name: '小说', pinned: false, favorite: false,
-        createdAt: '', updatedAt: '', stylePassScore: 80 },
+        createdAt: '', updatedAt: '' },
       worldview: null, characters: [], migrations: [], migrationVersions: [],
       documents: [], foreshadows: [], locations: [], styleReferences: [],
       outlineNodes: [{ id: 'ch1', parentId: 'act1', type: 'chapter', name: '第一章',
@@ -34,7 +34,7 @@ test("生成进度使用协议中的会话阈值，并在后续消息中保留",
       .find(button => button.textContent.includes('生成本章正文')).click());
     const base = { type: 'write-progress', chapterNodeId: 'ch1', round: 1, totalRounds: 3 };
     await act(async () => onMessage(agentMessageSchema.parse({
-      ...base, phase: 'review-style', stylePassScore: 95,
+      ...base, phase: 'review-style',
       stageResult: { phase: 'review-style', result: {
         skipped: false, score: 92, rationale: '节奏不符', suggestions: ['调整叙述节奏'],
       } },

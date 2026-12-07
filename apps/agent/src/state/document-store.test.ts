@@ -328,6 +328,23 @@ describe("DocumentStore.updateDocumentContent（手动编辑保存）", () => {
     f.close();
   });
 
+  test("保存成功：审校评分一并清空（正文已被改写，旧分数不再代表当前内容）", async () => {
+    const f = await editableFixture();
+    // 先造一份带评分的正文（模拟生成时启用参考文风、审校给出 83 分）
+    f.store().replaceChapterDocument(NOVEL_ID, f.chapterNodeId, f.filePath, f.document.wordCount, 83);
+    const scored = f.store().getDocumentByChapter(f.chapterNodeId)!;
+    expect(scored.styleScore).toBe(83);
+
+    const edited = "手动改写后的正文。";
+    f.store().updateDocumentContent(NOVEL_ID, scored.id, edited, f.outputDir);
+    // 库内评分置 NULL（章卡据 null 不展示），字数随新正文更新
+    expect(f.store().getDocumentByChapter(f.chapterNodeId)).toMatchObject({
+      styleScore: null,
+      wordCount: countWords(edited),
+    });
+    f.close();
+  });
+
   test("校验拒绝：已发布 / 不存在 / 异小说 / 纯空白 / 文件缺失——均零写入", async () => {
     const f = await editableFixture();
     const expectUntouched = () => {

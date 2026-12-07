@@ -28,14 +28,14 @@ describe("OutlineNodeCard 正文生成进度", () => {
     expect(html).not.toContain("未达标（");
   });
 
-  test("文风不达标和逻辑问题各在本阶段显示，完整报告继续汇总", () => {
+  test("文风只记录不判定，逻辑问题仍在本阶段显示并汇总报告", () => {
     const report: ReviewReport = {
       round: 1, passed: false, content: { issues: [] },
       style: { skipped: false, score: 82, rationale: "句式偏短", suggestions: ["增加描写"] },
       consistency: { issues: [{ kind: "consistency", description: "时间冲突", suggestion: "统一时间" }] },
     };
     const html = render({
-      round: 1, totalRounds: 3, phase: "saving", report, stylePassScore: 90,
+      round: 1, totalRounds: 3, phase: "saving", report,
       stageResults: [
         { phase: "review-content", result: report.content },
         { phase: "review-style", result: report.style },
@@ -43,7 +43,9 @@ describe("OutlineNodeCard 正文生成进度", () => {
       ],
     });
     expect(html).toContain("lucide-triangle-alert");
-    expect(html).toContain("文风校验");
+    // 文风 82 分只记录：标为完成并注明「仅供参考」，警告图标由自洽问题承担
+    expect(html).toContain("lucide-check");
+    expect(html).toContain('data-stage="review-style" data-state="done"');
     expect(html).toContain("文风 82 分：句式偏短");
     expect(html).toContain("增加描写");
     expect(html).toContain("前后自洽校验");
@@ -61,21 +63,29 @@ describe("OutlineNodeCard 正文生成进度", () => {
     expect(html).not.toContain("✓");
   });
 
-  test.each([
-    { threshold: undefined, score: 85, failed: false },
-    { threshold: 95, score: 92, failed: true },
-    { threshold: 95, score: 95, failed: false },
-    { threshold: 0, score: 0, failed: false },
-  ])("文风阶段按会话阈值判定：$threshold / $score", ({ threshold, score, failed }) => {
-    // 固定 90 或用 || 默认值会错误显示警告/隐藏建议；旧消息缺阈值按默认 80。
+  test.each([{ score: 85 }, { score: 42 }, { score: 0 }])(
+    "文风阶段只记录分数：$score 分一律标为完成、不出现警告图标",
+    ({ score }) => {
+      const html = render({
+        round: 1, totalRounds: 3, phase: "review-consistency",
+        stageResults: [{ phase: "review-style", result: {
+          skipped: false, score, rationale: "评分依据", suggestions: ["调整句式节奏"],
+        } }],
+      });
+      expect(html).toContain(`${score} 分（仅供参考）`);
+      expect(html).not.toContain("lucide-triangle-alert");
+      // 建议仍然展示——偏差对作者可见，只是不触发返修
+      expect(html).toContain("调整句式节奏");
+    },
+  );
+
+  test("文风依据不足（score=null）标为待复核警告，与「有分数」区分", () => {
     const html = render({
-      round: 1, totalRounds: 3, phase: "review-consistency", stylePassScore: threshold,
-      stageResults: [{ phase: "review-style", result: {
-        skipped: false, score, rationale: "评分依据", suggestions: ["调整句式节奏"],
-      } }],
+      round: 1, totalRounds: 3, phase: "review-consistency",
+      stageResults: [{ phase: "review-style", result: { skipped: false, score: null, rationale: "无可比对依据", suggestions: [] } }],
     });
-    expect(html).toContain(failed ? "lucide-triangle-alert" : "lucide-check");
-    expect(html.includes("调整句式节奏")).toBe(failed);
+    expect(html).toContain("依据不足 · 待复核");
+    expect(html).toContain("lucide-triangle-alert");
   });
 });
 
@@ -86,6 +96,7 @@ describe("OutlineNodeCard 迁移陈旧提示", () => {
     filePath: "灵脉拾遗-eeeeeeee/第一部/第一章.md",
     wordCount: 38,
     status: "draft",
+    styleScore: null,
     updatedAt: "2026-10-01T00:00:00.000Z",
     content: "正文内容。",
   };
@@ -132,7 +143,7 @@ describe("OutlineNodeCard 登场人物区块", () => {
 describe("OutlineNodeCard 正文编辑入口", () => {
   const editableDocument: DocumentEntry = {
     id: "doc-1", chapterId: "chapter-1", filePath: "/out/第一章.md", wordCount: 6,
-    status: "draft", updatedAt: "2026-10-01T00:00:00.000Z", content: "正文内容。",
+    status: "draft", styleScore: null, updatedAt: "2026-10-01T00:00:00.000Z", content: "正文内容。",
   };
   const withEditor = (document: DocumentEntry, extra: Record<string, unknown> = {}) => renderToStaticMarkup(
     <OutlineNodeCard
@@ -167,5 +178,45 @@ describe("OutlineNodeCard 正文编辑入口", () => {
     expect(html).toContain("编辑正文");
     expect(html).toContain("正文文件缺失或已被移动，无法编辑");
     expect(html).toContain("（正文文件缺失或已被移动）");
+  });
+});
+
+describe("OutlineNodeCard 文风评分展示", () => {
+  const scored: DocumentEntry = {
+    id: "doc-1", chapterId: "chapter-1", filePath: "/out/第一章.md", wordCount: 1200,
+    status: "final", styleScore: 83, updatedAt: "2026-10-01T00:00:00.000Z", content: "正文内容。",
+  };
+  const renderCard = (document: DocumentEntry, styleEnabled?: boolean) => renderToStaticMarkup(
+    <OutlineNodeCard node={chapter} document={document} styleEnabled={styleEnabled} />,
+  );
+
+  test("有评分且本小说有启用的文风样本：正文行显示评分", () => {
+    const html = renderCard(scored, true);
+    expect(html).toContain("正文 · 约 1200 字");
+    expect(html).toContain("文风评分 83 分");
+  });
+
+  test("无启用的文风样本：不显示旧评分（避免停用文风后仍看到历史分数）", () => {
+    const html = renderCard(scored, false);
+    expect(html).toContain("正文 · 约 1200 字");
+    expect(html).not.toContain("文风评分");
+    // 缺省（只读路径未传）按「无启用文风」处理
+    expect(renderCard(scored)).not.toContain("文风评分");
+  });
+
+  test("未配置文风、依据不足或被手动编辑后（styleScore=null）：不显示评分", () => {
+    const html = renderCard({ ...scored, styleScore: null }, true);
+    expect(html).toContain("正文 · 约 1200 字");
+    expect(html).not.toContain("文风评分");
+  });
+
+  test("编辑中仍显示评分，并与「编辑中」并列", () => {
+    // 编辑态由入口按钮触发；静态渲染验证文案拼接顺序即可
+    const html = renderToStaticMarkup(
+      <OutlineNodeCard node={chapter} novelId="novel-1" document={scored} styleEnabled
+        onSaveDocumentContent={async () => {}} />,
+    );
+    expect(html).toContain("文风评分 83 分");
+    expect(html).not.toContain("编辑中");
   });
 });

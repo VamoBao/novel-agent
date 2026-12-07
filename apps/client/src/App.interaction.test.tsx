@@ -22,11 +22,18 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
     let saved = false;
     let finishRefresh;
     const infoEdits = [];
+    // DOC_SCORE：带评分正文场景（章卡评分展示 / 手动编辑后清空）只在该场景种数据
+    const DOC_SCORE = process.env.DOC_SCORE;
     const detail = id => ({
       novel: { ...novels.find(n => n.id === id), genre: null, narrativePov: null, audience: null,
-        coreConflict: null, chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
-      worldview: null, characters: [], migrations: [], migrationVersions: [], outlineNodes: [],
-      documents: [], foreshadows: [], styleReferences: [],
+        coreConflict: null, chapterLengthMin: null, chapterLengthMax: null },
+      worldview: null, characters: [], migrations: [], migrationVersions: [], foreshadows: [],
+      outlineNodes: DOC_SCORE ? [{ id: 'ch-' + id, parentId: null, type: 'chapter', name: '第一章',
+        sort: 1, summary: '剧情', keyPlotPoints: null, characterIds: null }] : [],
+      documents: DOC_SCORE ? [{ id: 'doc-' + id, chapterId: 'ch-' + id, filePath: '/tmp/第一章.md',
+        wordCount: 7, status: 'draft', styleScore: Number(DOC_SCORE),
+        updatedAt: '2026-10-01T00:00:00.000Z', content: '生成时的正文。' }] : [],
+      styleReferences: DOC_SCORE ? [{ id: 'sr-1', name: '样本', content: '文风文本。', enabled: true }] : [],
       locations: [{ id: 'loc-' + id, name: '地点' + id + (saved && id === 'A' ? '更新' : ''),
         description: '定位' }],
     });
@@ -42,6 +49,12 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
         return detail(id);
       },
       setWritingPrefs: async id => { saved = true; return novels.find(n => n.id === id); },
+      // 手动编辑保存：只回字数（详情不回全量，App 需自行清空评分）
+      saveDocumentContent: async (novelId, documentId, content) => ({
+        // 探针是模板字符串：须写 \\s，否则送进探针的正则退化成 /s/（只删字母 s）
+        id: documentId, wordCount: content.replace(/\\s/g, '').length,
+      }),
+      getSettings: async () => ({ settings: { autosaveIntervalMinutes: 2, theme: 'system' } }),
       setNovelCreationParams: async (id, patch) => {
         infoEdits.push({ id, patch });
         return novels.find(n => n.id === id);
@@ -246,4 +259,32 @@ test("启动恢复上次选中的小说；记录已失效时不选中并清空�
   expect(stale.active).toBe("选择小说");
   expect(stale.actions).toBe(0);
   expect(stale.lastNovelWrites).toEqual([null]);
+});
+
+test("正文手动编辑保存后原地清空文风评分：章卡不再显示旧分数", async () => {
+  const result = await probe(
+    `
+    await select('A');
+    const chapter = () => container.querySelector('.tree-node[title="第一章"]');
+    const labelText = () => container.querySelector('.preview .card-label:nth-of-type(2)')?.textContent
+      ?? [...container.querySelectorAll('.preview .card-label')].map(n => n.textContent).find(t => t.startsWith('正文'));
+    await act(async () => chapter().click());
+    const before = { label: labelText(), edit: !!([...container.querySelectorAll('.preview button')]
+      .find(b => b.textContent.trim() === '编辑正文')) };
+    await act(async () => [...container.querySelectorAll('.preview button')]
+      .find(b => b.textContent.trim() === '编辑正文').click());
+    await act(async () => {
+      const input = container.querySelector('.chapter-document-editor textarea');
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, '作者手动改写的正文。');
+      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    });
+    await act(async () => container.querySelector('.chapter-editor-actions .primary').click());
+    const result = { before, after: labelText(), scoreGone: !labelText().includes('文风评分') };
+  `,
+    { DOC_SCORE: "83" },
+  );
+  expect(result.before).toEqual({ label: "正文 · 约 7 字 · 文风评分 83 分", edit: true });
+  // 保存链路把 style_score 置 NULL，App 原地更新时同步清空 → 章卡只剩字数
+  expect(result.after).toBe("正文 · 约 10 字");
+  expect(result.scoreGone).toBe(true);
 });

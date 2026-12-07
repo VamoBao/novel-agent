@@ -20,7 +20,6 @@ export interface ChapterReviewContext {
   foreshadowLines: string[];
   characterLines: string[];
   styleSamples: StyleSample[];
-  stylePassScore: number;
 }
 
 const evidenceSchema = z.object({
@@ -141,7 +140,7 @@ export async function reviewChapter(
         providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
       }] },
       { role: "user", content: [
-        `本次文风 ${input.stylePassScore} 分及以上为合格。依据量表独立打分，低于合格线时至少给一项偏差及证据。`,
+        "依据量表独立给参考文风打分（仅记录，不作为是否通过或返修的判据）。",
         "【待审正文（当前稿）】",
         JSON.stringify(draft.paragraphs.map(({ id, text }) => ({ paragraph: id, text }))),
         ...(pending ? ["【复核清单及修改前文本】", JSON.stringify({
@@ -190,20 +189,18 @@ export async function reviewChapter(
   if (remainingChecks.size > 0) throw new Error("正文复核遗漏了上一稿的验收条件");
 
   const style = scoreStyle(input, draft, object.style);
-  const stylePassed = style.skipped || (style.score !== null && style.score >= input.stylePassScore);
-  if (!style.skipped && style.score !== null && !stylePassed && !style.issues?.length) {
-    throw new Error("未达标的文风评分缺少有依据的改进项");
-  }
+  // 文风只评分不判定：通过条件仅看内容约束与章内自洽，风格偏差不触发返修
   const report: ReviewReport = {
     round: draft.version,
-    passed: object.content.length === 0 && object.consistency.length === 0 && stylePassed,
+    passed: object.content.length === 0 && object.consistency.length === 0,
     content: { issues: object.content.map(issue => ({ kind: issue.kind, ...displayIssue(issue) })) },
     consistency: { issues: object.consistency.map(issue => ({ kind: issue.kind, ...displayIssue(issue) })) },
     style,
   };
   return {
     report,
-    repairs: repairs.filter(issue => issue.kind !== "style" || (!style.skipped && style.score !== null && !stylePassed)),
+    // 文风问题不参与定点修订（只记录评分），补丁只处理内容与自洽问题
+    repairs: repairs.filter(issue => issue.kind !== "style"),
     regression: pending !== undefined && [...object.content, ...object.consistency].some(
       issue => issue.origin !== "existing",
     ),

@@ -393,7 +393,7 @@ describe("query CLI 管理命令（rename / pin / favorite / delete）", () => {
 });
 
 describe("query CLI 写作偏好（set-writing-prefs + 详情契约）", () => {
-  test("设置与清空全量替换，详情携带三字段，非法 JSON 与半设拒绝且零写入", async () => {
+  test("设置与清空全量替换，详情携带两字段，非法 JSON 与半设拒绝且零写入", async () => {
     const { db } = await newFixture();
     try {
       const id = "aaaaaaaa-0000-7000-8000-000000000021";
@@ -401,33 +401,33 @@ describe("query CLI 写作偏好（set-writing-prefs + 详情契约）", () => {
       expect(buildNovelDetail(db, id).novel).toMatchObject({
         chapterLengthMin: null,
         chapterLengthMax: null,
-        stylePassScore: null,
       });
-      setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 }));
+      setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: 3000, chapterLengthMax: 4500 }));
       expect(buildNovelDetail(db, id).novel).toMatchObject({
         chapterLengthMin: 3000,
         chapterLengthMax: 4500,
-        stylePassScore: 85,
       });
-      // 只改阈值：全量替换语义（未携带的篇幅被清空）
-      setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: 95 }));
+      // 全量替换语义：改宽范围后旧值不残留
+      setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: 2500, chapterLengthMax: 5000 }));
       expect(buildNovelDetail(db, id).novel).toMatchObject({
-        chapterLengthMin: null,
-        chapterLengthMax: null,
-        stylePassScore: 95,
+        chapterLengthMin: 2500,
+        chapterLengthMax: 5000,
       });
       // 非法载荷：JSON 损坏 / 半设 / 越界——抛可读错误且库中值不变
       expect(() => setWritingPrefs(db, id, "{ 不是 JSON")).toThrow("解析失败");
       expect(() =>
-        setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: 3000, chapterLengthMax: null, stylePassScore: null })),
+        setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: 3000, chapterLengthMax: null })),
       ).toThrow("同时");
       expect(() =>
-        setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: 101 })),
+        setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: null, chapterLengthMax: 999999 })),
       ).toThrow();
-      expect(buildNovelDetail(db, id).novel).toMatchObject({ stylePassScore: 95, chapterLengthMin: null });
+      expect(buildNovelDetail(db, id).novel).toMatchObject({ chapterLengthMin: 2500, chapterLengthMax: 5000 });
+      // 历史载荷残留的文风阈值被忽略，不报错也不落库
+      setWritingPrefs(db, id, JSON.stringify({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: 88 }));
+      expect(buildNovelDetail(db, id).novel).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null });
       // 不存在的小说抛可读错误
       expect(() =>
-        setWritingPrefs(db, "ffffffff-0000-7000-8000-0000000000ff", JSON.stringify({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null })),
+        setWritingPrefs(db, "ffffffff-0000-7000-8000-0000000000ff", JSON.stringify({ chapterLengthMin: null, chapterLengthMax: null })),
       ).toThrow("不存在");
     } finally {
       db.close();
@@ -446,16 +446,15 @@ describe("query CLI 写作偏好（set-writing-prefs + 详情契约）", () => {
         stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, NOVEL_DB_PATH: dbPath },
       });
-    const listed = JSON.parse(run({ chapterLengthMin: 2500, chapterLengthMax: 4000, stylePassScore: 75 }));
+    const listed = JSON.parse(run({ chapterLengthMin: 2500, chapterLengthMax: 4000 }));
     expect(listed).toMatchObject({ id, name: "CLI 往返" });
     // 非法载荷非零退出（stderr 可读错误）
-    expect(() => run({ chapterLengthMin: 4000, chapterLengthMax: 2500, stylePassScore: null })).toThrow();
+    expect(() => run({ chapterLengthMin: 4000, chapterLengthMax: 2500 })).toThrow();
     const reopened = openDatabase(dbPath);
     try {
       expect(buildNovelDetail(reopened, id).novel).toMatchObject({
         chapterLengthMin: 2500,
         chapterLengthMax: 4000,
-        stylePassScore: 75,
       });
     } finally {
       reopened.close();

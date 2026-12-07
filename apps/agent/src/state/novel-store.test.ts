@@ -30,34 +30,32 @@ describe("小说创作条件持久化", () => {
       const { id } = store.createNovel({ name: "偏好之书" });
       novelId = id;
       // 新建即未设置（null = 跟随系统设置）
-      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null });
+      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null });
       // 全量设置
-      store.updateWritingPrefs(id, { chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 });
-      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 });
-      // 只设阈值（篇幅整体留空）合法；随后全清空
-      store.updateWritingPrefs(id, { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: 95 });
-      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: 95 });
-      store.updateWritingPrefs(id, { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null });
-      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null });
-      // 成对校验：只设一半 / min>max 拒绝且不落库
-      expect(() => store.updateWritingPrefs(id, { chapterLengthMin: 3000, chapterLengthMax: null, stylePassScore: null })).toThrow("同时");
-      expect(() => store.updateWritingPrefs(id, { chapterLengthMin: 5000, chapterLengthMax: 4000, stylePassScore: null })).toThrow("不能大于");
-      expect(() => store.updateWritingPrefs(id, { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: 101 })).toThrow();
-      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null });
+      store.updateWritingPrefs(id, { chapterLengthMin: 3000, chapterLengthMax: 4500 });
+      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: 3000, chapterLengthMax: 4500 });
+      // 成对校验：只设一半 / min>max / 越界拒绝且不落库
+      expect(() => store.updateWritingPrefs(id, { chapterLengthMin: 3000, chapterLengthMax: null })).toThrow("同时");
+      expect(() => store.updateWritingPrefs(id, { chapterLengthMin: 5000, chapterLengthMax: 4000 })).toThrow("不能大于");
+      expect(() => store.updateWritingPrefs(id, { chapterLengthMin: 50, chapterLengthMax: 4000 })).toThrow();
+      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: 3000, chapterLengthMax: 4500 });
+      // 全清空
+      store.updateWritingPrefs(id, { chapterLengthMin: null, chapterLengthMax: null });
+      expect(store.getNovel(id)).toMatchObject({ chapterLengthMin: null, chapterLengthMax: null });
       // 创作条件更新不触碰偏好，偏好更新不触碰创作条件
       store.updateNovel(id, { genre: "仙侠" });
       expect(store.getNovel(id)).toMatchObject({ genre: "仙侠", chapterLengthMin: null });
-      store.updateWritingPrefs(id, { chapterLengthMin: 2000, chapterLengthMax: 4000, stylePassScore: 70 });
+      store.updateWritingPrefs(id, { chapterLengthMin: 2000, chapterLengthMax: 4000 });
       expect(store.getNovel(id)).toMatchObject({ genre: "仙侠", chapterLengthMin: 2000 });
       // 不存在的小说拒绝
-      expect(() => store.updateWritingPrefs("ffffffff-0000-7000-8000-0000000000ff", { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null })).toThrow("不存在");
+      expect(() => store.updateWritingPrefs("ffffffff-0000-7000-8000-0000000000ff", { chapterLengthMin: null, chapterLengthMax: null })).toThrow("不存在");
     } finally {
       store.close();
     }
     // 重开往返
     store = NovelStore.open(path);
     try {
-      expect(store.getNovel(novelId!)).toMatchObject({ chapterLengthMin: 2000, chapterLengthMax: 4000, stylePassScore: 70 });
+      expect(store.getNovel(novelId!)).toMatchObject({ chapterLengthMin: 2000, chapterLengthMax: 4000 });
     } finally {
       store.close();
     }
@@ -411,7 +409,7 @@ describe("书库管理（pinned / favorite / 级联删除 / v4 迁移）", () =>
     ).toEqual({ updated_at: "2026-01-01T00:00:00Z" });
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
     await rm(dir, { recursive: true, force: true });
   });

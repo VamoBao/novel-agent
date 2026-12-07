@@ -142,7 +142,6 @@ async function runSession(
               round: event.round,
               totalRounds: event.totalRounds,
               phase: event.phase,
-              stylePassScore: event.stylePassScore,
               ...(event.note ? { note: event.note } : {}),
               ...(event.report ? { report: event.report } : {}),
             }),

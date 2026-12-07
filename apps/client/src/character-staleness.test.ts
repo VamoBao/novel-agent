@@ -64,6 +64,7 @@ function makeDocument(chapterId: string, updatedAt: string): DocumentEntry {
     filePath: `灵脉拾遗-eeeeeeee/第一部/${chapterId}.md`,
     wordCount: 38,
     status: "draft",
+    styleScore: null,
     updatedAt,
     content: "正文内容。",
   };
@@ -109,7 +110,6 @@ function makeDetail(
       coreConflict: null,
       chapterLengthMin: null,
       chapterLengthMax: null,
-      stylePassScore: null,
     },
     worldview: null,
     characters: [makeCharacter("c-1", "林恒"), makeCharacter("c-2", "萧无咎")],

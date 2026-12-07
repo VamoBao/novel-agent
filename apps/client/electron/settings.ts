@@ -8,7 +8,6 @@ import {
   resolveAgentModelProvider,
   resolveReviewModelProvider,
   resolveWritingModelProvider,
-  stylePassScoreSchema,
   type ModelProvider,
 } from "@novel/shared";
 
@@ -19,9 +18,9 @@ import {
  * main 侧 applyTheme 设 nativeTheme.themeSource）、Agent 会话模型（Key + 模型名 +
  * Base URL + **接口类型 provider**：openai / deepseek / claude）、写作模型与
  * 校审模型（同四字段，模型名 / Key / Base URL 三项需同时配置，留空回落
- * Agent 模型）与**写作偏好系统级默认**（章节篇幅 min/max + 文风合格线，
- * null=未设置回落内置默认 2000~3000 / 80；单本小说可在书库右键「写作偏好」
- * 单独覆盖，优先级更高）。校审模型用于章节正文三段审校，三项未配齐时
+ * Agent 模型）与**写作偏好系统级默认**（章节篇幅 min/max，null=未设置回落
+ * 内置默认 2000~3000；单本小说可在书库右键「写作偏好」单独覆盖，优先级更高；
+ * 2026-12-07 起文风不再设合格线）。校审模型用于章节正文三段审校，三项未配齐时
  * 整体回落 Agent 模型。另有**正文编辑自动保存间隔**（autosaveIntervalMinutes，
  * 分钟整数 1~60、默认 2）——纯客户端行为，由编辑器定时器读取，不注入子进程。
  *
@@ -32,8 +31,8 @@ import {
  *
  * 优先级（resolveModelEnv / resolveWritingEnv）：设置文件 > 根目录 `.env` >
  * 继承的环境变量；模型解析结果仍以 `AGENT_MODEL_*` / `WRITING_MODEL_*` /
- * `REVIEW_MODEL_*` 注入子进程（childEnv），写作偏好以 `NOVEL_CHAPTER_LENGTH_MIN/MAX` /
- * `NOVEL_STYLE_PASS_SCORE` 注入，providers 层（apps/agent）统一读取。
+ * `REVIEW_MODEL_*` 注入子进程（childEnv），写作偏好以 `NOVEL_CHAPTER_LENGTH_MIN/MAX`
+ * 注入，providers 层（apps/agent）统一读取。
  *
  * 本模块刻意不 import electron（app.getPath 由调用方传入），保持可在
  * bun:test 下直接导入测试。
@@ -47,7 +46,6 @@ export type ThemeSetting = (typeof THEMES)[number];
 export interface WritingPrefsSettings {
   chapterLengthMin: number | null;
   chapterLengthMax: number | null;
-  stylePassScore: number | null;
 }
 
 /** 模型连接配置（Agent 与写作模型同形态）：provider 空串 = 历史配置未设置（agent 侧按有效地址迁移） */
@@ -82,7 +80,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   agentModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
   writingModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
   reviewModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
-  writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+  writing: { chapterLengthMin: null, chapterLengthMax: null },
   outputDir: "",
   autosaveIntervalMinutes: DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
 };
@@ -126,18 +124,18 @@ function normalizeTheme(value: unknown): ThemeSetting {
 /** 写作偏好单字段还原：整数且在边界内保留，其余（缺省 / 非数字 / 越界）归 null（未设置） */
 function normalizeWritingValue(
   value: unknown,
-  bounds: typeof chapterLengthBoundSchema | typeof stylePassScoreSchema,
+  bounds: typeof chapterLengthBoundSchema,
 ): number | null {
   return typeof value === "number" && bounds.safeParse(value).success ? value : null;
 }
 
-/** 写作偏好组还原：逐字段独立校验（篇幅成对与否交给解析层的防御性规则） */
+/** 写作偏好组还原：逐字段独立校验（篇幅成对与否交给解析层的防御性规则）
+ *  历史 settings.json 残留的 stylePassScore 直接丢弃（文风不再设合格线） */
 function normalizeWritingGroup(raw: unknown): WritingPrefsSettings {
   const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
     chapterLengthMin: normalizeWritingValue(source.chapterLengthMin, chapterLengthBoundSchema),
     chapterLengthMax: normalizeWritingValue(source.chapterLengthMax, chapterLengthBoundSchema),
-    stylePassScore: normalizeWritingValue(source.stylePassScore, stylePassScoreSchema),
   };
 }
 
@@ -240,7 +238,6 @@ export function resolveModelEnv(
 const WRITING_ENV_ENTRIES = [
   ["chapterLengthMin", "NOVEL_CHAPTER_LENGTH_MIN"],
   ["chapterLengthMax", "NOVEL_CHAPTER_LENGTH_MAX"],
-  ["stylePassScore", "NOVEL_STYLE_PASS_SCORE"],
 ] as const;
 
 /**

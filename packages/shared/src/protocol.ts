@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { characterSchema } from "./character";
 import { reviewReportSchema, reviewStageResultSchema } from "./review";
-import { stylePassScoreSchema } from "./writing-prefs";
 import { viewSchema } from "./views";
 import { activitySchema } from "./activity";
 
@@ -103,7 +102,6 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
     round: z.number().int().min(1),
     totalRounds: z.number().int().min(1),
     phase: writeProgressPhaseSchema,
-    stylePassScore: stylePassScoreSchema.optional().describe("本次会话生效的文风合格线；旧消息缺省按内置默认"),
     report: reviewReportSchema.optional(),
     note: z.string().optional(),
     stageResult: reviewStageResultSchema.optional(),

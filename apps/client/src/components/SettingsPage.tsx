@@ -17,7 +17,6 @@ import {
   DEFAULT_AUTOSAVE_INTERVAL_MINUTES,
   DEFAULT_CHAPTER_LENGTH_MAX,
   DEFAULT_CHAPTER_LENGTH_MIN,
-  DEFAULT_STYLE_PASS_SCORE,
   MODEL_PROVIDER_BASE_URLS,
   type ModelProvider,
 } from "@novel/shared";
@@ -86,7 +85,6 @@ interface FormState {
   reviewModelBaseUrl: string;
   chapterLengthMin: string;
   chapterLengthMax: string;
-  stylePassScore: string;
   outputDir: string;
   autosaveIntervalMinutes: string;
 }
@@ -111,7 +109,6 @@ const EMPTY_FORM: FormState = {
   reviewModelBaseUrl: "",
   chapterLengthMin: "",
   chapterLengthMax: "",
-  stylePassScore: "",
   outputDir: "",
   autosaveIntervalMinutes: "",
 };
@@ -272,7 +269,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           reviewModelBaseUrl: settings.reviewModel.baseUrl,
           chapterLengthMin: settings.writing.chapterLengthMin?.toString() ?? "",
           chapterLengthMax: settings.writing.chapterLengthMax?.toString() ?? "",
-          stylePassScore: settings.writing.stylePassScore?.toString() ?? "",
           outputDir: settings.outputDir,
           autosaveIntervalMinutes: autosaveIntervalToForm(settings.autosaveIntervalMinutes),
         });
@@ -308,7 +304,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     const parsed = parseWritingPrefsForm({
       chapterLengthMin: form.chapterLengthMin,
       chapterLengthMax: form.chapterLengthMax,
-      stylePassScore: form.stylePassScore,
     });
     if (!parsed.ok) {
       setError(parsed.error);
@@ -531,19 +526,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           onChange={(e) => setField("chapterLengthMax", e.target.value)}
         />
       </div>
-      <div className="field">
-        <label>文风合格线（0-100）</label>
-        <input
-          inputMode="numeric"
-          value={form.stylePassScore}
-          disabled={saving}
-          placeholder={String(DEFAULT_STYLE_PASS_SCORE)}
-          onChange={(e) => setField("stylePassScore", e.target.value)}
-        />
-      </div>
       <p className="settings-hint">
-        留空使用内置默认：篇幅 {DEFAULT_CHAPTER_LENGTH_MIN}~{DEFAULT_CHAPTER_LENGTH_MAX} 字、文风合格线 {DEFAULT_STYLE_PASS_SCORE} 分；
+        留空使用内置默认：篇幅 {DEFAULT_CHAPTER_LENGTH_MIN}~{DEFAULT_CHAPTER_LENGTH_MAX} 字；
         单本小说可在书库右键「写作偏好」单独设置，优先级高于此处。
+        文风不再设合格线，审校评分仅在章节页展示。
       </p>
     </div>
   );

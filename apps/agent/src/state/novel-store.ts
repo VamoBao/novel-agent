@@ -10,7 +10,7 @@ import { generateNovelId } from "./id";
 
 /** novels 表记录：小说基本信息（name 在大纲确认后回填；pinned / favorite 为书库管理标记；
  *  创作条件含叙事视角 narrativePov（未采集 null）；theme 为大纲主题（大纲确认后回填，
- *  null=未采集——历史小说或大纲未给主题）；写作偏好三字段为小说级覆盖，null=未设置
+ *  null=未采集——历史小说或大纲未给主题）；写作偏好两字段为小说级篇幅覆盖，null=未设置
  *  ——正文生成按「小说级 > 系统设置 > 内置默认」解析） */
 export interface NovelRecord extends NovelCreationParams {
   id: string;
@@ -20,7 +20,6 @@ export interface NovelRecord extends NovelCreationParams {
   theme: string | null;
   chapterLengthMin: number | null;
   chapterLengthMax: number | null;
-  stylePassScore: number | null;
   pinned: boolean;
   favorite: boolean;
   createdAt: string;
@@ -46,13 +45,13 @@ const INSERT_SQL = `
 
 const SELECT_SQL = `
   SELECT id, name, author, description, genre, narrative_pov, audience, core_conflict, theme,
-         chapter_length_min, chapter_length_max, style_pass_score, pinned, favorite, created_at, updated_at
+         chapter_length_min, chapter_length_max, pinned, favorite, created_at, updated_at
   FROM novels WHERE id = ?;
 `;
 
 const LIST_SQL = `
   SELECT id, name, author, description, genre, narrative_pov, audience, core_conflict, theme,
-         chapter_length_min, chapter_length_max, style_pass_score, pinned, favorite, created_at, updated_at
+         chapter_length_min, chapter_length_max, pinned, favorite, created_at, updated_at
   FROM novels ORDER BY pinned DESC, created_at DESC, id DESC;
 `;
 
@@ -176,7 +175,7 @@ export class NovelStore {
     return this.getNovelOrThrow(id);
   }
 
-  /** 写作偏好的小说级覆盖：全量替换三项（null=清空该级覆盖，回落系统设置）。
+  /** 写作偏好的小说级覆盖：全量替换篇幅两项（null=清空该级覆盖，回落系统设置）。
    *  schema 层强校验篇幅 min/max 同设或同空且 min ≤ max；返回更新后记录 */
   updateWritingPrefs(id: string, prefs: NovelWritingPrefs): NovelRecord {
     if (!this.getNovel(id)) {
@@ -185,16 +184,10 @@ export class NovelStore {
     const parsed = novelWritingPrefsSchema.parse(prefs);
     this.db
       .prepare(
-        `UPDATE novels SET chapter_length_min = ?, chapter_length_max = ?, style_pass_score = ?,
+        `UPDATE novels SET chapter_length_min = ?, chapter_length_max = ?,
          updated_at = ? WHERE id = ?;`,
       )
-      .run(
-        parsed.chapterLengthMin,
-        parsed.chapterLengthMax,
-        parsed.stylePassScore,
-        new Date().toISOString(),
-        id,
-      );
+      .run(parsed.chapterLengthMin, parsed.chapterLengthMax, new Date().toISOString(), id);
     return this.getNovelOrThrow(id);
   }
 
@@ -232,7 +225,6 @@ interface NovelRow {
   theme: string | null;
   chapter_length_min: number | null;
   chapter_length_max: number | null;
-  style_pass_score: number | null;
   pinned: number;
   favorite: number;
   created_at: string;
@@ -259,7 +251,6 @@ function rowToNovel(row: NovelRow): NovelRecord {
     theme: row.theme,
     chapterLengthMin: row.chapter_length_min,
     chapterLengthMax: row.chapter_length_max,
-    stylePassScore: row.style_pass_score,
     pinned: row.pinned === 1,
     favorite: row.favorite === 1,
     createdAt: row.created_at,

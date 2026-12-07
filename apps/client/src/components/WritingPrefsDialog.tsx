@@ -1,10 +1,6 @@
 import { useEffect, useState } from "react";
 import { Ruler } from "lucide-react";
-import {
-  DEFAULT_CHAPTER_LENGTH_MAX,
-  DEFAULT_CHAPTER_LENGTH_MIN,
-  DEFAULT_STYLE_PASS_SCORE,
-} from "@novel/shared";
+import { DEFAULT_CHAPTER_LENGTH_MAX, DEFAULT_CHAPTER_LENGTH_MIN } from "@novel/shared";
 import { parseWritingPrefsForm, type WritingPrefsFormValues } from "../writing-prefs-form";
 
 interface WritingPrefsDialogProps {
@@ -17,9 +13,10 @@ interface WritingPrefsDialogProps {
 }
 
 /**
- * 小说写作偏好弹窗（书库右键「写作偏好」入口）：章节篇幅范围与文风合格线的
+ * 小说写作偏好弹窗（书库右键「写作偏好」入口）：章节篇幅范围的
  * **小说级覆盖**——优先级高于系统设置（设置页的「写作偏好（默认）」），
- * 留空项回落系统设置（系统未设置时为内置默认 2000~3000 字 / 80 分）。
+ * 留空项回落系统设置（系统未设置时为内置默认 2000~3000 字）。
+ * 2026-12-07 起文风不再设合格线，弹窗只维护篇幅。
  * 打开时从详情加载现值；提交经 query CLI set-writing-prefs 全量替换
  * （null=清空覆盖），服务端成对校验兜底；取消零副作用。
  */
@@ -38,7 +35,6 @@ export function WritingPrefsDialog({ novelId, novelName, onClose, onSaved }: Wri
         setForm({
           chapterLengthMin: detail.novel.chapterLengthMin?.toString() ?? "",
           chapterLengthMax: detail.novel.chapterLengthMax?.toString() ?? "",
-          stylePassScore: detail.novel.stylePassScore?.toString() ?? "",
         });
       })
       .catch((e: unknown) => {
@@ -93,8 +89,7 @@ export function WritingPrefsDialog({ novelId, novelName, onClose, onSaved }: Wri
         </h3>
         <p className="dialog-lead">
           《{novelName}》的章节正文生成偏好，优先级高于系统设置；留空项跟随系统设置
-          （系统未设置时为内置默认：篇幅 {DEFAULT_CHAPTER_LENGTH_MIN}~{DEFAULT_CHAPTER_LENGTH_MAX} 字、
-          文风合格线 {DEFAULT_STYLE_PASS_SCORE} 分）。
+          （系统未设置时为内置默认：篇幅 {DEFAULT_CHAPTER_LENGTH_MIN}~{DEFAULT_CHAPTER_LENGTH_MAX} 字）。
         </p>
         {form === null && !error ? <p className="dialog-lead">加载中…</p> : null}
         {form !== null ? (
@@ -117,16 +112,6 @@ export function WritingPrefsDialog({ novelId, novelName, onClose, onSaved }: Wri
                 disabled={saving}
                 placeholder={String(DEFAULT_CHAPTER_LENGTH_MAX)}
                 onChange={(event) => setField("chapterLengthMax", event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>文风合格线（0-100）</label>
-              <input
-                inputMode="numeric"
-                value={form.stylePassScore}
-                disabled={saving}
-                placeholder={String(DEFAULT_STYLE_PASS_SCORE)}
-                onChange={(event) => setField("stylePassScore", event.target.value)}
               />
             </div>
             <p className="settings-hint">篇幅下限与上限须同时填写或同时留空，且下限不大于上限；清空全部即恢复跟随系统设置。</p>

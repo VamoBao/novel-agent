@@ -27,16 +27,15 @@ describe("小说详情的创作条件契约", () => {
     expect(novelDetailSchema.parse(emptyDetail).novel).toMatchObject({ genre: null, narrativePov: null, audience: null, coreConflict: null });
   });
 
-  test("写作偏好三字段：旧载荷缺省补 null（未设置覆盖），携带时透传，非法值拒绝", () => {
+  test("写作偏好两字段：旧载荷缺省补 null（未设置覆盖），携带时透传，非法值拒绝", () => {
     expect(novelDetailSchema.parse(emptyDetail).novel).toMatchObject({
       chapterLengthMin: null,
       chapterLengthMax: null,
-      stylePassScore: null,
     });
-    const prefs = { chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 };
+    const prefs = { chapterLengthMin: 3000, chapterLengthMax: 4500 };
     expect(novelDetailSchema.parse({ ...emptyDetail, novel: { ...validListItem, ...prefs } }).novel).toMatchObject(prefs);
     expect(() =>
-      novelDetailSchema.parse({ ...emptyDetail, novel: { ...validListItem, stylePassScore: 101 } }),
+      novelDetailSchema.parse({ ...emptyDetail, novel: { ...validListItem, chapterLengthMax: 999999 } }),
     ).toThrow();
   });
 
@@ -306,6 +305,35 @@ describe("novelDetailSchema", () => {
     });
     expect(detail.documents[0]?.content).toBeNull();
     expect(detail.documents[0]?.wordCount).toBe(22);
+  });
+
+  test("文风评分：旧载荷缺省补 null，携带时透传，越界拒绝", () => {
+    const base = {
+      novel: validListItem,
+      worldview: null,
+      characters: [],
+      migrations: [],
+      outlineNodes: [],
+      foreshadows: [],
+      locations: [],
+      styleReferences: [],
+    };
+    expect(
+      novelDetailSchema.parse({ ...base, documents: [validDocuments[0]] }).documents[0]?.styleScore,
+    ).toBeNull();
+    expect(
+      novelDetailSchema.parse({ ...base, documents: [{ ...validDocuments[0], styleScore: 92 }] }).documents[0]
+        ?.styleScore,
+    ).toBe(92);
+    expect(
+      novelDetailSchema.parse({ ...base, documents: [{ ...validDocuments[0], styleScore: 0 }] }).documents[0]
+        ?.styleScore,
+    ).toBe(0);
+    for (const styleScore of [-1, 101, 80.5]) {
+      expect(() =>
+        novelDetailSchema.parse({ ...base, documents: [{ ...validDocuments[0], styleScore }] }),
+      ).toThrow();
+    }
   });
 
   test("大纲节点条目非法（sort 为 0）被拒绝", () => {

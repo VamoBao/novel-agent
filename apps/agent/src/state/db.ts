@@ -14,7 +14,7 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 const CREATE_TOKEN_USAGE_SQL = `
   CREATE TABLE IF NOT EXISTS llm_token_usage (
@@ -741,6 +741,24 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
         db.exec("PRAGMA user_version = 28;");
       }).immediate();
+      // 28→29：文风不再设合格线（审校只评分、不参与重写判定），novels 的
+      // style_pass_score 成为死列——物理删除，避免留一份无人读的旧配置；
+      // 同时 documents 增列 style_score，把审校得到的文风评分随正文入库
+      // （NULL=未配置文风 / 依据不足 / 正文被手动改写过，章卡据此决定不展示）。
+      // 列存在性均先查再动，锁内复查版本防并发；段内显式写 29（非 SCHEMA_VERSION）
+      db.transaction(() => {
+        const lockedVersion = db.query("PRAGMA user_version").get() as { user_version: number };
+        if (lockedVersion.user_version >= 29) return;
+        const novelCols = db.query("PRAGMA table_info(novels)").all() as Array<{ name: string }>;
+        if (novelCols.some((col) => col.name === "style_pass_score")) {
+          db.exec("ALTER TABLE novels DROP COLUMN style_pass_score;");
+        }
+        const documentCols = db.query("PRAGMA table_info(documents)").all() as Array<{ name: string }>;
+        if (documentCols.length > 0 && !documentCols.some((col) => col.name === "style_score")) {
+          db.exec("ALTER TABLE documents ADD COLUMN style_score INTEGER;");
+        }
+        db.exec("PRAGMA user_version = 29;");
+      }).immediate();
     } else {
       // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
       db.exec("DROP TABLE IF EXISTS workflow_instances;");
@@ -773,7 +791,6 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
       theme TEXT,
       chapter_length_min INTEGER,
       chapter_length_max INTEGER,
-      style_pass_score INTEGER,
       pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
       favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
       created_at TEXT NOT NULL,
@@ -869,6 +886,7 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
       chapter_id TEXT NOT NULL UNIQUE REFERENCES outlines(id),
       file_path TEXT NOT NULL DEFAULT '',
       word_count INTEGER NOT NULL CHECK (word_count >= 0),
+      style_score INTEGER CHECK (style_score IS NULL OR (style_score BETWEEN 0 AND 100)),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );

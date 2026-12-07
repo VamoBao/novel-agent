@@ -10,7 +10,7 @@ const context = {
   chapterName: "钥匙",
   summary: "她把钥匙交给阿澈",
   novelLines: [], outlineLines: [], worldview: {}, foreshadowLines: [], characterLines: [],
-  styleSamples: [{ name: "短篇", content: sampleQuote }], stylePassScore: 80,
+  styleSamples: [{ name: "短篇", content: sampleQuote }],
 };
 const issue = {
   kind: "summary", description: "缺少交接", suggestion: "补写交接",
@@ -35,7 +35,7 @@ const dimension = (score: number | null) => ({
 });
 const response = (style: unknown = null) => ({ content: [], consistency: [], style, checks: [] });
 
-test("联合审校只提交一次正文，宽松分档由程序算平均和合格线", async () => {
+test("联合审校只提交一次正文，宽松分档由程序算平均分", async () => {
   requests = [];
   result = response({ language: dimension(90), rhythm: dimension(80), description: dimension(90), issues: [issue] });
   const { report, repairs } = await reviewChapter(context, draft, model, () => {});
@@ -44,19 +44,42 @@ test("联合审校只提交一次正文，宽松分档由程序算平均和合�
   expect(report.style).toMatchObject({ score: 87 });
   expect(report.passed).toBeTrue();
   expect(repairs).toEqual([]);
-  for (const threshold of [0, 87, 88, 100]) {
-    expect((await reviewChapter({ ...context, stylePassScore: threshold }, draft, model, () => {})).report.passed).toBe(threshold <= 87);
-  }
+  // 评分只记录：prompt 不再出现合格线表述
+  expect(JSON.stringify(requests[0])).not.toContain("分及以上为合格");
 });
 
-test("持续偏离拉低默认分数，报告给出可修的实际段落", async () => {
+test("文风低分只记录分数，不判定通过也不产生返修项", async () => {
+  result = response({
+    language: dimension(40), rhythm: dimension(40), description: dimension(40),
+    issues: [{ ...issue, scope: "local", requirement: null, targets: [{ paragraph: 1, operation: "replace" }] }],
+  });
+  const { report, repairs } = await reviewChapter(context, draft, model, () => {});
+  expect(report).toMatchObject({ passed: true, style: { score: 40 } });
+  // 偏差仍展示给作者（style.issues），但不进补丁
+  expect(report.style).toMatchObject({ issues: [{ suggestion: "补写交接" }] });
+  expect(repairs).toEqual([]);
+});
+
+test("持续偏离拉低平均分，报告保留风格偏差明细", async () => {
   result = response({
     language: dimension(90), rhythm: dimension(60), description: dimension(80),
     issues: [{ ...issue, scope: "local", requirement: null, targets: [{ paragraph: 1, operation: "replace" }] }],
   });
   const { report, repairs } = await reviewChapter(context, draft, model, () => {});
-  expect(report).toMatchObject({ passed: false, style: { score: 77 } });
-  expect(repairs[0]).toMatchObject({ kind: "style", targets: [{ paragraph: 1, operation: "replace" }] });
+  expect(report).toMatchObject({ passed: true, style: { score: 77 } });
+  expect(report.style.skipped).toBeFalse();
+  expect(report.style.skipped ? [] : report.style.dimensions?.map(({ label, score }) => [label, score]))
+    .toEqual([["语言措辞", 90], ["句式节奏", 60], ["描写方式", 80]]);
+  expect(repairs).toEqual([]);
+});
+
+test("内容问题仍触发返修并判定不通过", async () => {
+  result = { ...response({ language: dimension(90), rhythm: dimension(90), description: dimension(90), issues: [] }), content: [issue] };
+  const { report, repairs } = await reviewChapter(context, draft, model, () => {});
+  // 文风高分也不豁免内容问题
+  expect(report).toMatchObject({ passed: false, style: { score: 90 } });
+  expect(repairs).toHaveLength(1);
+  expect(repairs[0]).toMatchObject({ kind: "summary" });
 });
 
 test("没有参考样本时跳过，有样本但依据不足时待复核", async () => {
@@ -65,7 +88,8 @@ test("没有参考样本时跳过，有样本但依据不足时待复核", async
   result = response({ language: dimension(null), rhythm: dimension(null), description: dimension(90), issues: [] });
   expect((await reviewChapter(context, draft, model, () => {})).report.style).toMatchObject({ score: 90 });
   result = response({ language: dimension(null), rhythm: dimension(null), description: dimension(null), issues: [] });
-  expect((await reviewChapter(context, draft, model, () => {})).report).toMatchObject({ passed: false, style: { score: null } });
+  // 依据不足记 null 评分，但不影响通过判定（文风不参与判据）
+  expect((await reviewChapter(context, draft, model, () => {})).report).toMatchObject({ passed: true, style: { score: null } });
 });
 
 test("定点补写接受真实锚点，逐字核对短引、缺失项资料和复核条件", async () => {

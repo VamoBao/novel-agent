@@ -67,8 +67,8 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  *   / `set-document-status <novelId> <documentId> <draft|final|published>`
  *   / `save-document-content <novelId> <documentId>`（手动编辑保存：草稿 / 定稿正文原地覆盖，
  *   正文内容经 **stdin** 传入——不进 argv，不受命令行长度上限约束、不出现在进程参数里）
- *   / `set-novel-creation-params <novelId> <创作条件JSON>` / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max +
- *   文风合格线三项全量替换，null=清空回落系统设置）
+ *   / `set-novel-creation-params <novelId> <创作条件JSON>` / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max
+ *   两项全量替换，null=清空回落系统设置）
  *   / `add-character <novelId> <角色卡JSON>`（新增角色，version=1）
  *   / `update-foreshadow <novelId> <foreshadowId> <伏笔JSON>`（patch 语义编辑伏笔）
  *   / `add-migration <novelId> <characterId> <迁移JSON>`（新建角色迁移草案，旧值服务端派生）
@@ -136,12 +136,13 @@ export function buildNovelDetail(
     }));
   const documents: DocumentEntry[] = new DocumentStore(db)
     .listDocuments(novelId)
-    .map(({ id, chapterId, filePath, wordCount, status, updatedAt }) => ({
+    .map(({ id, chapterId, filePath, wordCount, status, styleScore, updatedAt }) => ({
       id,
       chapterId,
       filePath,
       wordCount,
       status,
+      styleScore,
       updatedAt,
       content: readDocumentArtifact(filePath, outputDir),
     }));
@@ -167,7 +168,6 @@ export function buildNovelDetail(
       coreConflict: novel.coreConflict,
       chapterLengthMin: novel.chapterLengthMin,
       chapterLengthMax: novel.chapterLengthMax,
-      stylePassScore: novel.stylePassScore,
     },
     worldview,
     characters,

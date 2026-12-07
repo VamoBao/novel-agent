@@ -4,7 +4,6 @@ export interface ChapterWriteProgress {
   round: number;
   totalRounds: number;
   phase: WriteProgressPhase;
-  stylePassScore?: number;
   report?: ReviewReport;
   note?: string;
   stageResults: ReviewStageResult[];
@@ -27,7 +26,7 @@ export function isWriting(session: ChapterWriteSession | null | undefined): bool
   return session?.status === "preparing" || session?.status === "running";
 }
 
-/** 轮内分项累积、跨轮重置分项但保留报告；协议阈值优先且后续缺省消息不覆盖。 */
+/** 轮内分项累积、跨轮重置分项但保留报告。 */
 export function advanceWriteSession(session: ChapterWriteSession, message: Extract<AgentMessage, { type: "write-progress" }>): ChapterWriteSession {
   if (message.chapterNodeId !== session.chapterNodeId || !isWriting(session)) return session;
   const previous = session.progress;
@@ -37,7 +36,6 @@ export function advanceWriteSession(session: ChapterWriteSession, message: Extra
     ...(message.phase === "reviewing" ? { jointReview: true } : {}),
     progress: {
       round: message.round, totalRounds: message.totalRounds, phase: message.phase,
-      stylePassScore: message.stylePassScore ?? previous?.stylePassScore,
       report: message.report ?? previous?.report,
       note: message.note,
       stageResults: message.stageResult

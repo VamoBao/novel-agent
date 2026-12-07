@@ -518,6 +518,7 @@ export function PreviewPane({
           )}
           onPlanChapters={onPlanChapters ? () => onPlanChapters(node) : undefined}
           document={document}
+          styleEnabled={detail.styleReferences.some((reference) => reference.enabled)}
           onChangeDocumentStatus={document && onDocumentStatusChange
             ? (status) => onDocumentStatusChange(detail.novel.id, document.id, status)
             : undefined}

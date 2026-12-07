@@ -225,7 +225,7 @@ const CREATE_LEGACY_RUN_TABLES = `
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 `;
 
-describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
+describe("openDatabase 迁移（SCHEMA_VERSION 29）", () => {
   const tempDirs: string[] = [];
 
   afterAll(async () => {
@@ -268,7 +268,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const reopened = openDatabase(path);
       try {
-        expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+        expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
         expect(reopened.query("SELECT name FROM novels WHERE id = ?").get(NOVEL_ID)).toEqual({ name: "旧小说" });
         expect(reopened.query("SELECT id, status FROM workflow_instances").get()).toEqual({ id: "v26-run", status: "pending" });
         expect(reopened.query("SELECT * FROM llm_token_usage").all()).toEqual([]);
@@ -303,7 +303,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     const upgraded = openDatabase(path);
     try {
-      expect(upgraded.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(upgraded.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       const insert = upgraded.prepare(`
         INSERT INTO workflow_instances (id, novel_id, kind, stage, target_id, status, created_at, updated_at)
         VALUES (?, ?, ?, 'validate_form', NULL, 'pending', ?, ?)
@@ -318,6 +318,59 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
         .toEqual({ status: "pending" });
     } finally {
       upgraded.close();
+    }
+  });
+
+  test("v28 升 29：删除 novels.style_pass_score、documents 增 style_score，数据保留", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "novel-db-mig29-"));
+    tempDirs.push(dir);
+    const path = join(dir, "v28.db");
+    const db = openDatabase(path);
+    // 退回 v28 形态：novels 仍有 style_pass_score，documents 没有 style_score
+    db.exec(`
+      ALTER TABLE novels ADD COLUMN style_pass_score INTEGER;
+      ALTER TABLE documents DROP COLUMN style_score;
+      PRAGMA user_version = 28;
+    `);
+    db.prepare(
+      "INSERT INTO novels (id, name, chapter_length_min, chapter_length_max, style_pass_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(NOVEL_ID, "旧小说", 3000, 4500, 85, NOW, NOW);
+    db.prepare(
+      "INSERT INTO outlines (id, novel_id, type, name, sort, version, is_current_version, status, created_at, updated_at) VALUES ('ch-1', ?, 'chapter', '第一章', 1, 1, 1, 'planned', ?, ?)",
+    ).run(NOVEL_ID, NOW, NOW);
+    db.prepare(
+      "INSERT INTO documents (id, novel_id, chapter_id, file_path, word_count, created_at, updated_at) VALUES ('doc-1', ?, 'ch-1', '/tmp/doc-1.md', 3210, ?, ?)",
+    ).run(NOVEL_ID, NOW, NOW);
+    db.close();
+
+    const upgraded = openDatabase(path);
+    try {
+      expect(upgraded.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
+      // 阈值列彻底消失，评分列就位
+      const novelCols = (upgraded.query("PRAGMA table_info(novels)").all() as Array<{ name: string }>).map(
+        (col) => col.name,
+      );
+      expect(novelCols).not.toContain("style_pass_score");
+      const documentCols = (
+        upgraded.query("PRAGMA table_info(documents)").all() as Array<{ name: string }>
+      ).map((col) => col.name);
+      expect(documentCols).toContain("style_score");
+      // 篇幅覆盖与正文行都保留，新列默认 NULL
+      expect(
+        upgraded.query("SELECT name, chapter_length_min, chapter_length_max FROM novels WHERE id = ?").get(NOVEL_ID),
+      ).toEqual({ name: "旧小说", chapter_length_min: 3000, chapter_length_max: 4500 });
+      expect(
+        upgraded.query("SELECT id, word_count, style_score FROM documents WHERE id = 'doc-1'").get(),
+      ).toEqual({ id: "doc-1", word_count: 3210, style_score: null });
+    } finally {
+      upgraded.close();
+    }
+    // 重复打开幂等（列已存在 / 已删除时不重复动表）
+    const reopened = openDatabase(path);
+    try {
+      expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
+    } finally {
+      reopened.close();
     }
   });
 
@@ -352,7 +405,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     const recovered = openDatabase(path);
     try {
       expect(tableColumns(recovered, "novels")).toContain("core_conflict");
-      expect(recovered.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(recovered.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
     } finally { recovered.close(); }
   });
 
@@ -401,7 +454,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
       const db = openDatabase(path);
       try {
         expect(tableColumns(db, "novels")).toContain("core_conflict");
-        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       } finally { db.close(); }
     } finally { race.mockRestore(); }
   });
@@ -426,7 +479,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     const db = openDatabase(path);
     try {
       expect(tableColumns(db, "novels")).toContain("genre");
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       expect(db.query("SELECT name, author, description, pinned, favorite, genre, audience, core_conflict FROM novels WHERE id = ?").get(NOVEL_ID)).toEqual({ name: "旧小说", author: "作者", description: "简介", pinned: 1, favorite: 1, genre: null, audience: null, core_conflict: null });
       expect(db.query("SELECT geography, taboos FROM worldviews WHERE novel_id = ?").get(NOVEL_ID)).toEqual({ geography: "九州", taboos: '["不可复活"]' });
       db.prepare("UPDATE novels SET genre = '仙侠', audience = '[]' WHERE id = ?").run(NOVEL_ID);
@@ -477,7 +530,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     const db = openDatabase(path);
     try {
       expect(tableColumns(db, "outlines")).toContain("character_ids");
-      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
       // 迁移只补列不回填：旧章行未绑定（NULL 即「未绑定」语义，正文生成回退全库注入）
       const row = db
         .query("SELECT name, character_ids FROM outlines WHERE id = 'chap-16'")
@@ -489,7 +542,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     }
     const reopened = openDatabase(path);
     try {
-      expect((reopened.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+      expect((reopened.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     } finally {
       reopened.close();
     }
@@ -566,7 +619,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     const db = openDatabase(path);
     try {
       expect(tableColumns(db, "characters")).toContain("updated_at");
-      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
       // 回填语义 = 末次变更时刻：编辑过的取最新快照时间，从未编辑的取 created_at
       expect(db.query("SELECT updated_at FROM characters WHERE id = 'char-edited'").get()).toEqual({
         updated_at: "2026-03-01T00:00:00.000Z",
@@ -579,7 +632,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     }
     const reopened = openDatabase(path);
     try {
-      expect((reopened.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+      expect((reopened.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     } finally {
       reopened.close();
     }
@@ -622,7 +675,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -670,7 +723,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -726,7 +779,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -745,6 +798,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
       "chapter_id",
       "file_path",
       "word_count",
+      "style_score",
       "created_at",
       "updated_at",
     ]);
@@ -770,7 +824,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -799,7 +853,8 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     expect(existsSync(artifact)).toBe(true);
     expect(readFileSync(artifact, "utf8")).toBe("旧形态入库的正文内容。");
 
-    // 表形态：file_path 回填并经 24→25 段绝对化（指向 output 根下真实位置）、content 列移除
+    // 表形态：file_path 回填并经 24→25 段绝对化（指向 output 根下真实位置）、content 列移除、
+    // 28→29 段补上 style_score（DROP COLUMN 后追加，列序落尾）
     expect(tableColumns(db, "documents")).toEqual([
       "id",
       "novel_id",
@@ -808,6 +863,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
       "created_at",
       "updated_at",
       "file_path",
+      "style_score",
     ]);
     const row = db
       .query("SELECT file_path, word_count FROM documents WHERE id = 'dddddddd-0000-7000-8000-0000000000d1'")
@@ -824,7 +880,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -847,7 +903,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     raw.close();
 
     const db = openDatabase(dbPath);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     const columns = (db.query("PRAGMA table_info(foreshadows)").all() as { name: string }[]).map((c) => c.name);
     expect(columns).toContain("act_node_id");
     const row = db.query("SELECT surface_action, hidden_truth, attention_level, act_node_id FROM foreshadows WHERE id = 'f-1';").get() as Record<string, unknown>;
@@ -903,7 +959,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     legacy.close();
 
     const db = openDatabase(dbPath);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     expect(tableColumns(db, "locations")).toEqual([
       "id",
       "novel_id",
@@ -974,7 +1030,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     legacy.close();
 
     const db = openDatabase(dbPath);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     const columns = (db.query("PRAGMA table_info(foreshadows)").all() as { name: string }[]).map((c) => c.name);
     expect(columns).toContain("recover_act_node_id");
     const row = db.query("SELECT surface_action, act_node_id, recover_act_node_id FROM foreshadows WHERE id = 'f-1';").get() as Record<string, unknown>;
@@ -1010,7 +1066,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     legacy.close();
 
     const db = openDatabase(dbPath);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     // 纯新增表由 CREATE TABLE IF NOT EXISTS 幂等落地，含启用开关 CHECK 与 novel_id 索引
     expect(tableColumns(db, "style_references")).toEqual([
       "id",
@@ -1071,7 +1127,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     ).toBe(1);
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -1093,7 +1149,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     expect(tableColumns(db, "character_migration_versions")).toContain("migration");
     expect(
       (db.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(28);
+    ).toBe(29);
     db.close();
   });
 
@@ -1178,7 +1234,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
 
     const db = openDatabase(path);
     try {
-      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
       // 主行内容恢复为第一版（基准），version / created_at / updated_at 保持稳定
       const edited = db
         .query("SELECT background, personality, version, created_at, updated_at FROM characters WHERE id = 'char-edited'")
@@ -1249,7 +1305,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
       expect(
         (reopened.query("SELECT COUNT(*) AS c FROM character_migrations").get() as { c: number }).c,
       ).toBe(3);
-      expect((reopened.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(28);
+      expect((reopened.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(29);
     } finally {
       reopened.close();
     }
@@ -1324,7 +1380,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     const db = openDatabase(path);
     try {
       expect(db.query("SELECT name, version FROM characters").all()).toEqual([{ name: "未改角色", version: 1 }]);
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
     } finally { db.close(); }
   });
 
@@ -1345,7 +1401,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     legacy.close();
   }
 
-  test("v19 库迁移：novels 补写作偏好三列、旧行留 NULL（跟随系统设置语义）、版本升 20、重开不重复迁移", async () => {
+  test("v19 库迁移：novels 补写作偏好列、旧行留 NULL（跟随系统设置语义）、版本升到当前、重开不重复迁移", async () => {
     const dir = await mkdtemp(join(tmpdir(), "novel-db-mig20-"));
     tempDirs.push(dir);
     const path = join(dir, "v19.db");
@@ -1356,25 +1412,26 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
       const cols = tableColumns(db, "novels");
       expect(cols).toContain("chapter_length_min");
       expect(cols).toContain("chapter_length_max");
-      expect(cols).toContain("style_pass_score");
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      // v19 引入的阈值列已在 28→29 段物理删除
+      expect(cols).not.toContain("style_pass_score");
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       // 迁移只补列不回填：旧小说行 NULL 即「未设置小说级覆盖」
       expect(
         db
-          .query("SELECT name, genre, chapter_length_min, chapter_length_max, style_pass_score FROM novels WHERE id = ?")
+          .query("SELECT name, genre, chapter_length_min, chapter_length_max FROM novels WHERE id = ?")
           .get(NOVEL_ID),
-      ).toEqual({ name: "旧小说", genre: "仙侠", chapter_length_min: null, chapter_length_max: null, style_pass_score: null });
+      ).toEqual({ name: "旧小说", genre: "仙侠", chapter_length_min: null, chapter_length_max: null });
       // 新列可写（UPDATE 覆盖路径）
-      db.prepare("UPDATE novels SET chapter_length_min = 3000, chapter_length_max = 4500, style_pass_score = 85 WHERE id = ?").run(NOVEL_ID);
+      db.prepare("UPDATE novels SET chapter_length_min = 3000, chapter_length_max = 4500 WHERE id = ?").run(NOVEL_ID);
     } finally {
       db.close();
     }
     const reopened = openDatabase(path);
     try {
-      expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       expect(
-        reopened.query("SELECT chapter_length_min, chapter_length_max, style_pass_score FROM novels WHERE id = ?").get(NOVEL_ID),
-      ).toEqual({ chapter_length_min: 3000, chapter_length_max: 4500, style_pass_score: 85 });
+        reopened.query("SELECT chapter_length_min, chapter_length_max FROM novels WHERE id = ?").get(NOVEL_ID),
+      ).toEqual({ chapter_length_min: 3000, chapter_length_max: 4500 });
     } finally {
       reopened.close();
     }
@@ -1403,7 +1460,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     const db = openDatabase(path);
     try {
       expect(tableColumns(db, "novels")).toContain("narrative_pov");
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       // 迁移只补列不回填；既有创作条件与写作偏好数据无损
       expect(
         db.query("SELECT genre, narrative_pov, chapter_length_min FROM novels WHERE id = ?").get(NOVEL_ID),
@@ -1414,7 +1471,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     }
     const reopened = openDatabase(path);
     try {
-      expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(reopened.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       expect(reopened.query("SELECT narrative_pov FROM novels WHERE id = ?").get(NOVEL_ID)).toEqual({
         narrative_pov: "第三人称限知",
       });
@@ -1433,7 +1490,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const db = openDatabase(path);
       try {
-        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
         expect(db.query("SELECT name FROM novels WHERE id = ?").get(NOVEL_ID)).toEqual({ name: "保留小说" });
         // v26：三张旧运行表已退役，升级后不存在
         expect(db.query("SELECT name FROM sqlite_master WHERE name IN ('workflow_runs','workflow_steps','agent_message_traces')").all()).toEqual([]);
@@ -1475,7 +1532,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     // 修正后可恢复升级
     const recovered = openDatabase(path);
     try {
-      expect(recovered.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(recovered.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       expect(recovered.query("SELECT name FROM sqlite_master WHERE name IN ('workflow_runs','workflow_steps','agent_message_traces')").all()).toEqual([]);
     } finally { recovered.close(); }
   });
@@ -1497,7 +1554,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const db = openDatabase(path);
       try {
-        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
         expect(db.query("SELECT id, attention_level, recover_act_node_id, created_at, updated_at FROM foreshadows ORDER BY id").all()).toEqual(before);
         expect(db.query("SELECT id, recover_act_node_ids, edit_revision FROM foreshadows ORDER BY id").all()).toEqual([
           { id: "f-1", recover_act_node_ids: JSON.stringify(['幕"一']), edit_revision: 0 }, { id: "f-2", recover_act_node_ids: "[]", edit_revision: 0 },
@@ -1537,7 +1594,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     } finally { raw.close(); }
     const recovered = openDatabase(path);
     try {
-      expect(recovered.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+      expect(recovered.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
       expect(recovered.query("SELECT recover_act_node_ids, edit_revision FROM foreshadows").get()).toEqual({ recover_act_node_ids: '["act-2"]', edit_revision: 0 });
     } finally { recovered.close(); }
   });
@@ -1554,7 +1611,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const db = openDatabase(path);
       try {
-        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+        expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
         expect(tableColumns(db, "novels")).toContain("theme");
         expect(db.query("SELECT name, theme FROM novels WHERE id = ?").get(NOVEL_ID)).toEqual({
           name: "旧世界之书",
@@ -1590,7 +1647,7 @@ describe("openDatabase 迁移（SCHEMA_VERSION 28）", () => {
       for (let attempt = 0; attempt < 2; attempt++) {
         const db = openDatabase(path);
         try {
-          expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+          expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 29 });
           expect(db.query("SELECT file_path FROM documents WHERE id = 'doc-rel'").get()).toEqual({
             file_path: resolve(outputDir, "旧世界之书-aaaaaaaa", "第一部", "第一章.md"),
           });

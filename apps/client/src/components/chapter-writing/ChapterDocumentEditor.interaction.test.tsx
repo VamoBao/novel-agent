@@ -382,3 +382,117 @@ test("章卡内编辑正文：入口按状态禁用、自动保存与 ⌘S 写�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("章卡评分展示：生成后显示评分，手动编辑保存后评分消失且不再展示", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "novel-style-score-"));
+  const script = `
+    import { Window } from 'happy-dom';
+    import { openDatabase } from '../agent/src/state/db';
+    import { NovelStore } from '../agent/src/state/novel-store';
+    import { OutlineStore } from '../agent/src/state/outline-store';
+    import { DocumentStore } from '../agent/src/state/document-store';
+    import { StyleReferenceStore } from '../agent/src/state/style-reference-store';
+    import * as query from '../agent/src/query';
+    import { writeDocumentArtifact } from '../agent/src/output/document-writer';
+    import { resetEditDrafts } from './src/components/chapter-writing/edit-drafts';
+    const dir = process.env.EDIT_PROBE_DIR;
+    const outputDir = dir + '/output';
+    const db = openDatabase(dir + '/test.db');
+    const novelId = 'style-ui';
+    new NovelStore(db).createNovel({ id: novelId, name: '评分之书' });
+    const outlines = new OutlineStore(db);
+    outlines.saveOutlineTree(novelId, [{ name: '部', summary: '梗概', acts: [{ name: '幕', summary: '梗概', keyPlotPoints: ['点'] }] }]);
+    const actNode = outlines.listOutlineNodes(novelId).find((node) => node.node.type === 'act');
+    const [chapter] = outlines.saveChapters(novelId, actNode.id, [{ name: '第一章', summary: '开场' }]);
+    // 启用一份参考文风 + 一份带评分的正文（模拟生成时审校给出 83 分）
+    const styleStore = new StyleReferenceStore(db);
+    styleStore.addStyleReference(novelId, { name: '样本', content: '文风文本。' });
+    const documentStore = new DocumentStore(db);
+    const filePath = outputDir + '/' + writeDocumentArtifact('第一章.md', '生成时的正文。', outputDir);
+    documentStore.saveChapterDocument(novelId, chapter.id, filePath, 7, 83);
+    resetEditDrafts();
+
+    const dom = new Window({ url: 'http://localhost' });
+    Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const { act, createElement } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const { PreviewPane } = await import('./src/components/PreviewPane');
+    dom.agent = {
+      getSettings: async () => ({ settings: { autosaveIntervalMinutes: 2 } }),
+      saveDocumentContent: async (id, documentId, content) => query.saveDocumentContent(db, id, documentId, content, outputDir),
+      onMessage: () => () => {}, onExit: () => () => {}, start: async () => {}, stop: async () => {},
+    };
+    // 截获自动保存定时器（本用例只走手动保存）
+    globalThis.setInterval = () => 1;
+    globalThis.clearInterval = () => {};
+
+    const container = dom.document.createElement('div');
+    dom.document.body.append(container);
+    const root = createRoot(container);
+    let detail = query.buildNovelDetail(db, novelId, outputDir);
+    const render = async () => {
+      detail = query.buildNovelDetail(db, novelId, outputDir);
+      await act(async () => root.render(createElement(PreviewPane, {
+        detail, loading: false, error: null, selection: { kind: 'outline', outlineNodeId: chapter.id },
+        onSaveDocumentContent: async (id, documentId, content) => {
+          await dom.agent.saveDocumentContent(id, documentId, content);
+          detail = query.buildNovelDetail(db, novelId, outputDir);
+        },
+      })));
+    };
+    const label = () => container.querySelector('.chapter-document-header .card-label').textContent;
+    const button = (text) => [...container.querySelectorAll('button')].find((node) => node.textContent.trim() === text);
+    const out = {};
+
+    await render();
+    out.generated = { label: label(), enabled: !!button('编辑正文') };
+
+    // 停用唯一的参考文风样本 → 评分不再展示（避免看到旧分数误以为仍在按文风审校）
+    styleStore.updateStyleReference(styleStore.listStyleReferences(novelId)[0].id, { enabled: false });
+    await render();
+    out.disabledStyle = { label: label() };
+    styleStore.updateStyleReference(styleStore.listStyleReferences(novelId)[0].id, { enabled: true });
+    await render();
+
+    // 手动编辑并保存 → 评分清空，章卡只剩字数
+    await act(async () => button('编辑正文').click());
+    const textarea = () => container.querySelector('.chapter-document-editor textarea');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value').set.call(textarea(), '作者手动改写的正文。');
+      textarea().dispatchEvent(new dom.Event('input', { bubbles: true }));
+    });
+    // 有未保存修改时主按钮文案是「保存并完成」
+    await act(async () => {
+      container.querySelector('.chapter-editor-actions .primary').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await render();
+    out.edited = { label: label() };
+    out.storedStyleScore = query.buildNovelDetail(db, novelId, outputDir).documents[0].styleScore;
+
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    db.close();
+    process.stdout.write(JSON.stringify(out));
+  `;
+  try {
+    const proc = Bun.spawn([process.execPath, "--eval", script], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: { ...process.env, EDIT_PROBE_DIR: dir }, stdout: "pipe", stderr: "pipe",
+    });
+    const [stdout, stderr, exit] = await Promise.all([
+      new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+    ]);
+    expect(stderr).toBe("");
+    expect(exit).toBe(0);
+    const result = JSON.parse(stdout) as Record<string, unknown>;
+    expect(result.generated).toEqual({ label: "正文 · 约 7 字 · 文风评分 83 分", enabled: true });
+    // 停用样本后不显示评分
+    expect(result.disabledStyle).toEqual({ label: "正文 · 约 7 字" });
+    // 手动改写后评分被清空（库内 null）+ 章卡不再显示
+    expect(result.storedStyleScore).toBeNull();
+    expect(result.edited).toEqual({ label: "正文 · 约 10 字" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

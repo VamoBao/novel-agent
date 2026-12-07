@@ -96,7 +96,7 @@ describe("normalizeSettings provider（接口类型）", () => {
       agentModel: { provider: "deepseek", apiKey: "sk", modelName: "deepseek-flash", baseUrl: "" },
       writingModel: { provider: "claude", modelName: "claude-sonnet-5", apiKey: "sk-w", baseUrl: "" },
       reviewModel: { provider: "openai", modelName: "gpt-5.2", apiKey: "sk-r", baseUrl: "" },
-      writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      writing: { chapterLengthMin: null, chapterLengthMax: null },
       autosaveIntervalMinutes: 2,
       outputDir: "",
     });
@@ -117,7 +117,7 @@ describe("settings 文件读写", () => {
       agentModel: { provider: "", apiKey: " sk-main ", modelName: "", baseUrl: "" },
       writingModel: { provider: "", modelName: "m", apiKey: "k", baseUrl: "https://x/v1" },
       reviewModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
-      writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      writing: { chapterLengthMin: null, chapterLengthMax: null },
       autosaveIntervalMinutes: 2,
       outputDir: "",
     });
@@ -168,7 +168,7 @@ describe("resolveModelEnv 三级优先级", () => {
         agentModel: { provider: "", apiKey: "sk-settings", modelName: "", baseUrl: "" },
         writingModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
         reviewModel: { provider: "", modelName: "rm-settings", apiKey: "", baseUrl: "" },
-        writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+        writing: { chapterLengthMin: null, chapterLengthMax: null },
         autosaveIntervalMinutes: 2,
         outputDir: "",
       },
@@ -331,7 +331,7 @@ describe("normalizeSettings theme", () => {
       agentModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       writingModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       reviewModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
-      writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      writing: { chapterLengthMin: null, chapterLengthMax: null },
       autosaveIntervalMinutes: 2,
       outputDir: "",
     });
@@ -342,18 +342,21 @@ describe("normalizeSettings theme", () => {
 describe("normalizeSettings writing（写作偏好系统级默认）", () => {
   test("合法值透传；缺省 / 非法值（非数字 / 越界）逐字段归 null", () => {
     expect(
-      normalizeSettings({ writing: { chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 } }).writing,
-    ).toEqual({ chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 });
-    expect(normalizeSettings(null).writing).toEqual({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null });
+      normalizeSettings({ writing: { chapterLengthMin: 3000, chapterLengthMax: 4500 } }).writing,
+    ).toEqual({ chapterLengthMin: 3000, chapterLengthMax: 4500 });
+    expect(normalizeSettings(null).writing).toEqual({ chapterLengthMin: null, chapterLengthMax: null });
     expect(
-      normalizeSettings({ writing: { chapterLengthMin: "3000", chapterLengthMax: 999999, stylePassScore: 101 } }).writing,
-    ).toEqual({ chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null });
+      normalizeSettings({ writing: { chapterLengthMin: "3000", chapterLengthMax: 999999 } }).writing,
+    ).toEqual({ chapterLengthMin: null, chapterLengthMax: null });
     // 半设形态原样保留（成对与否交给 agent 侧解析层的防御性规则）
     expect(normalizeSettings({ writing: { chapterLengthMin: 3000 } }).writing).toEqual({
       chapterLengthMin: 3000,
       chapterLengthMax: null,
-      stylePassScore: null,
     });
+    // 历史 settings.json 残留 stylePassScore：静默丢弃，不报错不回填
+    expect(
+      normalizeSettings({ writing: { chapterLengthMin: 3000, chapterLengthMax: 4500, stylePassScore: 85 } }).writing,
+    ).toEqual({ chapterLengthMin: 3000, chapterLengthMax: 4500 });
   });
 
   test("写后读往返保留写作偏好", () => {
@@ -365,18 +368,18 @@ describe("normalizeSettings writing（写作偏好系统级默认）", () => {
       agentModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       writingModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       reviewModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
-      writing: { chapterLengthMin: 2500, chapterLengthMax: 4000, stylePassScore: 90 },
+      writing: { chapterLengthMin: 2500, chapterLengthMax: 4000 },
       autosaveIntervalMinutes: 2,
       outputDir: "",
     });
-    expect(saved.writing).toEqual({ chapterLengthMin: 2500, chapterLengthMax: 4000, stylePassScore: 90 });
+    expect(saved.writing).toEqual({ chapterLengthMin: 2500, chapterLengthMax: 4000 });
     expect(readSettingsFile(filePath).writing).toEqual(saved.writing);
   });
 });
 
 describe("resolveWritingEnv 三级优先级", () => {
   test("设置文件 > .env > 继承环境变量；设置 null 时向下下探；全空不输出键", () => {
-    const settings = normalizeSettings({ writing: { chapterLengthMin: 3000, stylePassScore: 85 } });
+    const settings = normalizeSettings({ writing: { chapterLengthMin: 3000, chapterLengthMax: null } });
     const env = resolveWritingEnv(settings, {
       NOVEL_CHAPTER_LENGTH_MIN: "1500",
       NOVEL_CHAPTER_LENGTH_MAX: "2500",
@@ -384,15 +387,15 @@ describe("resolveWritingEnv 三级优先级", () => {
       NOVEL_CHAPTER_LENGTH_MAX: "1800",
       NOVEL_STYLE_PASS_SCORE: "60",
     });
-    // 设置非空胜出（下限 / 合格线）；设置 null → .env 胜出（上限，压过继承的 1800）
+    // 设置非空胜出（下限）；设置 null → .env 胜出（上限，压过继承的 1800）；
+    // 历史继承环境里的 NOVEL_STYLE_PASS_SCORE 不再注入
     expect(env).toEqual({
       NOVEL_CHAPTER_LENGTH_MIN: "3000",
       NOVEL_CHAPTER_LENGTH_MAX: "2500",
-      NOVEL_STYLE_PASS_SCORE: "85",
     });
 
     const allEmpty = resolveWritingEnv(
-      { ...DEFAULT_SETTINGS, writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null } },
+      { ...DEFAULT_SETTINGS, writing: { chapterLengthMin: null, chapterLengthMax: null } },
       {},
       {},
     );
@@ -425,7 +428,7 @@ describe("normalizeSettings autosaveIntervalMinutes（正文编辑自动保存�
       agentModel: { provider: "", apiKey: "", modelName: "", baseUrl: "" },
       writingModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
       reviewModel: { provider: "", modelName: "", apiKey: "", baseUrl: "" },
-      writing: { chapterLengthMin: null, chapterLengthMax: null, stylePassScore: null },
+      writing: { chapterLengthMin: null, chapterLengthMax: null },
       autosaveIntervalMinutes: 10,
       outputDir: "",
     });

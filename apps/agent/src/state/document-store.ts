@@ -19,19 +19,21 @@ interface ChapterRow {
   name: string;
 }
 
-/** documents 表行结构（列名蛇形；file_path 为正文文件绝对路径，内容不进库） */
+/** documents 表行结构（列名蛇形；file_path 为正文文件绝对路径，内容不进库；
+ *  style_score 为审校时的参考文风评分，NULL=未配置文风 / 依据不足 / 正文被手动改写过） */
 interface DocumentRow {
   id: string;
   novel_id: string;
   chapter_id: string;
   file_path: string;
   word_count: number;
+  style_score: number | null;
   status: string | null;
   created_at: string;
   updated_at: string;
 }
 
-const COLUMNS = "id, novel_id, chapter_id, file_path, word_count, created_at, updated_at";
+const COLUMNS = "id, novel_id, chapter_id, file_path, word_count, style_score, created_at, updated_at";
 
 const SELECT_SQL = `
   SELECT documents.*, document_statuses.status FROM documents
@@ -47,6 +49,7 @@ function rowToDocument(row: DocumentRow): Document {
     filePath: row.file_path,
     wordCount: row.word_count,
     status: row.status ?? undefined,
+    styleScore: row.style_score,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -79,6 +82,7 @@ export class DocumentStore {
     chapterNodeId: string,
     filePath: string,
     wordCount: number,
+    styleScore: number | null = null,
   ): Document {
     const chapter = this.requireChapter(novelId, chapterNodeId);
     if (
@@ -86,7 +90,7 @@ export class DocumentStore {
     ) {
       throw new Error(`章「${chapter.name}」已有正文，请走重新生成`);
     }
-    const validated = this.validatePayload(filePath, wordCount);
+    const validated = this.validatePayload(filePath, wordCount, styleScore);
     const insert = this.db.transaction(() => {
       this.insertDocumentRow(novelId, chapterNodeId, validated);
       this.bindChapterNode(chapterNodeId);
@@ -107,9 +111,10 @@ export class DocumentStore {
     chapterNodeId: string,
     filePath: string,
     wordCount: number,
+    styleScore: number | null = null,
   ): Document {
     this.requireChapter(novelId, chapterNodeId);
-    const validated = this.validatePayload(filePath, wordCount);
+    const validated = this.validatePayload(filePath, wordCount, styleScore);
     const replace = this.db.transaction(() => {
       this.db.prepare("DELETE FROM documents WHERE chapter_id = ?;").run(chapterNodeId);
       this.insertDocumentRow(novelId, chapterNodeId, validated);
@@ -135,6 +140,8 @@ export class DocumentStore {
    * 手动编辑保存（草稿 / 定稿可编辑）：原地覆盖正文文件并更新字数。正文 ID、作者标记的
    * 状态与 `updated_at` 均不变——`updated_at` 的语义是「正文生成时间」，章卡「迁移计划
    * 已更新」提示以它为基准，手动改字不应清掉提示。
+   * 文风评分一并清空（style_score = NULL）：正文已被改写，审校时的分数不再代表当前内容，
+   * 章卡据 NULL 不再展示；重新生成会写入与新正文匹配的分数。
    *
    * 校验（任一失败抛可读错误、零写入）：正文存在且属于该小说、状态不是已发布、内容不是
    * 纯空白、正文文件仍在登记的位置。
@@ -163,7 +170,7 @@ export class DocumentStore {
         replaced.previous = overwriteDocumentArtifact(document.file_path, content, outputDir);
         replaced.filePath = document.file_path;
         this.db
-          .prepare("UPDATE documents SET word_count = ? WHERE id = ?;")
+          .prepare("UPDATE documents SET word_count = ?, style_score = NULL WHERE id = ?;")
           .run(wordCount, documentId);
       }).immediate();
     } catch (error) {
@@ -212,24 +219,34 @@ export class DocumentStore {
     return chapter;
   }
 
-  /** filePath 非空与字数经 schema 校验（save 与 replace 共用） */
-  private validatePayload(filePath: string, wordCount: number) {
-    return documentSchema.pick({ filePath: true, wordCount: true }).parse({
+  /** filePath 非空、字数与文风评分经 schema 校验（save 与 replace 共用） */
+  private validatePayload(filePath: string, wordCount: number, styleScore: number | null) {
+    return documentSchema.pick({ filePath: true, wordCount: true, styleScore: true }).parse({
       filePath,
       wordCount,
+      styleScore,
     });
   }
 
   private insertDocumentRow(
     novelId: string,
     chapterNodeId: string,
-    validated: { filePath: string; wordCount: number },
+    validated: { filePath: string; wordCount: number; styleScore: number | null },
   ): void {
     const id = generateUuidV7();
     const now = new Date().toISOString();
     this.db
-      .prepare(`INSERT INTO documents (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?);`)
-      .run(id, novelId, chapterNodeId, validated.filePath, validated.wordCount, now, now);
+      .prepare(`INSERT INTO documents (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`)
+      .run(
+        id,
+        novelId,
+        chapterNodeId,
+        validated.filePath,
+        validated.wordCount,
+        validated.styleScore,
+        now,
+        now,
+      );
   }
 
   private bindChapterNode(chapterNodeId: string): void {
