@@ -69,6 +69,27 @@
 - （环境·非产品缺陷）本机 Windows 上全量测试约有 114 项因清理临时目录报 `EBUSY` 失败（Bun 的 SQLite 句柄要到 GC 才释放，Linux 上删除已打开文件本来就成功）。改动涉及的测试文件已加 GC 重试，其余文件未改。
 - （测试基础设施）仓库内多个测试文件用 `mock.module("ai")` 替换 SDK，同进程并行时会互相覆盖全局 `fetch`；需要真实 SDK 的用例应放独立子进程（`react-persist-failure.test.ts`、`react-loop.test.ts` 已按此组织）。
 
+### 正文五阶段校审审核（2026-12-07）
+
+审核提交 `0dcd15b`，共 3 项 P1、8 项 P2，均待修复。全量 867 项测试通过（84 个文件），`bun run typecheck` 和 `bun run lint` 通过。用临时 SQLite 数据库和渲染组件复现了下面标注「已复现」的 4 项，其余来自代码核对。真实模型未参与本次审核。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
+
+#### P1
+
+- **旧保存入口能覆盖已登记的正文版本（已复现）**。基础校审进行时，调用旧保存逻辑可改写当前版本，正文 ID、修订号和历史版本数保持原值，导致审校引文指向已变更的文本，原稿无法从历史找回。旧 CLI 和 Electron IPC 应共用修订提交事务及校审写锁。[query.ts](../query.ts#L583) · [document-store.ts](../state/document-store.ts#L377)
+- **工作稿缺失会长期锁章（已复现）**。重生成停在验收阶段时移走检查点，连续两次恢复均报文件不可读，任务继续保持活动，旧当前版仍可读但无法暂存人工修订。需要保留已落盘版本，并提供放弃任务或从最近完整版本重启的出口。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L438)
+- **初稿落盘后章卡未刷新（已复现）**。`drafting` 已发送预分配的 `documentId`，`review-basic` 只增加 `revision`。零问题流程的组件回放直到 `run_finished` 才触发首次刷新，作者在校审期间读不到初稿。需要识别首次出现有效修订号的进度事件。[PreviewPane.tsx](../../../../apps/client/src/components/PreviewPane.tsx#L441)
+
+#### P2
+
+- **跨阶段重复入队**。基础和逻辑阶段的问题类型集合互斥，去重键含类型和完整证据。例如同一句错称谓同时违背伏笔真相时，会进入两套修复预算。应合并同源问题并保留两阶段证据。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L107)
+- **后续补丁可使已通过的问题复发而跳过复验**。程序只看上一轮验收短引是否从全文消失。同一句仍在别段，或相关事实改动而短引保留时，旧问题继续显示已修复。应按本轮编辑触及的目标和相关证据触发复验。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L447)
+- **复验覆盖原轮次记录**。后一次复验覆写上次尝试的验收结论、理由和引文，过程卡会把后续失败挂在原修复轮次下。应按轮次追加复验记录。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L332)
+- **定位失败耗尽业务尝试次数**。`unresolved` 会计入 `attempts`，且无法通过验收，连续三次即可关闭一项从未收到有效补丁的记录。应将定位失败纳入有限的执行重试或中断处理。[revision-review.ts](agents/chapter-writing-agent/revision-review.ts#L226)
+- **长邻章全文超出模型请求预算**。阶段 1、2 和逐项验收反复注入邻章全文，恢复还会复用同一超长快照。应使用有出处的相关片段和按需补读。[index.ts](agents/chapter-writing-agent/index.ts#L361)
+- **暂存提交覆盖较新的定稿状态（已复现）**。从草稿暂存后将基版标为定稿，再提交暂存会提升一份草稿。提交事务应重新核对基版作者状态，并继承最新状态或报告冲突。[document-store.ts](../state/document-store.ts#L244)
+- **人工改写后可跳到错误原句**。定位只查当前全文中的唯一短引。原锚句删除后，若另一段仍有同样短引，就会跳到该段。应验证原位置，无法确认时显示「原位置已变化」。[OutlineNodeCard.tsx](../../../../apps/client/src/components/OutlineNodeCard.tsx#L277)
+- **重生成过程可显示上一任务的问题清单**。新任务首条问题事件到达前，过程卡从小说详情回读旧问题，缺少校审任务 ID 匹配。应按当前任务隔离问题清单。[PreviewPane.tsx](../../../../apps/client/src/components/PreviewPane.tsx#L543)
+
 ## 待办与后续接入点
 
 ### 正文章序与伏笔持续约束（2026-10-14 评估，剩余任务包待确认）
