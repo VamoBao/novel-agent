@@ -107,3 +107,38 @@ test("重新生成保留旧正文，失败后重试仍先确认覆盖", async()=
   expect(r.during).toBe("旧正文，完整保留。");expect(r.kept).toBe(r.during);expect(r.notice).toContain("原有正文仍保留");
   expect(r.confirmedAgain).toBe(true);expect(r.callsBeforeRetry).toBe(1);expect(r.calls).toBe(2);expect(r.status).toBe("preparing");
 });
+
+// 初稿落盘后立即刷新章卡：drafting 已带预分配 documentId，首个有效 revision 才算真正落盘，
+// 同版本后续进度不重复刷新（否则校审期间作者读不到初稿）。
+test("初稿落盘即刷新章卡，同版本进度不重复触发", async()=>{
+  const script=`
+    import {Window} from 'happy-dom';import {novelDetailSchema} from '@novel/shared';
+    const dom=new Window();Object.assign(globalThis,{window:dom,document:dom.document,IS_REACT_ACT_ENVIRONMENT:true});
+    const {act,createElement}=await import('react');
+    const {createRoot}=await import('react-dom/client');const {PreviewPane}=await import('./src/components/PreviewPane');
+    let message,saved=0;
+    dom.agent={onMessage:cb=>{message=cb;return()=>{}},onExit:()=>()=>{},start:async()=>{},stop:async()=>{}};
+    const detail=novelDetailSchema.parse({novel:{id:'n',name:'小说',pinned:false,favorite:false,createdAt:'',updatedAt:''},worldview:null,characters:[],migrations:[],migrationVersions:[],documents:[],foreshadows:[],locations:[],styleReferences:[],outlineNodes:[{id:'a',parentId:'act',type:'chapter',name:'第一章',sort:1,summary:'林舟找到线索',keyPlotPoints:null,characterIds:null}]});
+    const box=dom.document.createElement('div');dom.document.body.append(box);const root=createRoot(box);
+    await act(async()=>root.render(createElement(PreviewPane,{detail,loading:false,error:null,selection:{kind:'outline',outlineNodeId:'a'},onDocumentSaved:()=>{saved++}})));
+    await act(async()=>[...box.querySelectorAll('button')].find(b=>b.textContent.includes('生成本章正文'))?.click());
+    const emit=async data=>act(async()=>message(data));
+    const base={type:'write-progress',chapterNodeId:'a',round:1,totalRounds:3,documentId:'doc-1',reviewRunId:'run-1'};
+    // 初稿阶段：预分配 ID 但还没有修订号 → 不刷新
+    await emit({...base,phase:'drafting'});const afterDraft=saved;
+    // 初稿落盘：首个有效修订号 → 刷新一次
+    await emit({...base,phase:'review-basic',revision:1});const afterLanded=saved;
+    // 同版本后续进度（复审阶段仍带同一修订号）→ 不再重复刷新
+    await emit({...base,phase:'review-logic',revision:1});const afterSame=saved;
+    await emit({...base,phase:'revising',revision:1});const afterRevise=saved;
+    const result={afterDraft,afterLanded,afterSame,afterRevise};
+    await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
+  `;
+  const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("../..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
+  const [out,err,code]=await Promise.all([new Response(proc.stdout).text(),new Response(proc.stderr).text(),proc.exited]);
+  expect(err).toBe("");expect(code).toBe(0);const r=JSON.parse(out);
+  expect(r.afterDraft).toBe(0);
+  expect(r.afterLanded).toBe(1);
+  expect(r.afterSame).toBe(1);
+  expect(r.afterRevise).toBe(1);
+});

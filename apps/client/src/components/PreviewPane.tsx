@@ -444,8 +444,17 @@ export function PreviewPane({
         updateSession({ ...current, status: "completed", endedAt: Date.now() });
         onSavedRef.current?.();
       } else if (message.type === "write-progress") {
-        updateSession(advanceWriteSession(current, message));
-        if (message.chapterNodeId === current.chapterNodeId && message.revision !== undefined && message.documentId !== current.progress?.documentId) onSavedRef.current?.();
+        const next = advanceWriteSession(current, message);
+        updateSession(next);
+        // 初稿落盘即刷新章卡：drafting 已发出预分配的 documentId，此后只有 revision 增长——
+        // 首个带「有效修订号」的进度事件才算真正落盘（任务首次出现版号），之后仅在换版本时再刷新。
+        if (message.chapterNodeId === current.chapterNodeId && message.revision !== undefined) {
+          const landedRevision = next.progress?.revision;
+          const firstLanding = current.progress?.revision === undefined;
+          const versionChanged = message.documentId !== undefined
+            && message.documentId !== current.progress?.documentId;
+          if ((firstLanding && landedRevision !== undefined) || versionChanged) onSavedRef.current?.();
+        }
       } else if (message.type === "error" && message.fatal) {
         updateSession({ ...current, status: "failed", endedAt: Date.now(), error: message.message });
         void window.agent.stop();
