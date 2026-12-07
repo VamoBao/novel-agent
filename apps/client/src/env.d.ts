@@ -5,6 +5,7 @@ import type { UiState } from "../electron/ui-state";
 import type {
   AgentMessage,
   AgentStartOptions,
+  ChapterReviewAbandoned,
   Character,
   CharacterEntry,
   CharacterMigrationEntry,
@@ -39,8 +40,11 @@ declare global {
       setWritingPrefs: (novelId: string, prefs: NovelWritingPrefs) => Promise<NovelListItem>;
       setNovelCreationParams: (novelId: string, patch: NovelCreationParamsPatch) => Promise<NovelListItem>;
       setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus) => Promise<DocumentStatus>;
-      /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, wordCount }（正文 ID 不变） */
+      /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, revision, wordCount }
+       *  （保存新建人工修订版，id 为保存后的当前正文 ID） */
       documentHistory?: (request: DocumentHistoryRequest) => Promise<DocumentEntry>;
+      /** 放弃本章未完成的校审任务（解锁章卡，已落盘版本与问题清单保留） */
+      abandonChapterReview?: (novelId: string, chapterNodeId: string) => Promise<ChapterReviewAbandoned>;
       editDocumentRevision?: (request: DocumentRevisionRequest) => Promise<DocumentRevisionResult>;
       saveDocumentContent: (novelId: string, documentId: string, content: string) => Promise<DocumentSaved>;
       /** 关闭窗口前主进程的询问：保存完未保存的正文修改后经 resolveClose 回报 */

@@ -375,6 +375,7 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     chapter: { novelId, chapterId: chapterNodeId, partName: part.node.name, chapterName: chapter.node.name },
     outputDir, existingId: existing?.id ?? null, context: reviewContext, neighbors: reviewNeighbors,
     model, reviewModel, ...(abortSignal ? { signal: abortSignal } : {}),
+    notify: (message) => channel.notify(message),
     generate: async () => {
       const startedAt = performance.now();
       const initial = await generateText({

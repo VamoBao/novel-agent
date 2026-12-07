@@ -17,6 +17,7 @@ import { WorkflowInstanceStore } from "./state/workflow-instance-store";
 import { writeDocumentArtifact } from "./output/document-writer";
 import { countDocumentWords } from "@novel/shared";
 import {
+  abandonChapterReview,
   addMigrationEntry,
   addStyleEntry,
   buildNovelDetail,
@@ -953,5 +954,48 @@ describe("query CLI save-document-content（手动编辑保存）", () => {
       return "";
     })()).toContain("用法");
     await rm(dir, { recursive: true, force: true });
+  });
+});
+
+describe("query abandon-chapter-review（放弃未完成的校审）", () => {
+  test("置任务不活动并解锁章卡；无任务 / 章节不属于该小说时报可读错误", async () => {
+    const { db, outputDir } = await newFixture();
+    const id = "aaaaaaaa-0000-7000-8000-000000000041";
+    new NovelStore(db).createNovel({ id });
+    const outlines = new OutlineStore(db);
+    const [, act] = outlines.saveOutlineTree(id, [
+      { name: "第一部", summary: "梗概", acts: [{ name: "第一幕", summary: "幕", keyPlotPoints: ["点"] }] },
+    ]);
+    const [chapter] = outlines.saveChapters(id, act!.id, [{ name: "第一章", summary: "开场" }]);
+    const document = new DocumentStore(db).saveChapterDocument(
+      id, chapter!.id, writeDocumentArtifact(join(id, "第一章.md"), "初稿", outputDir), 2,
+    );
+    try {
+      expect(() => abandonChapterReview(db, id, chapter!.id)).toThrow("没有未完成的校审任务");
+
+      // 造一条活动校审任务（含工作稿检查点）
+      const workPath = join(outputDir, "work.checkpoint");
+      await writeFile(workPath, "工作稿");
+      db.exec(`
+        INSERT INTO chapter_review_runs (id, chapter_id, active, state) VALUES
+        ('abandon-run', '${chapter!.id}', 1, '${JSON.stringify({
+          novelId: id, chapterId: chapter!.id, expectedCurrent: document.id, initialId: document.id,
+          documentId: document.id, stage: "verify", limit: 3, round: 1, step: 0, workPath,
+        })}');
+      `);
+      expect(abandonChapterReview(db, id, chapter!.id)).toEqual({ runId: "abandon-run", chapterId: chapter!.id });
+      // 任务不再活动、工作稿清理；正文行与问题快照保留
+      expect(db.prepare("SELECT active FROM chapter_review_runs WHERE id = 'abandon-run';").get()).toEqual({ active: 0 });
+      expect(existsSync(workPath)).toBe(false);
+      expect(new DocumentStore(db).getDocumentByChapter(chapter!.id)?.id).toBe(document.id);
+      // 放弃后同一章可以新建校审任务（唯一活动索引不再冲突）
+      db.exec(`
+        INSERT INTO chapter_review_runs (id, chapter_id, active, state) VALUES
+        ('next-run', '${chapter!.id}', 1, '{}');
+      `);
+      expect(() => abandonChapterReview(db, id, "no-such-chapter")).toThrow("章节节点不存在或不属于该小说");
+    } finally {
+      db.close();
+    }
   });
 });

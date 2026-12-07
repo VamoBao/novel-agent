@@ -1,4 +1,4 @@
-import { documentEntrySchema, documentHistoryRequestSchema, documentRevisionRequestSchema, documentRevisionResultSchema } from "@novel/shared";
+import { chapterReviewAbandonedSchema, documentEntrySchema, documentHistoryRequestSchema, documentRevisionRequestSchema, documentRevisionResultSchema } from "@novel/shared";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from "electron";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -548,6 +548,16 @@ ipcMain.handle("library:editDocumentRevision", async (_event, input: unknown) =>
   const request = documentRevisionRequestSchema.parse(input);
   const result = await runLibraryQuery(["edit-document-revision"], 8000, JSON.stringify(request));
   return documentRevisionResultSchema.parse(result);
+});
+
+/** 放弃本章未完成的校审任务：解锁章卡（编辑 / 重试），已落盘版本与问题清单保留 */
+ipcMain.handle("library:abandonChapterReview", async (_event, novelId: unknown, chapterNodeId: unknown) => {
+  if (typeof novelId !== "string" || !novelId || typeof chapterNodeId !== "string" || !chapterNodeId) {
+    throw new Error("放弃校审缺少小说或章节标识。");
+  }
+  return chapterReviewAbandonedSchema.parse(
+    await runLibraryQuery(["abandon-chapter-review", novelId, chapterNodeId]),
+  );
 });
 
 /** 渲染进程对关闭询问的回报：可以关闭则退出应用；有未保存修改未能保存则留在应用内 */

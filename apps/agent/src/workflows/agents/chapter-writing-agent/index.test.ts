@@ -1,6 +1,6 @@
 import { modelMessageSchema, type ModelMessage } from "ai";
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1026,6 +1026,60 @@ describe("writeChapter", () => {
       documentId, expectedCurrent: committed.id }, ctx.outputDir);
     expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)?.id).toBe(documentId);
     expect(review.documentIssues(documentId)[0]?.status).toBe("closed");
+  });
+
+  test("验收阶段工作稿已被移走：回退最近完整版本继续结算，不再反复失败锁章", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    const wrong = { paragraph: 1, quote: "灵脉" };
+    reviewScript = {
+      basic: [{ kind: "text", description: "错写", guidance: "改写", acceptance: "改妥",
+        evidence: [wrong], references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }] }],
+    };
+    repairScript = [({ issue: item }) => ({ proposal: "patched", reason: "已改",
+      edits: [{ targetId: item.targets[0]!.targetId, text: "灵脉之力" }] })];
+    // 第一次在验收阶段中断，留下工作稿检查点
+    verificationScript = [new Error("验收中断")];
+    await expect(writeChapter(options)).rejects.toThrow("验收中断");
+    const review = new ChapterReviewStore(ctx.db);
+    const withWork = review.active(ctx.chapterNodeId)!;
+    expect(withWork.stage).toBe("verify");
+    expect(withWork.workPath).toBeDefined();
+    // 模拟检查点被外部移走：后续恢复不再因文件不可读而反复失败
+    rmSync(withWork.workPath!, { force: true });
+    const channel = new FakeChannel([]);
+    const { documentId } = await writeChapter({ ...options, channel });
+    // 回退到最近完整版本继续结算并完成：任务收尾、正文可读、章卡解锁
+    expect(review.active(ctx.chapterNodeId)).toBeUndefined();
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)?.id).toBe(documentId);
+    expect(channel.notifies.some(n => n.includes("校审工作稿已不可读"))).toBeTrue();
+    expect(ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)?.node.status).toBe("completed");
+    // 待验收项退回 pending（未消耗业务尝试），下一轮可继续修复
+    const [issue] = review.issues(withWork.id);
+    expect(issue?.status).toBe("pending");
+    expect(issue?.attempts).toBe(1);
+  });
+
+  test("放弃校审：任务置不活动解锁章卡，已落盘版本与问题清单保留", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    reviewScript.error = new Error("校验模型超时");
+    await expect(writeChapter({
+      channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx,
+    })).rejects.toThrow("校验模型超时");
+    const review = new ChapterReviewStore(ctx.db);
+    const run = review.active(ctx.chapterNodeId)!;
+    const draft = ctx.documentStore.getDocument(run.initialId)!;
+
+    ctx.db.transaction(() => review.abandon(ctx.chapterNodeId, run.id)).immediate();
+    // 任务不再活动：章卡按历史查看，编辑 / 重试入口解锁
+    expect(review.active(ctx.chapterNodeId)).toBeUndefined();
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)?.id).toBe(draft.id);
+    expect(review.latestForNovel(NOVEL_ID).map(item => item.id)).toEqual([run.id]);
+    // 放弃后编辑保存不再被校审写锁拒绝
+    const saved = ctx.documentStore.updateDocumentContent(NOVEL_ID, draft.id, "作者接手改写。", ctx.outputDir);
+    expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)?.id).toBe(saved.id);
   });
 
 });

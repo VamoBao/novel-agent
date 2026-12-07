@@ -1,12 +1,13 @@
 import { documentHistoryRequestSchema, documentRevisionRequestSchema } from "@novel/shared";
 import { ChapterReviewStore } from "./state/chapter-review-store";
-import { unlinkSync } from "node:fs";
+import { rmSync, unlinkSync } from "node:fs";
 import { WorkflowInstanceStore } from "./state/workflow-instance-store";
 import {
   characterEntrySchema,
   characterMigrationEntrySchema,
   characterMigrationPatchSchema,
   characterSchema,
+  chapterReviewAbandonedSchema,
   documentSavedSchema,
   documentStatusSchema,
   foreshadowSchema,
@@ -22,6 +23,7 @@ import {
   tokenUsageYearSchema,
   type Character,
   type CharacterEntry,
+  type ChapterReviewAbandoned,
   type CharacterMigrationEntry,
   type CharacterMigrationPatch,
   type DocumentEntry,
@@ -67,8 +69,11 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  *   / `favorite|unfavorite <novelId>` / `delete <novelId>`（级联删除关联数据并清理
  *   output 产物——大纲 JSON 与正文文件）
  *   / `set-document-status <novelId> <documentId> <draft|final|published>`
- *   / `save-document-content <novelId> <documentId>`（手动编辑保存：草稿 / 定稿正文原地覆盖，
- *   正文内容经 **stdin** 传入——不进 argv，不受命令行长度上限约束、不出现在进程参数里）
+ *   / `save-document-content <novelId> <documentId>`（手动编辑保存：新建人工修订版并提升为当前，
+ *   旧版保留可回溯；正文内容经 **stdin** 传入——不进 argv，不受命令行长度上限约束、
+ *   不出现在进程参数里）
+ *   / `abandon-chapter-review <novelId> <chapterNodeId>`（放弃本章未完成的校审任务：
+ *   置不活动解锁章卡，已落盘版本与问题清单保留）
  *   / `set-novel-creation-params <novelId> <创作条件JSON>` / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max
  *   两项全量替换，null=清空回落系统设置）
  *   / `add-character <novelId> <角色卡JSON>`（新增角色，version=1）
@@ -259,9 +264,9 @@ export function setNovelFavorite(
   return toListItem(new NovelStore(db).setNovelFavorite(novelId, favorite));
 }
 
-/** save-document-content 载荷：手动编辑后的正文写回原文件并更新字数（草稿 / 定稿可编辑；
- *  已发布 / 正文被替换 / 空内容 / 文件缺失由 store 抛可读错误，旧正文零影响），
- *  返回 { id, wordCount }——正文 ID 不变。 */
+/** save-document-content 载荷：手动编辑后的正文新建人工修订版并提升为当前（草稿 / 定稿可编辑；
+ *  已发布 / 校审进行中 / 正文被替换 / 空内容 / 文件缺失由 store 抛可读错误，旧正文零影响），
+ *  返回 { id, revision, wordCount }——内容有变化时 id 是新版本 ID。 */
 export function saveDocumentContent(
   db: ReturnType<typeof openDatabase>,
   novelId: string,
@@ -270,6 +275,23 @@ export function saveDocumentContent(
   outputDir: string = OUTPUT_DIR,
 ): DocumentSaved {
   return new DocumentStore(db).updateDocumentContent(novelId, documentId, content, outputDir);
+}
+
+/** abandon-chapter-review 载荷：放弃本章未完成的校审任务（确定性失败或工作稿不可恢复时
+ *  的唯一出口）。任务置不活动解锁章卡，已落盘版本与问题清单保留，工作稿文件尽力清理。 */
+export function abandonChapterReview(
+  db: ReturnType<typeof openDatabase>,
+  novelId: string,
+  chapterNodeId: string,
+): ChapterReviewAbandoned {
+  const chapter = new OutlineStore(db).getOutlineNode(chapterNodeId);
+  if (!chapter || chapter.novelId !== novelId) throw new Error(`章节节点不存在或不属于该小说：${chapterNodeId}`);
+  const queue = new ChapterReviewStore(db);
+  const run = queue.active(chapterNodeId);
+  if (!run) throw new Error("该章没有未完成的校审任务");
+  queue.abandon(chapterNodeId, run.id);
+  if (run.workPath) rmSync(run.workPath, { force: true });
+  return chapterReviewAbandonedSchema.parse({ runId: run.id, chapterId: chapterNodeId });
 }
 
 /** delete 载荷：级联删除关联数据 + best-effort 清理 output 产物（章节正文文件按
@@ -587,6 +609,12 @@ async function main(argv: string[]): Promise<number> {
         const content = await Bun.stdin.text();
         const saved = saveDocumentContent(db, novelId, documentId, content);
         process.stdout.write(`${JSON.stringify(documentSavedSchema.parse(saved))}\n`);
+        return 0;
+      }
+      case "abandon-chapter-review": {
+        const [chapterNodeId] = rest;
+        if (!novelId || rest.length !== 1 || !chapterNodeId) break;
+        process.stdout.write(`${JSON.stringify(abandonChapterReview(db, novelId, chapterNodeId))}\n`);
         return 0;
       }
       case "rename":

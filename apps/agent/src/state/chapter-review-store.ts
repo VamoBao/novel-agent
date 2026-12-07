@@ -98,6 +98,16 @@ export class ChapterReviewStore {
       .run(JSON.stringify(run), Number(run.stage !== "complete"), run.id);
   }
 
+  /** 放弃本章校审任务：任务行置为不活动（不再锁章），工作稿由调用方清理。
+   *  已落盘的完整版本与问题清单保留（历史可查），旧当前版照常可读。 */
+  abandon(chapterId: string, runId: string): void {
+    this.db.transaction(() => {
+      const current = this.active(chapterId);
+      if (!current || current.id !== runId) throw new Error("找不到要放弃的校审任务，可能已完成");
+      this.db.prepare("UPDATE chapter_review_runs SET active = 0 WHERE id = ?;").run(runId);
+    }).immediate();
+  }
+
   issues(runId: string): StoredIssue[] {
     const rows = this.db.prepare("SELECT state FROM chapter_review_issues WHERE run_id = ? ORDER BY rowid;")
       .all(runId) as { state: string }[];

@@ -178,6 +178,14 @@ export const documentSavedSchema = z.object({
 });
 export type DocumentSaved = z.infer<typeof documentSavedSchema>;
 
+/** abandon-chapter-review 命令的结果：被放弃的校审任务。任务行置为不活动（解锁章卡），
+ *  已落盘的完整版本与问题清单保留（历史可查），旧当前版照常可读。 */
+export const chapterReviewAbandonedSchema = z.object({
+  runId: z.string().min(1).describe("被放弃的校审任务 ID"),
+  chapterId: z.string().min(1).describe("所属章节点 ID"),
+});
+export type ChapterReviewAbandoned = z.infer<typeof chapterReviewAbandonedSchema>;
+
 /** delete 命令的结果：被删除的小说创作 ID */
 export const novelDeletedResultSchema = z.object({
   deleted: z.string().min(1).describe("被删除的小说创作 ID"),

@@ -72,6 +72,8 @@ interface OutlineNodeCardProps {
   versions?: DocumentRevisionHistoryEntry[] | undefined;
   pendingReview?: boolean | undefined;
   onResumeReview?: () => void;
+  /** 放弃未完成的校审（工作稿不可恢复 / 确定性失败的出口）；不传则不显示 */
+  onAbandonReview?: (() => void) | undefined;
   onSaveDocumentContent?: ((content: string) => Promise<DocumentSaved | void>) | undefined;
   /** 本章登场人物名（章节规划确认时绑定的 characterIds 经详情 characters 解析，
    *  未匹配兜底原 ID；未绑定（旧数据）传 null/undefined 不渲染区块） */
@@ -123,6 +125,7 @@ export function OutlineNodeCard({
   versions,
   pendingReview,
   onResumeReview,
+  onAbandonReview,
   castNames,
   staleMigrations,
   writing = false,
@@ -166,7 +169,8 @@ export function OutlineNodeCard({
         disabledReason={node.summary === null ? "缺少章节概述"
           : editing ? "正文编辑中，请先完成编辑" : undefined}
         currentIssueCount={document?.issues?.filter(issue => issue.status === "closed").length}
-        onStart={onWriteChapter} onRetry={onResumeReview ?? (document ? onRegenerateChapter : onWriteChapter)} /> : null}
+        onStart={onWriteChapter} onRetry={onResumeReview ?? (document ? onRegenerateChapter : onWriteChapter)}
+        {...(pendingReview && onAbandonReview ? { onAbandon: onAbandonReview } : {})} /> : null}
       <section className="viewcard">
         <p className="card-label">梗概</p>
         {node.summary ? (

@@ -177,6 +177,7 @@ export {
   novelDetailSchema,
   documentSavedSchema,
   novelDeletedResultSchema,
+  chapterReviewAbandonedSchema,
   type NovelListItem,
   type CharacterEntry,
   type OutlineNodeEntry,
@@ -187,6 +188,7 @@ export {
   type NovelDetail,
   type DocumentSaved,
   type NovelDeletedResult,
+  type ChapterReviewAbandoned,
 } from "./query";
 export { AGENT_BIN_TARGETS, agentBinFileName, type AgentBinEntry } from "./agent-bin";
 export { localUsageDate, tokenUsageSnapshotSchema, tokenUsageYearSchema, type TokenUsageSnapshot } from "./token-usage";

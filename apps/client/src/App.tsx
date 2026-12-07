@@ -270,6 +270,15 @@ export function App() {
     }
   };
 
+  /** 放弃本章未完成的校审：二次确认后置任务不活动（解锁章卡，已落盘版本与问题清单
+   *  保留），随后刷新详情——校审状态从「未完成」变为可按历史查看。 */
+  const handleAbandonReview = async (novelId: string, chapterNodeId: string): Promise<void> => {
+    if (!window.agent.abandonChapterReview) throw new Error("当前宿主不支持放弃校审。");
+    if (!window.confirm("放弃本次校审？已保存的正文版本与问题清单会保留，本章将解锁编辑与重新生成。")) return;
+    await window.agent.abandonChapterReview(novelId, chapterNodeId);
+    if (selectedIdRef.current === novelId) await reloadDetail(novelId);
+  };
+
   /** 正文手动编辑保存成功：保存链路新建人工修订版本并提升为当前版（旧版保留可回溯），
    *  返回的 ID 已不是基版 ID——先按返回 ID 更新本章正文的字数、内容与清空的文风评分
    *  （编辑体验即时），再整份刷新详情：版本列表、问题快照与章节点绑定都变了。
@@ -738,6 +747,7 @@ export function App() {
             onForeshadowSaved={handleForeshadowSaved}
             onDocumentSaved={handleDocumentSaved}
             onDocumentStatusChange={handleDocumentStatusChange}
+            onAbandonReview={handleAbandonReview}
             onSaveDocumentContent={handleDocumentContentSave}
             creatingStyle={creatingStyle}
             onStyleCreatedSubmitted={handleStyleCreated}

@@ -5,6 +5,7 @@ import type { UiState } from "./ui-state";
 import type {
   AgentMessage,
   AgentStartOptions,
+  ChapterReviewAbandoned,
   Character,
   CharacterEntry,
   CharacterMigrationEntry,
@@ -62,9 +63,13 @@ contextBridge.exposeInMainWorld("agent", {
     ipcRenderer.invoke("library:setNovelCreationParams", novelId, patch),
   setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus): Promise<DocumentStatus> =>
     ipcRenderer.invoke("library:setDocumentStatus", novelId, documentId, status),
-  /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, wordCount }（正文 ID 不变） */
+  /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, revision, wordCount }
+   *  （保存新建人工修订版，id 为保存后的当前正文 ID） */
   documentHistory: (request: DocumentHistoryRequest): Promise<DocumentEntry> =>
     ipcRenderer.invoke("library:documentHistory", request),
+  /** 放弃本章未完成的校审任务（解锁章卡，已落盘版本与问题清单保留） */
+  abandonChapterReview: (novelId: string, chapterNodeId: string): Promise<ChapterReviewAbandoned> =>
+    ipcRenderer.invoke("library:abandonChapterReview", novelId, chapterNodeId),
   editDocumentRevision: (request: DocumentRevisionRequest): Promise<DocumentRevisionResult> =>
     ipcRenderer.invoke("library:editDocumentRevision", request),
   saveDocumentContent: (novelId: string, documentId: string, content: string): Promise<DocumentSaved> =>

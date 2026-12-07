@@ -51,6 +51,8 @@ interface PreviewPaneProps {
   /** 章节正文生成完成（run_finished）后刷新详情（章节点 id 稳定，选中保持） */
   onDocumentSaved?: () => void;
   onDocumentStatusChange?: (novelId: string, documentId: string, status: DocumentStatus) => Promise<void>;
+  /** 放弃本章未完成的校审任务（工作稿不可恢复或确定性失败时的出口）；不传则不显示入口 */
+  onAbandonReview?: ((novelId: string, chapterNodeId: string) => Promise<void>) | undefined;
   /** 保存手动编辑后的正文（草稿 / 定稿）；不传则章卡不显示编辑入口。
    *  服务端可能新建人工修订版本——返回保存后的当前正文 ID 与修订号，供编辑器跟进 */
   onSaveDocumentContent?: (novelId: string, documentId: string, content: string) => Promise<DocumentSaved | void>;
@@ -406,6 +408,7 @@ export function PreviewPane({
   onForeshadowSaved,
   onDocumentSaved,
   onDocumentStatusChange,
+  onAbandonReview,
   onSaveDocumentContent,
   creatingStyle = false,
   onStyleCreatedSubmitted,
@@ -554,7 +557,10 @@ export function PreviewPane({
               stageResults: [], reviewRunId: review.id, documentId: review.documentId, note: review.note },
             reports: [], issues: review.issues,
           } : undefined}
-          {...(pendingReview ? { onResumeReview: () => startWriteChapter(detail.novel.id, node.id) } : {})}
+          {...(pendingReview ? {
+            onResumeReview: () => startWriteChapter(detail.novel.id, node.id),
+            ...(onAbandonReview ? { onAbandonReview: () => onAbandonReview(detail.novel.id, node.id) } : {}),
+          } : {})}
           onWriteChapter={
             node.type === "chapter"
               ? () => startWriteChapter(detail.novel.id, node.id)

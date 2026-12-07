@@ -50,12 +50,19 @@ interface RevisionReviewOptions {
   usage: (phase: "reviewing" | "revising", caller: LanguageModelV4, round: number,
     startedAt: number, usage: LanguageModelUsage) => void;
   progress: (phase: WriteProgressPhase, run: ReviewRun, issue?: StoredIssue) => void;
+  /** 恢复 / 降级等需要作者知晓的提示（可选，缺省静默） */
+  notify?: (message: string) => void;
 }
 
 function loadText(path: string): string {
   const content = readDocumentArtifact(path);
   if (content === null) throw new Error("校审稿件文件无法读取");
   return content;
+}
+
+/** 文本是否可读（恢复判断用，不抛错） */
+function readTextOrNull(path: string): string | null {
+  return readDocumentArtifact(path);
 }
 
 function locateUnique(text: string, quote: string): number | null {
@@ -437,24 +444,36 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
           break;
         case "verify": {
           const workPath = run.workPath;
-          const work = workPath ? loadText(workPath) : text;
+          // 工作稿检查点被移走（磁盘清理、外部移动）时不再反复失败锁章：
+          // 退回本轮已落盘的完整版本（document）继续结算，丢弃未结算的待验收项
+          const work = workPath ? readTextOrNull(workPath) : text;
+          const workMissing = work === null;
+          if (workMissing) {
+            options.notify?.("⚠️ 校审工作稿已不可读，已回退到最近完整版本继续结算");
+            for (const issue of queue.issues(run.id)) {
+              if (issue.status === "awaitingVerification") {
+                queue.saveIssue({ ...issue, status: "pending" });
+              }
+            }
+          }
+          const settled = work ?? text;
           for (const issue of queue.issues(run.id)) {
             if (issue.status !== "awaitingVerification") continue;
             progress("review-verification", run, issue);
-            await verifyIssue(options, queue, run, issue, work, references);
+            await verifyIssue(options, queue, run, issue, settled, references);
             progress("review-verification", run, queue.issues(run.id).find(item => item.id === issue.id));
           }
           for (const issue of queue.issues(run.id)) {
             const attempt = issue.history.at(-1);
-            const editedEvidence = attempt?.quotes?.some(quote => !work.includes(quote));
+            const editedEvidence = attempt?.quotes?.some(quote => !settled.includes(quote));
             if (issue.status !== "fixed" || !editedEvidence || attempt?.verifiedRound === run.round) continue;
-            await verifyIssue(options, queue, run, issue, work, references, true);
+            await verifyIssue(options, queue, run, issue, settled, references, true);
           }
           const failed = queue.issues(run.id).filter(issue => issue.status === "verificationFailed");
           const closed = failed.filter(issue => issue.attempts >= run.limit);
           signal?.throwIfAborted();
           if (!run.nextDocumentId) update({ nextDocumentId: generateUuidV7() });
-          saveVersion(run.nextDocumentId!, document.id, work, "reviewed", {
+          saveVersion(run.nextDocumentId!, document.id, settled, "reviewed", {
             stage: failed.length > closed.length ? "repair" : "style", round: run.round + Number(failed.length > closed.length),
           }, closed);
           if (workPath) rmSync(workPath, { force: true });

@@ -93,13 +93,15 @@ function RevisionIssue({ issue }: { issue: ChapterIssue }) {
 }
 
 /** 任务结果与审校结果分开呈现，保存阶段不提前宣称正文已保存。 */
-export function ChapterWritingProgress({ chapterName, session, disabled = false, disabledReason, onStart, onRetry, currentIssueCount }: {
+export function ChapterWritingProgress({ chapterName, session, disabled = false, disabledReason, onStart, onRetry, onAbandon, currentIssueCount }: {
   chapterName: string;
   session?: ChapterWriteSession;
   disabled?: boolean;
   disabledReason?: string;
   onStart?: () => void;
   onRetry?: () => void;
+  /** 放弃未完成的校审（工作稿不可恢复 / 确定性失败）；有当前正文时解锁章卡继续人工编辑 */
+  onAbandon?: () => void;
   currentIssueCount?: number | undefined;
 }) {
   const [now, setNow] = useState(Date.now());
@@ -179,8 +181,15 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
           {progress?.note ? <p>{progress.note}</p> : null}
         </div>
       </div>
-      {status === "failed" ? <div className="writing-recovery"><p>{revisionReview ? "可以从已保存的步骤继续校审。" : session.replacing ? "原有正文仍保留，可继续阅读。" : "本次生成尚未确认保存。重新尝试将重新生成本章正文。"}</p>
-        {onRetry ? <button className="primary" disabled={disabled} onClick={onRetry}><RefreshCw size={15} aria-hidden />重新尝试</button> : null}</div> : null}
+      {status === "failed" ? <div className="writing-recovery">
+        <p>{revisionReview
+          ? "可以从已保存的步骤继续校审；若工作稿已无法恢复，可放弃本次校审（已保存版本保留）。"
+          : session.replacing ? "原有正文仍保留，可继续阅读。" : "本次生成尚未确认保存。重新尝试将重新生成本章正文。"}</p>
+        <div className="chapter-editor-actions">
+          {onRetry ? <button className="primary" disabled={disabled} onClick={onRetry}><RefreshCw size={15} aria-hidden />重新尝试</button> : null}
+          {onAbandon ? <button type="button" disabled={disabled} onClick={onAbandon}>放弃本次校审</button> : null}
+        </div>
+      </div> : null}
       {revisionReview ? (
         <div className="writing-reviews">
           <ol className="progress-steps writing-steps" aria-label="正文校审阶段">
