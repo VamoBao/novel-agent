@@ -71,22 +71,26 @@ function RevisionIssue({ issue }: { issue: ChapterIssue }) {
           <blockquote key={index}>{evidence.source === "prose" ? evidence.anchor.quote : evidence.quote}</blockquote>
         ))}
         <p>{issue.guidance}</p>
-        {(issue.history ?? []).map(attempt => (
-          <section key={attempt.round}>
-            <strong>第 {attempt.round} 次修复</strong>
-            <p>{attempt.reason}</p>
-            {attempt.changes.map((change, index) => (
-              <div key={index} className="writing-diff">
-                {change.before ? <del>{change.before}</del> : null}
-                <ins>{change.after}</ins>
-              </div>
-            ))}
-            {attempt.verification ? <p>验收 · {attempt.verification}</p> : null}
-            {attempt.observations?.map((item, index) => (
-              <p key={index}>供核对 · {item.description}「{item.quote}」</p>
-            ))}
-          </section>
-        ))}
+        {(issue.history ?? []).map((attempt, index) => {
+          // 复验记录（后续轮次复查已通过项）只带结论、没有改动，按轮次与序号展示
+          const recheck = attempt.proposal !== "patched" && attempt.changes.length === 0 && attempt.round !== attempt.verifiedRound;
+          return (
+            <section key={`${attempt.round}-${index}`}>
+              <strong>{recheck ? `第 ${attempt.verifiedRound ?? attempt.round} 轮复验` : `第 ${attempt.round} 次修复`}</strong>
+              {recheck ? null : <p>{attempt.reason}</p>}
+              {attempt.changes.map((change, index) => (
+                <div key={index} className="writing-diff">
+                  {change.before ? <del>{change.before}</del> : null}
+                  <ins>{change.after}</ins>
+                </div>
+              ))}
+              {attempt.verification ? <p>验收 · {attempt.verification}</p> : null}
+              {attempt.observations?.map((item, index) => (
+                <p key={index}>供核对 · {item.description}「{item.quote}」</p>
+              ))}
+            </section>
+          );
+        })}
       </div>
     </details>
   );

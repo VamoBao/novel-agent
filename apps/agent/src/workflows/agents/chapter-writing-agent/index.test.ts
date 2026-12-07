@@ -1030,6 +1030,12 @@ describe("writeChapter", () => {
     const rechecks = reappeared.history.filter(attempt => attempt.outcome === "verificationFailed");
     expect(rechecks.length).toBeGreaterThan(0);
     expect(Math.max(...rechecks.map(attempt => attempt.verifiedRound ?? 0))).toBeGreaterThan(1);
+    // 复验追加记录：首轮「已通过」的原记录与理由、引文保持原样（不被后续结论覆盖）
+    expect(reappeared.history[0]).toMatchObject({
+      round: 1, proposal: "patched", outcome: "fixed", verifiedRound: 1,
+    });
+    expect(reappeared.history[0]!.changes).not.toHaveLength(0);
+    expect(reappeared.history.filter(attempt => attempt.round === 1)).toHaveLength(1);
   });
 
   test("每轮保存整版，超限问题随人工提交或放弃保留各版独立状态", async () => {

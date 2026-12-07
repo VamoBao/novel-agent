@@ -400,9 +400,16 @@ async function verifyIssue(options: RevisionReviewOptions, queue: ChapterReviewS
           if ([...quotes, ...(observations ?? []).map(item => item.quote)].some(quote => !text.includes(quote)) || (passed && !quotes.length)) throw new Error("请引用当前稿件的真实证据");
           if (passed && attempt.proposal === "unresolved") throw new Error("本次没有提交可验收的修复");
           const status = passed ? (attempt.proposal === "dismiss" ? "dismissed" : "fixed") : "verificationFailed";
-          queue.saveIssue({ ...issue, status, reason,
-            history: [...issue.history.slice(0, -1), { ...attempt, outcome: status, verification: reason, quotes,
-              verifiedRound: run.round, ...(observations ? { observations } : {}) }] });
+          const conclusion = { outcome: status, verification: reason, quotes,
+            verifiedRound: run.round, ...(observations ? { observations } : {}) } as const;
+          // 首次验收：把结论写进最近一次修复记录。复验（后续轮次复查已通过项）：
+          // 追加一条只带结论的复验记录——原修复轮次的验收理由、引文与轮次不被覆盖，
+          // 过程卡按轮次展示「首轮通过 → 后续复验推翻」的完整轨迹。
+          const history = recheck && attempt.outcome !== undefined
+            ? [...issue.history, { round: run.round, proposal: attempt.proposal, reason: "复验已通过项",
+                changes: [], ...conclusion }]
+            : [...issue.history.slice(0, -1), { ...attempt, ...conclusion }];
+          queue.saveIssue({ ...issue, status, reason, history });
           done = true;
           return { saved: true };
         },
