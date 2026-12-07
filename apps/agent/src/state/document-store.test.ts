@@ -439,6 +439,22 @@ describe("DocumentStore.updateDocumentContent（手动编辑保存）", () => {
     },
   );
 
+  test("暂存后基版被标为定稿：提交时继承最新作者状态，不把章降回草稿", async () => {
+    const f = await editableFixture();
+    const base = f.store().getDocumentByChapter(f.chapterNodeId)!;
+    const identity = { novelId: NOVEL_ID, baseId: base.id, sessionId: crypto.randomUUID() };
+    // 从草稿开始暂存
+    const staged = f.store().editRevision({ ...identity, action: "stage", text: "暂存时的正文。" }, f.outputDir)!;
+    expect(f.store().getDocument(staged.id)?.status).toBe("draft");
+    // 暂存之后作者把基版标为定稿——提交应以最新状态为准
+    f.store().setDocumentStatus(NOVEL_ID, base.id, "final");
+    f.store().editRevision({ ...identity, action: "commit", revisionId: staged.id, fixedIds: [] }, f.outputDir);
+    expect(f.store().getDocumentByChapter(f.chapterNodeId)).toMatchObject({
+      id: staged.id, status: "final",
+    });
+    f.close();
+  });
+
   test("断点：提升当前版失败 → 事务回滚、新版本行与文件均不残留", async () => {
     const f = await editableFixture();
     f.raw().exec(`
