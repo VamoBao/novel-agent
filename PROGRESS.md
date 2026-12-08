@@ -9,7 +9,6 @@
 ## 待办
 
 - [ ] 2026-12-08 确认当前正文生成及校审 Agent 的各步骤是否均已入库，核对断点持久化覆盖情况以支撑中断后的恢复执行（涉及 `apps/agent/src/workflows/agents/chapter-writing-agent/`、`apps/agent/src/state/chapter-review-store.ts` 等；同步登记于 [正文 Agent 进度](apps/agent/src/workflows/agents/chapter-writing-agent/PROGRESS.md)）。
-- [ ] 2026-12-08 Token 用量统计改为按照模型 API 实际返回的用量数据进行统计（涉及 `apps/agent/src/token-usage.ts`、`apps/agent/src/state/token-usage-store.ts`、`packages/shared/src/token-usage.ts`、`apps/client/src/components/token-usage/`）。
 
 ## 已完成
 
