@@ -6,6 +6,11 @@
 
 - （当前无进行中需求。）
 
+## 待办
+
+- [ ] 2026-12-08 确认当前正文生成及校审 Agent 的各步骤是否均已入库，核对断点持久化覆盖情况以支撑中断后的恢复执行（涉及 `apps/agent/src/workflows/agents/chapter-writing-agent/`、`apps/agent/src/state/chapter-review-store.ts` 等；同步登记于 [正文 Agent 进度](apps/agent/src/workflows/agents/chapter-writing-agent/PROGRESS.md)）。
+- [ ] 2026-12-08 Token 用量统计改为按照模型 API 实际返回的用量数据进行统计（涉及 `apps/agent/src/token-usage.ts`、`apps/agent/src/state/token-usage-store.ts`、`packages/shared/src/token-usage.ts`、`apps/client/src/components/token-usage/`）。
+
 ## 已完成
 
 - 2026-12-08 [fix] 正文校审不再因模型返回其他阶段的问题类别而整章中断。两次初审的 schema 与规则按阶段收窄（基础：文本、设定；逻辑：事实、逻辑矛盾、伏笔错误、伏笔未兑现），越界类别收录并通知作者，结构化输出校验失败时按可解析条目继续，证据无法核验的单条跳过——修复「逻辑校验报文本错误即抛错、需从当前阶段重跑」的问题。两项新增回归（越界收录、结构失败抢救、证据跳过）与既有去重、邻章预算用例全绿；`bun run typecheck`、`bun run lint` 通过，本机全量测试存在既有 Windows 环境失败（临时目录 EBUSY），相对基线无新增。决策与取舍见 [DECISIONS](DECISIONS.md#2026-12-08-两阶段审校保留按阶段收窄问题类别并软兜底)，模块记录见 [workflows 进度](apps/agent/src/workflows/PROGRESS.md#已完成)。
