@@ -1,3 +1,14 @@
+## 2026-12-08 两阶段审校保留、按阶段收窄问题类别并软兜底
+
+- **背景**：基础校验与逻辑校验共用同一份 `proposalSchema`（六类问题全开放），只有 `schemaName` 与一句 instruction 不同。模型偶尔在逻辑阶段返回「文本错误」这类基础类问题（或反过来），触发程序硬拦截 `throw new Error("校审模型返回了其他阶段的问题类别")`，整章校审中断、需从当前阶段重跑。用户问这是否因为没有按 `basic` 区分 schema，以及是否应当合并两阶段。
+- **根因核实**：`generateObject` 的 `schemaName` 只是输出名，不参与约束；DeepSeek 缺省 `supportsStructuredOutputs=false`，schema 以「Return JSON …」文本注入 system（软提示，无约束解码），且本地还有一道 `allowed` 白名单硬校验——三道事实叠加才产生该错误。两阶段并非重复审校，而是「文本/设定」与「事实/逻辑/伏笔」的不相交类别分工，各自有独立的证据契约（`fact` 必须引用前章正文、`foreshadow-missing` 必须引用伏笔资料等）。
+- **备选方案**：①两阶段合并为一次审校（省一次调用、彻底消除跨阶段错误类别，但需改动协议/UI/测试与证据合并语义，且放弃第二遍细读与「先文本后逻辑」的收敛顺序，无法用数据判断收益）；②保留两阶段，仅按阶段收窄 schema 与规则；③保留现状、只放宽硬校验。**采用②**（用户 m00177 明确「不合并」）。
+- **结论**：`revision-review.ts` 新增 `BASIC_KINDS`/`LOGIC_KINDS` 与按类别拆分的 `kindRules`，`inspectInitial` 按阶段选 `basicReviewSchema`/`logicReviewSchema`，system 只列本阶段类别。硬抛改为软兜底：越界类别照常 `toIssue` 收录并 notify；`NoObjectGeneratedError` 时用 `salvageProposals` 按可解析条目继续；证据无法核验的条目跳过并 notify——单条异常不再中断整章校审。
+- **保留 `issue.stage = run.stage`（不改按 kind 重归）**：跨阶段去重依赖 `item.stage !== issue.stage` 的合并语义（`revision-review.ts` 审核去重段），把基础阶段报出的逻辑类问题改记到逻辑阶段会让「同句证据跨阶段合并」失效并多占一份修复预算。
+- **为什么不在本次合并两阶段**：合并的收益是省一次调用与一次输出，但两类问题证据契约不同、合并后 prompt 与证据校验必然二选一（要么放宽证据守卫、要么在单次调用里要求模型自行分流），代价大于收益；且跨阶段重复入队率与真实失败率尚无数据。若后续数据表明重复率与调用成本占主导、合并没有降低召回，再按设计规格调整协议与 UI。
+- **代价**：收窄后的 schema 在强约束 provider（OpenAI strict 等）下可能让模型因类别不符而反复重试；软兜底会把越界问题留在队列里，需要在过程卡通知中阅读（已带类别名）；两阶段调用次数不变。
+- **验证**：`index.test.ts` 新增 3 项回归（逻辑阶段返回基础类问题收录并继续、结构化输出失败按条目抢救、证据不成立跳过并通知），连同既有 985-996 行去重用例与 1056 行邻章预算用例全部通过；`bun run typecheck`、`bun run lint` 通过；本机全量 `bun run test` 存在环境性失败（Windows 临时目录 EBUSY 与既有 Electron 集成失败），相对基线无新增真实失败。真实模型未参与验证。
+
 ## 2026-12-07 设置页新增模型连通性测试（分层走 query CLI，业务失败仍 exit 0）
 
 - **背景**：设置页三组模型（Agent 会话 / 写作 / 校审）此前只能静态校验——`describeAgentModelConfigError` 只查 provider 合法性与模型名是否为空。把 Key 填错、Base URL 指向不存在的服务、模型名在该接口下不存在，都要等真正生成小说时才暴露，且报错混在业务流程里难以定位。用户要求三组各加一个连通性测试。

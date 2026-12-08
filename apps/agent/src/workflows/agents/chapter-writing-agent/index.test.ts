@@ -1,4 +1,4 @@
-import { modelMessageSchema, type ModelMessage } from "ai";
+import { modelMessageSchema, NoObjectGeneratedError, type ModelMessage } from "ai";
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -37,6 +37,8 @@ let reviewScript: {
   logic?: unknown[];
   style?: { score: number | null };
   error?: Error;
+  /** 仅下一次 generateObject 抛出的错误（模拟结构化输出校验失败后恢复） */
+  errorOnce?: Error;
 } = {};
 let repairScript: Array<(context: {
   issue: { targets: Array<{ targetId: string }> };
@@ -61,11 +63,17 @@ function writingMessage(index: number): string {
 const sdkModelMessageSchema = modelMessageSchema;
 mock.module("ai", () => ({
   modelMessageSchema: sdkModelMessageSchema,
+  NoObjectGeneratedError,
   tool: (spec: unknown) => spec,
   stepCountIs: () => () => false,
   generateObject: async (args: GenerateObjectArgs) => {
     generateObjectCalls.push({ ...args, prompt: args.prompt ?? JSON.stringify(args.messages) });
     if (reviewScript.error) throw reviewScript.error;
+    if (reviewScript.errorOnce) {
+      const error = reviewScript.errorOnce;
+      reviewScript.errorOnce = undefined;
+      throw error;
+    }
     if (args.schemaName === "chapter_style_score") {
       return { object: { score: reviewScript.style ? reviewScript.style.score : 90 } };
     }
@@ -985,6 +993,64 @@ describe("writeChapter", () => {
     await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
     const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
     expect(run!.issues.map(({ status, attempts }) => [status, attempts])).toEqual([["fixed", 1]]);
+  });
+
+  test("逻辑校验返回基础类问题时收录并继续，不中断校审", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const quote = { paragraph: 1, quote: "少年在市集" };
+    reviewScript = {
+      logic: [{ kind: "text", description: "错写", guidance: "更正", acceptance: "改妥", evidence: [quote],
+        references: [], repairType: "edit", targets: [{ ...quote, operation: "replace" }] }],
+    };
+    repairScript = [replaceFirstTarget("林恒")];
+    const channel = new FakeChannel([]);
+    await writeChapter({ channel, novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues.map(({ kind, stage, status }) => [kind, stage, status])).toEqual([["text", "logic", "fixed"]]);
+    expect(channel.notifies.some(message => message.includes("本阶段外的问题类别"))).toBeTrue();
+  });
+
+  test("结构化输出校验失败时按可解析条目继续校审", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const first = { paragraph: 1, quote: "灵脉断绝" };
+    const second = { paragraph: 1, quote: "少年在市集" };
+    const issue = { kind: "contradiction", description: "前后矛盾", guidance: "统一设定", acceptance: "不再矛盾",
+      evidence: [first, second], references: [], repairType: "edit", targets: [{ ...first, operation: "replace" }] };
+    reviewScript.logic = [];
+    reviewScript.errorOnce = new NoObjectGeneratedError({
+      message: "结构化输出校验失败",
+      text: JSON.stringify({ issues: [issue] }),
+      response: { id: "response-1", modelId: "dummy-review-model", timestamp: new Date() },
+      usage: {
+        inputTokens: 1, outputTokens: 1, totalTokens: 2,
+        inputTokenDetails: { noCacheTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        outputTokenDetails: { textTokens: 1, reasoningTokens: 0 },
+      },
+      finishReason: "stop",
+    });
+    repairScript = [replaceFirstTarget("灵脉之力")];
+    const channel = new FakeChannel([]);
+    await writeChapter({ channel, novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues.map(({ kind, status }) => [kind, status])).toEqual([["contradiction", "fixed"]]);
+    expect(channel.notifies.some(message => message.includes("结构不符"))).toBeTrue();
+  });
+
+  test("证据无法核验的问题跳过并提示，不中断校审", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    reviewScript = {
+      basic: [{ kind: "text", description: "错写", guidance: "更正", acceptance: "改妥",
+        evidence: [{ paragraph: 1, quote: "正文中不存在的句子" }], references: [], repairType: "edit",
+        targets: [{ paragraph: 1, quote: "正文中不存在的句子", operation: "replace" }] }],
+    };
+    const channel = new FakeChannel([]);
+    await writeChapter({ channel, novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues).toHaveLength(0);
+    expect(channel.notifies.some(message => message.includes("证据无法核验"))).toBeTrue();
   });
 
   test.each(["新任务", "旧任务恢复"])("%s：两次初审的邻章正文均受预算约束", async (scenario) => {
