@@ -1,4 +1,4 @@
-import type { AgentMessage, ChapterIssue, ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
+import type { AgentMessage, ChapterIssue, ChapterReviewSummary, ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
 
 export interface ChapterWriteProgress {
   round: number;
@@ -16,7 +16,7 @@ export interface ChapterWriteProgress {
 export interface ChapterWriteSession {
   novelId: string;
   chapterNodeId: string;
-  status: "preparing" | "running" | "completed" | "failed";
+  status: "preparing" | "running" | "completed" | "failed" | "abandoned";
   replacing: boolean;
   startedAt: number;
   endedAt?: number;
@@ -29,6 +29,15 @@ export interface ChapterWriteSession {
 
 export function isWriting(session: ChapterWriteSession | null | undefined): boolean {
   return session?.status === "preparing" || session?.status === "running";
+}
+
+/** 同一次任务合并已落盘与实时问题。任务结束后由最终快照提供结算状态。 */
+export function getWriteSessionIssues(session: ChapterWriteSession, review: ChapterReviewSummary | undefined): ChapterIssue[] {
+  if (!review || review.id !== session.progress?.reviewRunId) return session.issues ?? [];
+  if (session.status === "completed" && review.stage === "complete") return review.issues;
+  const issues = new Map(review.issues.map(issue => [issue.id, issue]));
+  for (const issue of session.issues ?? []) issues.set(issue.id, issue);
+  return [...issues.values()];
 }
 
 /** 轮内分项累积、跨轮重置分项但保留报告。 */
@@ -47,7 +56,9 @@ export function advanceWriteSession(session: ChapterWriteSession, message: Extra
       round: message.round, totalRounds: message.totalRounds, phase: message.phase,
       report: message.report ?? previous?.report,
       note: message.note,
-      reviewRunId: message.reviewRunId, documentId: message.documentId, revision: message.revision, issue: message.issue,
+      reviewRunId: message.reviewRunId ?? previous?.reviewRunId,
+      documentId: message.documentId ?? previous?.documentId, revision: message.revision ?? previous?.revision,
+      issue: message.issue,
       stageResults: message.stageResult
         ? [...stageResults.filter((item) => item.phase !== message.stageResult?.phase), message.stageResult]
         : stageResults,

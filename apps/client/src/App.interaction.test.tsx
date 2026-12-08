@@ -38,6 +38,7 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
         description: '定位' }],
     });
     const lastNovelWrites = [];
+    let onMessage;
     dom.agent = {
       isAutostart: () => false, autoSelectNovelId: () => null, isSettingsOpen: () => false,
       listNovels: async () => novels,
@@ -61,7 +62,7 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
       },
       getUiState: async () => ({ lastNovelId: process.env.RESTORE_ID || null }),
       setLastNovelId: async id => { lastNovelWrites.push(id); return { lastNovelId: id }; },
-      onMessage: () => () => {}, onExit: () => () => {}, stop: async () => {},
+      onMessage: callback => { onMessage = callback; return () => {}; }, onExit: () => () => {}, stop: async () => {},
       // 关窗协调：未触发关闭询问时（本文件用例不覆盖关窗）只提供订阅
       onCloseRequested: () => () => {}, resolveClose: async () => {},
     };
@@ -287,4 +288,162 @@ test("正文手动编辑保存后原地清空文风评分：章卡不再显示�
   // 保存链路把 style_score 置 NULL，App 原地更新时同步清空 → 章卡只剩字数
   expect(result.after).toBe("正文 · 约 10 字");
   expect(result.scoreGone).toBe(true);
+});
+
+test("旧宿主保存中的新输入续存到新正文版本，失败后可用当前 ID 重试", async () => {
+  const result = await probe(`
+    let active;
+    const requests = [];
+    const firstSave = Promise.withResolvers();
+    const followUpSave = Promise.withResolvers();
+    dom.agent.getNovelDetail = async id => {
+      const loaded = detail(id);
+      active ??= loaded.documents[0];
+      return { ...loaded, documents: [active] };
+    };
+    dom.agent.saveDocumentContent = async (_novelId, documentId, content) => {
+      requests.push({ documentId, content });
+      if (requests.length === 1) await firstSave.promise;
+      if (requests.length === 2) await followUpSave.promise;
+      if (documentId !== active.id) throw new Error('正文已被替换');
+      active = { ...active, id: 'version-' + requests.length, revision: requests.length + 1, content };
+      return { id: active.id, revision: active.revision, wordCount: content.length };
+    };
+    const button = label => [...container.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+    const click = label => act(async () => button(label).click());
+    const textarea = () => container.querySelector('textarea');
+    const type = content => act(async () => {
+      const input = textarea();
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, content);
+      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    });
+    await select('A');
+    await click('第一章');
+    await click('编辑正文');
+    await type('第一份改写');
+    await click('保存');
+    await type('第一份改写。接着写了一句。');
+    await act(async () => firstSave.resolve());
+    const duringFollowUp = textarea().value;
+    const followUp = requests.at(1);
+    if (followUp) {
+      await act(async () => followUpSave.reject(new Error('暂时不可写')));
+    }
+    const afterFailure = textarea().value;
+    const error = container.querySelector('.chapter-editor-error')?.textContent;
+    if (!button('保存').disabled) await click('保存');
+    const result = { requests, duringFollowUp, afterFailure, error, finalContent: active.content };
+  `, { DOC_SCORE: "83" });
+  expect(result.duringFollowUp).toBe("第一份改写。接着写了一句。");
+  expect(result.afterFailure).toBe("第一份改写。接着写了一句。");
+  expect(result.error).toContain("暂时不可写");
+  expect(result.requests).toEqual([
+    { documentId: "doc-A", content: "第一份改写" },
+    { documentId: "version-1", content: "第一份改写。接着写了一句。" },
+    { documentId: "version-1", content: "第一份改写。接着写了一句。" },
+  ]);
+  expect(result.finalContent).toBe("第一份改写。接着写了一句。");
+});
+
+test("章卡先显示初稿，较晚到达的旧详情不会覆盖最终版", async () => {
+  const result = await probe(`
+    let generating = false;
+    const responses = [];
+    dom.agent.start = async () => { generating = true; };
+    dom.agent.getNovelDetail = async id => {
+      const loaded = detail(id);
+      if (!generating) return { ...loaded, documents: [] };
+      const pending = Promise.withResolvers();
+      responses.push(revision => pending.resolve({
+        ...loaded, documents: [{ ...loaded.documents[0], revision, id: 'version-' + revision,
+          content: ['','初稿正文','修订稿正文','最终正文'][revision] }],
+      }));
+      return pending.promise;
+    };
+    await select('A');
+    const click = label => act(async () => [...container.querySelectorAll('button')]
+      .find(b => b.textContent.trim() === label).click());
+    await click('第一章');
+    await click('生成本章正文');
+    const progress = (revision, phase) => act(async () => onMessage({ type: 'write-progress',
+      chapterNodeId: 'ch-A', round: 1, totalRounds: 3, phase, revision, documentId: 'version-' + revision,
+      reviewRunId: 'review' }));
+    const prose = () => container.querySelector('.prose-content')?.textContent;
+    await progress(1, 'review-basic');
+    await act(async () => responses[0](1));
+    const firstLanding = prose();
+    await progress(2, 'review-verification');
+    await progress(3, 'saving');
+    await act(async () => onMessage({ type: 'run_finished', novelId: 'A' }));
+    await act(async () => responses.at(-1)(3));
+    const afterFinish = prose();
+    await act(async () => { responses[1](2); responses[2](2); });
+    const result = { firstLanding, afterFinish, afterLate: prose() };
+  `, { DOC_SCORE: "83" });
+  expect(result).toMatchObject({ firstLanding: "初稿正文", afterFinish: "最终正文", afterLate: "最终正文" });
+});
+
+test.each(["已有正文", "尚无初稿"])("放弃校审失败保留任务，成功立即解锁且重载仍可操作（%s）", async (scenario) => {
+  const result = await probe(`
+    const hasDocument = '${scenario}' === '已有正文';
+    const availableAction = hasDocument ? '重新生成' : '生成本章正文';
+    let active = true;
+    let reviewId = 'review-A';
+    let fail = true;
+    let blockReload = false;
+    let reload;
+    const requests = [];
+    dom.confirm = () => true;
+    dom.agent.getNovelDetail = async id => {
+      const data = detail(id);
+      const loaded = { ...data, documents: hasDocument ? data.documents : [],
+        chapterReviews: [{ id: reviewId, chapterId: 'ch-A', stage: hasDocument ? 'verify' : 'draft',
+          active, round: 1, limit: 3, documentId: 'doc-A', issues: [] }] };
+      if (blockReload) return new Promise(resolve => { reload = () => resolve(loaded); });
+      return loaded;
+    };
+    dom.agent.abandonChapterReview = async (...args) => {
+      requests.push(args);
+      if (fail) { reviewId = 'replacement-review'; throw new Error('校审任务已更新，请刷新后重试'); }
+      active = false;
+      blockReload = true;
+      return { runId: reviewId, chapterId: 'ch-A' };
+    };
+    const button = label => [...container.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+    const click = label => act(async () => button(label).click());
+    const openChapter = () => click('第一章');
+    await select('A');
+    await openChapter();
+    const initiallyLocked = !button(availableAction) && (!hasDocument || button('编辑正文').disabled);
+    await click('放弃本次校审');
+    const error = container.querySelector('.writing-recovery [role="alert"]')?.textContent;
+    const lockedAfterFailure = !button(availableAction) && (!hasDocument || button('编辑正文').disabled);
+    fail = false;
+    await click('放弃本次校审');
+    const immediately = {
+      locked: hasDocument && button('编辑正文').disabled,
+      canGenerate: Boolean(button(availableAction)),
+      status: container.querySelector('.writing-status')?.textContent,
+    };
+    blockReload = false;
+    await act(async () => reload?.());
+    await select('B');
+    await select('A');
+    await openChapter();
+    const reloaded = Boolean(button(availableAction));
+    dom.agent.start = async () => { throw new Error('新任务无法启动'); };
+    if (reloaded) {
+      await click(availableAction);
+      if (hasDocument) await click('开始重新生成');
+    }
+    const restartError = container.querySelector('.writing-current').textContent;
+    const result = { initiallyLocked, error, lockedAfterFailure, immediately, reloaded, requests, restartError };
+  `, { DOC_SCORE: "83" });
+  expect(result.initiallyLocked).toBe(true);
+  expect(result.error).toContain("校审任务已更新");
+  expect(result.lockedAfterFailure).toBe(true);
+  expect(result.immediately).toEqual({ locked: false, canGenerate: true, status: "已放弃校审" });
+  expect(result.reloaded).toBe(true);
+  expect(result.requests).toEqual([["A", "ch-A", "review-A"], ["A", "ch-A", "replacement-review"]]);
+  expect(result.restartError).toContain("新任务无法启动");
 });

@@ -68,8 +68,8 @@ contextBridge.exposeInMainWorld("agent", {
   documentHistory: (request: DocumentHistoryRequest): Promise<DocumentEntry> =>
     ipcRenderer.invoke("library:documentHistory", request),
   /** 放弃本章未完成的校审任务（解锁章卡，已落盘版本与问题清单保留） */
-  abandonChapterReview: (novelId: string, chapterNodeId: string): Promise<ChapterReviewAbandoned> =>
-    ipcRenderer.invoke("library:abandonChapterReview", novelId, chapterNodeId),
+  abandonChapterReview: (novelId: string, chapterNodeId: string, expectedRunId?: string): Promise<ChapterReviewAbandoned> =>
+    ipcRenderer.invoke("library:abandonChapterReview", novelId, chapterNodeId, expectedRunId),
   editDocumentRevision: (request: DocumentRevisionRequest): Promise<DocumentRevisionResult> =>
     ipcRenderer.invoke("library:editDocumentRevision", request),
   saveDocumentContent: (novelId: string, documentId: string, content: string): Promise<DocumentSaved> =>

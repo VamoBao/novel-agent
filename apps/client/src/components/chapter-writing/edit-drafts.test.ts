@@ -222,6 +222,47 @@ describe("正文编辑草稿仓", () => {
     expect(notified).toBe(1);
   });
 
+  test("详情先看到新正文 ID 时，等待在途保存确认后再续存旧键上的输入", async () => {
+    const firstSave = Promise.withResolvers<{ id: string }>();
+    const calls: string[][] = [];
+    const deps: DraftSaveDeps = {
+      save: async (_novelId, documentId, content) => {
+        calls.push([documentId, content]);
+        return documentId === "base" ? firstSave.promise : { id: documentId };
+      },
+      resolveNewId: (result) => (result as { id: string }).id,
+    };
+    setDraftText("base", "novel", "首次改动", "原稿");
+    const saving = saveDraft(deps, "base");
+    setDraftText("base", "novel", "首次改动后又补一句", "原稿");
+    pruneEditDrafts("novel", new Set(["new"]));
+    firstSave.resolve({ id: "new" });
+
+    expect(await saving).toEqual({ ok: true });
+    expect(calls).toEqual([["base", "首次改动"], ["new", "首次改动后又补一句"]]);
+  });
+
+  test("在新版本已继续编辑时，旧保存确认保留新版本的最新输入", async () => {
+    const firstSave = Promise.withResolvers<{ id: string }>();
+    const calls: string[][] = [];
+    const deps: DraftSaveDeps = {
+      save: async (_novelId, documentId, content) => {
+        calls.push([documentId, content]);
+        return documentId === "base" ? firstSave.promise : { id: documentId };
+      },
+      resolveNewId: (result) => (result as { id: string }).id,
+    };
+    setDraftText("base", "novel", "首次改动", "原稿");
+    const saving = saveDraft(deps, "base");
+    setDraftText("base", "novel", "输入了第二份稿", "原稿");
+    pruneEditDrafts("novel", new Set(["new"]));
+    setDraftText("new", "novel", "最新第三份稿", "首次改动");
+    firstSave.resolve({ id: "new" });
+
+    expect(await saving).toEqual({ ok: true });
+    expect(calls).toEqual([["base", "首次改动"], ["new", "最新第三份稿"]]);
+  });
+
   test("flushAllEditDrafts 保存全部未保存修改，返回未能保存的清单", async () => {
     const calls: { documentId: string; content: string }[] = [];
     const deps: DraftSaveDeps = {
@@ -244,6 +285,24 @@ describe("正文编辑草稿仓", () => {
       { novelId: "novel-b", documentId: "bad", error: "磁盘已满" },
       { novelId: "novel-b", documentId: "blank", error: "正文不能为空。" },
     ]);
+  });
+
+  test("关窗前续存在新版本失败时，返回留有草稿的当前正文", async () => {
+    const firstSave = Promise.withResolvers<{ id: string }>();
+    const deps: DraftSaveDeps = {
+      save: async (_novelId, documentId) => {
+        if (documentId === "new") throw new Error("磁盘已满");
+        return firstSave.promise;
+      },
+      resolveNewId: (result) => (result as { id: string }).id,
+    };
+    setDraftText("base", "novel", "首次改动", "原稿");
+    const flushing = flushAllEditDrafts(deps);
+    setDraftText("base", "novel", "首次改动后又补一句", "原稿");
+    firstSave.resolve({ id: "new" });
+
+    expect(await flushing).toEqual([{ novelId: "novel", documentId: "new", error: "磁盘已满" }]);
+    expect(getEditDraft("new")).toMatchObject({ status: "error", text: "首次改动后又补一句" });
   });
 });
 

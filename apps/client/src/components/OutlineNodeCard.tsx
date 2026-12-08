@@ -74,8 +74,8 @@ interface OutlineNodeCardProps {
   pendingReview?: boolean | undefined;
   onResumeReview?: () => void;
   /** 放弃未完成的校审（工作稿不可恢复 / 确定性失败的出口）；不传则不显示 */
-  onAbandonReview?: (() => void) | undefined;
-  onSaveDocumentContent?: ((content: string) => Promise<DocumentSaved | void>) | undefined;
+  onAbandonReview?: (() => Promise<void>) | undefined;
+  onSaveDocumentContent?: ((content: string, documentId: string) => Promise<DocumentSaved | void>) | undefined;
   /** 本章登场人物名（章节规划确认时绑定的 characterIds 经详情 characters 解析，
    *  未匹配兜底原 ID；未绑定（旧数据）传 null/undefined 不渲染区块） */
   castNames?: string[] | null;
@@ -140,11 +140,17 @@ export function OutlineNodeCard({
   /** 本章是否处于正文编辑态（仅章卡自身的界面状态；草稿文本在草稿仓） */
   const [editing, setEditing] = useState(false);
   /** 已定位的原文区间（按锚点核对后的位置，不用短引二次搜索——避免跳到别处同款短引） */
-  const [focusedQuote, setFocusedQuote] = useState<{ quote: string; start: number }>();
+  const [focusedQuote, setFocusedQuote] = useState<{
+    documentId: string; revision: number | undefined; content: string; start: number; end: number;
+  }>();
   const quoteMark = useRef<HTMLElement | null>(null);
   const prose = document?.content ?? "";
-  const quoteStart = focusedQuote && focusedQuote.start >= 0 ? focusedQuote.start : -1;
-  useEffect(() => { quoteMark.current?.scrollIntoView({ block: "center" }); }, [focusedQuote]);
+  const quote = focusedQuote && focusedQuote.documentId === document?.id
+    && focusedQuote.revision === document.revision && focusedQuote.content === prose ? focusedQuote : undefined;
+  useEffect(() => {
+    if (quote) quoteMark.current?.scrollIntoView({ block: "center" });
+    else if (focusedQuote) setFocusedQuote(undefined);
+  }, [quote, focusedQuote]);
   const showEntry = node.type === "act" && !hasChapters && onPlanChapters !== undefined;
   const session = writeSession ?? (writing && writeProgress ? {
     novelId: "", chapterNodeId: node.id, status: "running" as const, replacing: !!document,
@@ -171,7 +177,8 @@ export function OutlineNodeCard({
         disabledReason={node.summary === null ? "缺少章节概述"
           : editing ? "正文编辑中，请先完成编辑" : undefined}
         currentIssueCount={document?.issues?.filter(issue => issue.status === "closed").length}
-        onStart={onWriteChapter} onRetry={onResumeReview ?? (document ? onRegenerateChapter : onWriteChapter)}
+        onStart={showWriteEntry ? onWriteChapter : undefined}
+        onRetry={onResumeReview ?? (document ? onRegenerateChapter : onWriteChapter)}
         {...(pendingReview && onAbandonReview ? { onAbandon: onAbandonReview } : {})} /> : null}
       <section className="viewcard">
         <p className="card-label">梗概</p>
@@ -237,7 +244,6 @@ export function OutlineNodeCard({
               onSaved={onRevisionSaved} onFinished={() => setEditing(false)} />
           ) : editing && novelId !== undefined && onSaveDocumentContent !== undefined ? (
             <ChapterDocumentEditor
-              key={document.id}
               novelId={novelId}
               document={document}
               onSave={onSaveDocumentContent}
@@ -256,8 +262,8 @@ export function OutlineNodeCard({
                 </p>
               ) : null}
               {document.content ? (
-                <div className="prose-content">{focusedQuote && quoteStart >= 0 ? <>
-                  {prose.slice(0, quoteStart)}<mark ref={quoteMark}>{focusedQuote.quote}</mark>{prose.slice(quoteStart + focusedQuote.quote.length)}
+                <div className="prose-content">{quote ? <>
+                  {prose.slice(0, quote.start)}<mark ref={quoteMark}>{prose.slice(quote.start, quote.end)}</mark>{prose.slice(quote.end)}
                 </> : prose}</div>
               ) : (
                 <p className="dim">（正文文件缺失或已被移动）</p>
@@ -284,19 +290,15 @@ export function OutlineNodeCard({
                 const quote = evidence.source === "prose" ? evidence.anchor.quote : evidence.quote;
                 // 按锚点核对原位置：原位置已变时不猜跳转（避免跳到别段的同款短引）
                 const located = evidence.source === "prose" && !editing
-                  ? locateQuote(prose, evidence.anchor)
-                  : { kind: "changed" as const };
+                  ? locateQuote(prose, evidence.anchor, document)
+                  : undefined;
                 return <blockquote key={index}>{quote}
-                  {located.kind === "located" ? <button type="button" onClick={() => {
-                    const next = { quote, start: located.start };
-                    if (focusedQuote?.start === located.start && focusedQuote.quote === quote) {
-                      quoteMark.current?.scrollIntoView({ block: "center" });
-                    } else {
-                      setFocusedQuote(next);
-                    }
-                  }}>定位原文</button> : null}
-                  {located.kind === "moved" ? <span className="dim">（原位置已变化，无法精确定位）</span> : null}
-                  {located.kind === "changed" ? <span className="dim">（正文已改动，原句不在当前正文中）</span> : null}
+                  {located?.kind === "located" ? <button type="button" onClick={() => setFocusedQuote({
+                    documentId: document.id, revision: document.revision, content: prose,
+                    start: located.start, end: located.end,
+                  })}>定位原文</button> : null}
+                  {located?.kind === "moved" ? <span className="dim">（原位置已变化，无法精确定位）</span> : null}
+                  {located?.kind === "changed" ? <span className="dim">（正文已改动，原句不在当前正文中）</span> : null}
                 </blockquote>;
               })}
               <p className="dim">第 {issue.closedRevision} 版转人工处理。可在编辑正文时标记已修复。</p>

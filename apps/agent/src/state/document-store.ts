@@ -214,7 +214,7 @@ export class DocumentStore {
         return { id: latest.id, revision: latest.revision };
       }
       if (session && session.status !== "editing") throw new Error("编辑会话已结束");
-      this.requireEditable(request.novelId, base.id);
+      const currentBase = this.requireEditable(request.novelId, base.id);
       if (this.db.prepare("SELECT 1 FROM chapter_review_runs WHERE chapter_id = ? AND active = 1;").get(chapterId)) {
         throw new Error("本章校审尚未结束，请先完成校审");
       }
@@ -248,16 +248,14 @@ export class DocumentStore {
       if ([...fixed].some(id => !tracked.some(issue => issue.issue_id === id && issue.status === "closed"))) {
         throw new Error("标记的问题并不属于当前修订");
       }
-      // 作者状态可能在暂存之后被改过（例如从草稿暂存，随后把基版标为定稿）：
-      // 暂存行沿用开暂存时的状态，提交时以基版**当前**状态为准继承，避免把已定稿的章
-      // 降回草稿。目标版本还没有状态行时才写入，已有则不覆盖（历史版本切回保留自身状态）。
-      const currentStatus = (this.db.prepare("SELECT status FROM document_statuses WHERE document_id = ?;")
-        .get(base.id) as { status: string } | null)?.status;
-      if (currentStatus) {
+      // 作者可能在暂存后修改了基版的状态，提交时用写锁内读到的基版状态覆盖暂存状态。
+      if (currentBase.status === null) {
+        this.db.prepare("DELETE FROM document_statuses WHERE document_id = ?;").run(latest.id);
+      } else {
         this.db.prepare(`
           INSERT INTO document_statuses (document_id, status) VALUES (?, ?)
-          ON CONFLICT (document_id) DO NOTHING;
-        `).run(latest.id, currentStatus);
+          ON CONFLICT (document_id) DO UPDATE SET status = excluded.status;
+        `).run(latest.id, currentBase.status);
       }
       this.promote(request.novelId, chapterId, latest.id, base.id);
       const insert = this.db.prepare("INSERT INTO document_review_issues VALUES (?, ?, ?);");

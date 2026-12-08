@@ -24,7 +24,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { StructureTreePanel, type Selection } from "./components/StructureTreePanel";
 import { WritingPrefsDialog } from "./components/WritingPrefsDialog";
 import { requestChapterEditorLeave } from "./components/chapter-writing/ChapterRevisionEditor";
-import { flushAllEditDrafts } from "./components/chapter-writing/edit-drafts";
+import { flushAllEditDrafts, handoffEditDraft } from "./components/chapter-writing/edit-drafts";
 import "./components/library/library-workspace.css";
 
 function errorMessage(error: unknown): string {
@@ -123,6 +123,9 @@ export function App() {
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const pendingSelectionRef = useRef<Selection | null>(null);
+  // 更新的查询未返回时仍可显示初稿，应用新详情或本地操作后则跳过此前的查询结果。
+  const detailRequests = useRef(0);
+  const appliedDetailRequest = useRef(0);
 
   const refreshList = useCallback(async (): Promise<NovelListItem[] | undefined> => {
     setLibraryError(null);
@@ -185,13 +188,15 @@ export function App() {
         return;
     }
     let cancelled = false;
+    const request = ++detailRequests.current;
+    appliedDetailRequest.current = request;
     setDetailLoading(true);
     setDetailError(null);
     window.agent
       .getNovelDetail(selectedId)
       .then((loaded) => {
         if (cancelled) return;
-        setDetail(loaded);
+        if (request >= appliedDetailRequest.current) setDetail(loaded);
         // 冒烟诊断：自动预览首个可用节点（世界观 → 首个大纲节点）
         if (window.agent.autoSelectNovelId()) {
           const firstOutlineNode = loaded.outlineNodes[0];
@@ -212,8 +217,10 @@ export function App() {
       .catch((error: unknown) => {
         if (cancelled) return;
         pendingSelectionRef.current = null;
-        setDetail(null);
-        setDetailError(errorMessage(error));
+        if (request >= appliedDetailRequest.current) {
+          setDetail(null);
+          setDetailError(errorMessage(error));
+        }
       })
       .finally(() => {
         if (!cancelled) setDetailLoading(false);
@@ -272,11 +279,23 @@ export function App() {
 
   /** 放弃本章未完成的校审：二次确认后置任务不活动（解锁章卡，已落盘版本与问题清单
    *  保留），随后刷新详情——校审状态从「未完成」变为可按历史查看。 */
-  const handleAbandonReview = async (novelId: string, chapterNodeId: string): Promise<void> => {
+  const handleAbandonReview = async (novelId: string, chapterNodeId: string, runId: string): Promise<boolean> => {
     if (!window.agent.abandonChapterReview) throw new Error("当前宿主不支持放弃校审。");
-    if (!window.confirm("放弃本次校审？已保存的正文版本与问题清单会保留，本章将解锁编辑与重新生成。")) return;
-    await window.agent.abandonChapterReview(novelId, chapterNodeId);
-    if (selectedIdRef.current === novelId) await reloadDetail(novelId);
+    if (!window.confirm("放弃本次校审？已保存的正文版本与问题清单会保留，本章将解锁编辑与重新生成。")) return false;
+    const abandoned = await window.agent.abandonChapterReview(novelId, chapterNodeId, runId).catch((error: unknown) => {
+      void reloadDetail(novelId);
+      throw error;
+    });
+    if (selectedIdRef.current !== novelId) return true;
+    appliedDetailRequest.current = ++detailRequests.current;
+    setDetail((current) => current?.novel.id === novelId ? {
+      ...current,
+      chapterReviews: current.chapterReviews?.map((review) =>
+        review.id === abandoned.runId && review.chapterId === abandoned.chapterId
+          ? { ...review, active: false } : review),
+    } : current);
+    void reloadDetail(novelId);
+    return true;
   };
 
   /** 正文手动编辑保存成功：保存链路新建人工修订版本并提升为当前版（旧版保留可回溯），
@@ -289,13 +308,16 @@ export function App() {
     content: string,
   ): Promise<DocumentSaved> => {
     const saved = await window.agent.saveDocumentContent(novelId, documentId, content);
+    // 先迁移在途草稿，再切换章卡的正文 ID，避免详情清理误删尚未续存的输入。
+    if (saved.id !== documentId) handoffEditDraft(documentId, saved.id, content);
+    if (selectedIdRef.current === novelId) appliedDetailRequest.current = ++detailRequests.current;
     setDetail((current) => current?.novel.id === novelId ? {
       ...current,
       documents: current.documents.map((entry) => entry.id === documentId
-        ? { ...entry, id: saved.id, wordCount: saved.wordCount, styleScore: null, content }
+        ? { ...entry, id: saved.id, revision: saved.revision ?? entry.revision, wordCount: saved.wordCount, styleScore: null, content }
         : entry),
     } : current);
-    if (saved.id !== documentId && selectedId === novelId) void reloadDetail(novelId);
+    if (saved.id !== documentId && selectedIdRef.current === novelId) void reloadDetail(novelId);
     return saved;
   };
   const saveContentRef = useRef(handleDocumentContentSave);
@@ -317,6 +339,7 @@ export function App() {
     void (async () => {
       const failures = await flushAllEditDrafts({
         save: (novelId, documentId, content) => saveContentRef.current(novelId, documentId, content),
+        resolveNewId: (saved) => (saved as DocumentSaved).id,
       });
       if (failures.length === 0) {
         await window.agent.resolveClose(true);
@@ -418,13 +441,15 @@ export function App() {
   /** 重载当前详情（不动选中状态）：章节规划完成后结构树出现章节点，保持选中该幕 */
   const reloadDetail = useCallback(async (id: string): Promise<void> => {
     if (selectedIdRef.current !== id) return;
+    const request = ++detailRequests.current;
     try {
       const loaded = await window.agent.getNovelDetail(id);
-      if (selectedIdRef.current !== id) return;
+      if (selectedIdRef.current !== id || request < appliedDetailRequest.current) return;
+      appliedDetailRequest.current = request;
       setDetail(loaded);
       setDetailError(null);
     } catch (error) {
-      if (selectedIdRef.current === id) setDetailError(errorMessage(error));
+      if (selectedIdRef.current === id && request === detailRequests.current) setDetailError(errorMessage(error));
     }
   }, []);
 

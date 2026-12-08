@@ -44,7 +44,7 @@ declare global {
        *  （保存新建人工修订版，id 为保存后的当前正文 ID） */
       documentHistory?: (request: DocumentHistoryRequest) => Promise<DocumentEntry>;
       /** 放弃本章未完成的校审任务（解锁章卡，已落盘版本与问题清单保留） */
-      abandonChapterReview?: (novelId: string, chapterNodeId: string) => Promise<ChapterReviewAbandoned>;
+      abandonChapterReview?: (novelId: string, chapterNodeId: string, expectedRunId?: string) => Promise<ChapterReviewAbandoned>;
       editDocumentRevision?: (request: DocumentRevisionRequest) => Promise<DocumentRevisionResult>;
       saveDocumentContent: (novelId: string, documentId: string, content: string) => Promise<DocumentSaved>;
       /** 关闭窗口前主进程的询问：保存完未保存的正文修改后经 resolveClose 回报 */

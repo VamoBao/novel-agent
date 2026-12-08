@@ -194,3 +194,4 @@ export { AGENT_BIN_TARGETS, agentBinFileName, type AgentBinEntry } from "./agent
 export { localUsageDate, tokenUsageSnapshotSchema, tokenUsageYearSchema, type TokenUsageSnapshot } from "./token-usage";
 
 export * from "./chapter-review";
+export { indexChapterParagraphs, type ChapterParagraph } from "./chapter-paragraphs";

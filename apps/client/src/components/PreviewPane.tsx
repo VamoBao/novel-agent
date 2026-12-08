@@ -23,7 +23,7 @@ import { NovelInfo } from "./library/NovelInfo";
 import { OutlineNodeCard } from "./OutlineNodeCard";
 import type { ChapterForeshadow } from "./OutlineNodeCard";
 import { pruneEditDrafts } from "./chapter-writing/edit-drafts";
-import { advanceWriteSession, isWriting, type ChapterWriteSession } from "./chapter-writing/write-session";
+import { advanceWriteSession, getWriteSessionIssues, isWriting, type ChapterWriteSession } from "./chapter-writing/write-session";
 import type { Selection } from "./StructureTreePanel";
 import { chapterOptions } from "../chapter-options";
 import { globalChapterOrder } from "../chapter-order";
@@ -52,7 +52,7 @@ interface PreviewPaneProps {
   onDocumentSaved?: () => void;
   onDocumentStatusChange?: (novelId: string, documentId: string, status: DocumentStatus) => Promise<void>;
   /** 放弃本章未完成的校审任务（工作稿不可恢复或确定性失败时的出口）；不传则不显示入口 */
-  onAbandonReview?: ((novelId: string, chapterNodeId: string) => Promise<void>) | undefined;
+  onAbandonReview?: ((novelId: string, chapterNodeId: string, runId: string) => Promise<boolean>) | undefined;
   /** 保存手动编辑后的正文（草稿 / 定稿）；不传则章卡不显示编辑入口。
    *  服务端可能新建人工修订版本——返回保存后的当前正文 ID 与修订号，供编辑器跟进 */
   onSaveDocumentContent?: (novelId: string, documentId: string, content: string) => Promise<DocumentSaved | void>;
@@ -425,8 +425,7 @@ export function PreviewPane({
   const [regenConfirmNode, setRegenConfirmNode] = useState<OutlineNodeEntry | null>(null);
   const writing = isWriting(writeSession);
 
-  // 正文被重新生成替换（换新 ID）或整本删除后，它的编辑草稿已无处可存：清掉，
-  // 在途保存返回时发现草稿不在即不再写回。只清当前这本小说里已不存在的正文。
+  // 只清当前小说里已不存在且没有在途保存的正文草稿。
   useEffect(() => {
     if (detail) pruneEditDrafts(detail.novel.id, new Set(detail.documents.map((entry) => entry.id)));
   }, [detail]);
@@ -445,6 +444,7 @@ export function PreviewPane({
         onSavedRef.current?.();
       } else if (message.type === "write-progress") {
         const next = advanceWriteSession(current, message);
+        if (next === current) return;
         updateSession(next);
         // 初稿落盘即刷新章卡：drafting 已发出预分配的 documentId，此后只有 revision 增长——
         // 首个带「有效修订号」的进度事件才算真正落盘（任务首次出现版号），之后仅在换版本时再刷新。
@@ -457,6 +457,7 @@ export function PreviewPane({
         }
       } else if (message.type === "error" && message.fatal) {
         updateSession({ ...current, status: "failed", endedAt: Date.now(), error: message.message });
+        if (current.progress?.reviewRunId) onSavedRef.current?.();
         void window.agent.stop();
       }
     });
@@ -465,6 +466,7 @@ export function PreviewPane({
       // start 可能等待上一任务退出；那次退出不属于新任务。
       if (!current || !isWriting(current) || startingRef.current) return;
       updateSession({ ...current, status: "failed", endedAt: Date.now(), error: "生成意外结束，未收到保存完成确认。请检查模型配置或稍后重试。" });
+      if (current.progress?.reviewRunId) onSavedRef.current?.();
     });
     return () => { offMessage(); offExit(); };
   }, []);
@@ -523,7 +525,8 @@ export function PreviewPane({
     const node = detail.outlineNodes.find((n) => n.id === selection.outlineNodeId);
     const document = detail.documents.find((entry) => entry.chapterId === selection.outlineNodeId);
     const review = detail.chapterReviews?.find(entry => entry.chapterId === selection.outlineNodeId);
-    const pendingReview = review && review.stage !== "complete";
+    const pendingReview = review && (review.active ?? review.stage !== "complete");
+    const abandoned = review?.active === false && review.stage !== "complete";
     const live = writeSession?.novelId === detail.novel.id && writeSession.chapterNodeId === node?.id ? writeSession : undefined;
     body = node ? (
       <>
@@ -544,7 +547,7 @@ export function PreviewPane({
           versions={detail.documentHistory?.filter(version => version.chapterId === node.id)}
           onRevisionSaved={window.agent.editDocumentRevision ? onDocumentSaved : undefined}
           onSaveDocumentContent={document && onSaveDocumentContent
-            ? (content) => onSaveDocumentContent(detail.novel.id, document.id, content)
+            ? (content, documentId) => onSaveDocumentContent(detail.novel.id, documentId, content)
             : undefined}
           castNames={node.type === "chapter" ? toChapterCastNames(node, detail) : undefined}
           staleMigrations={
@@ -554,13 +557,11 @@ export function PreviewPane({
             node.type === "chapter" ? toChapterForeshadows(detail, node.id) : undefined
           }
           writing={writing}
-          writeSession={live
-            // 问题清单按**本任务**隔离：只有详情里那份校审记录与当前任务的 reviewRunId 相同才回读，
-            // 否则新任务首条问题事件到达前会显示上一任务的清单。
-            ? { ...live, issues: review && review.id === live.progress?.reviewRunId ? review.issues : live.issues ?? [] }
+          writeSession={live && (!abandoned || isWriting(live) || live.progress?.reviewRunId !== review.id)
+            ? { ...live, issues: getWriteSessionIssues(live, review) }
             : review ? {
             novelId: detail.novel.id, chapterNodeId: node.id, replacing: Boolean(document),
-            status: pendingReview ? "failed" : "completed", startedAt: 0,
+            status: pendingReview ? "failed" : abandoned ? "abandoned" : "completed", startedAt: 0,
             ...(pendingReview ? { error: "校审尚未结束，继续后将从已保存的步骤恢复。" } : {}),
             progress: { round: Math.min(review.round, review.limit), totalRounds: review.limit,
               phase: review.stage === "basic" ? "review-basic" : review.stage === "logic" ? "review-logic"
@@ -571,7 +572,14 @@ export function PreviewPane({
           } : undefined}
           {...(pendingReview ? {
             onResumeReview: () => startWriteChapter(detail.novel.id, node.id),
-            ...(onAbandonReview ? { onAbandonReview: () => onAbandonReview(detail.novel.id, node.id) } : {}),
+            ...(onAbandonReview ? { onAbandonReview: async () => {
+              const session = sessionRef.current;
+              if (await onAbandonReview(detail.novel.id, node.id, review.id)
+                  && live && sessionRef.current === session && session === live) {
+                sessionRef.current = null;
+                setWriteSession(null);
+              }
+            } } : {}),
           } : {})}
           onWriteChapter={
             node.type === "chapter"

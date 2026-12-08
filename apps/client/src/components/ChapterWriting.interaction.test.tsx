@@ -145,7 +145,7 @@ test("初稿落盘即刷新章卡，同版本进度不重复触发", async()=>{
 
 // 重生成过程卡的问题清单按当前任务隔离：详情里还留着上一任务的校审记录时，
 // 新任务首条问题事件到达前不能把它显示出来。
-test("新任务开始时不显示上一任务的问题清单", async()=>{
+test("校审过程合并同任务问题并保留实时状态，隔离上一任务", async()=>{
   const script=`
     import {Window} from 'happy-dom';import {novelDetailSchema} from '@novel/shared';
     const dom=new Window();Object.assign(globalThis,{window:dom,document:dom.document,IS_REACT_ACT_ENVIRONMENT:true});
@@ -163,7 +163,8 @@ test("新任务开始时不显示上一任务的问题清单", async()=>{
       foreshadows:[],locations:[],styleReferences:[],
       outlineNodes:[{id:'a',parentId:'act',type:'chapter',name:'第一章',sort:1,summary:'林舟找到线索',keyPlotPoints:null,characterIds:null}]});
     const box=dom.document.createElement('div');dom.document.body.append(box);const root=createRoot(box);
-    await act(async()=>root.render(createElement(PreviewPane,{detail,loading:false,error:null,selection:{kind:'outline',outlineNodeId:'a'}})));
+    const render = current => act(async()=>root.render(createElement(PreviewPane,{detail:current,loading:false,error:null,selection:{kind:'outline',outlineNodeId:'a'}})));
+    await render(detail);
     const click=async label=>act(async()=>[...box.querySelectorAll('button')].find(b=>b.textContent===label)?.click());
     // 上一任务已完成：其清单作为历史显示
     const beforeRestart=(box.querySelector('.writing-reviews')?.textContent??'').includes('上一任务的旧问题');
@@ -173,7 +174,21 @@ test("新任务开始时不显示上一任务的问题清单", async()=>{
     await act(async()=>message({type:'write-progress',chapterNodeId:'a',round:1,totalRounds:3,
       phase:'drafting',reviewRunId:'new-run',documentId:'new-doc'}));
     const during=(box.querySelector('.writing-reviews')?.textContent??'');
-    const result={beforeRestart,leaked:during.includes('上一任务的旧问题')};
+    const storedIssue = { ...oldIssue, id: 'same-issue', reviewRunId: 'new-run',
+      description: '本次实时更新', status: 'awaitingVerification' };
+    const priorIssue = { ...storedIssue, id: 'prior-issue', description: '同次较早问题' };
+    await act(async () => message({ type: 'write-progress', chapterNodeId: 'a', round: 3, totalRounds: 3,
+      phase: 'review-verification', reviewRunId: 'new-run', documentId: 'new-doc',
+      issue: { ...storedIssue, status: 'fixed' } }));
+    const snapshot = { ...detail.chapterReviews[0], id: 'new-run', stage: 'verify', active: true,
+      documentId: 'new-doc', issues: [priorIssue, storedIssue] };
+    await render({ ...detail, chapterReviews: [snapshot] });
+    const merged = box.querySelector('.writing-reviews').textContent;
+    await act(async () => message({ type: 'run_finished', novelId: 'n' }));
+    await render({ ...detail, chapterReviews: [{ ...snapshot, stage: 'complete', active: false,
+      issues: [{ ...storedIssue, status: 'closed' }] }] });
+    const final = box.querySelector('.writing-reviews').textContent;
+    const result={beforeRestart,leaked:during.includes('上一任务的旧问题'), merged, final};
     await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
   `;
   const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("../..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
@@ -181,4 +196,8 @@ test("新任务开始时不显示上一任务的问题清单", async()=>{
   expect(err).toBe("");expect(code).toBe(0);const r=JSON.parse(out);
   expect(r.beforeRestart).toBe(true);
   expect(r.leaked).toBe(false);
+  expect(r.merged).toContain("同次较早问题 · 待验收");
+  expect(r.merged).toContain("本次实时更新 · 已修复");
+  expect(r.merged).not.toContain("本次实时更新 · 待验收");
+  expect(r.final).toContain("本次实时更新 · 待人工处理");
 });

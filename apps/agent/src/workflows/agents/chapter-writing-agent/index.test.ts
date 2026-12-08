@@ -18,6 +18,7 @@ import { CharacterMigrationStore } from "../../../state/migration-store";
 import { ChapterReviewStore } from "../../../state/chapter-review-store";
 import { FakeChannel } from "../../../ui/fake-channel";
 import { writeDocumentArtifact } from "../../../output/document-writer";
+import { REVIEW_NEIGHBOR_PROSE_BUDGET } from "./chapter-context";
 import type { Character, Worldview } from "@novel/shared";
 import type { WriteProgressEvent } from "./index";
 
@@ -39,9 +40,17 @@ let reviewScript: {
 } = {};
 let repairScript: Array<(context: {
   issue: { targets: Array<{ targetId: string }> };
-  current: string;
 }) => unknown> = [];
-let verificationScript: Array<boolean | Error> = [];
+let verificationScript: Array<boolean | Error | { passed: boolean; quotes: (string | { paragraph: number; quote: string })[] }> = [];
+let interruptAfterRepair = false;
+
+function replaceFirstTarget(text: string): typeof repairScript[number] {
+  return ({ issue }) => ({ proposal: "patched", reason: "更正原文", edits: [{ targetId: issue.targets[0]!.targetId, text }] });
+}
+
+function unresolved() {
+  return { proposal: "unresolved", reason: "暂时无法定位", edits: [] };
+}
 
 function writingMessage(index: number): string {
   const message = generateTextCalls[index]!.messages[0];
@@ -72,11 +81,14 @@ mock.module("ai", () => ({
         proposal: "patched", reason: "补全", edits: [{ targetId: context.issue.targets[0].targetId, text: "修订内容" }],
       };
       args.tools.submit_repair.execute(proposal);
+      if (interruptAfterRepair) throw new Error("修复检查点后中断");
     } else if (args.tools?.verify && typeof message === "string") {
       const context = JSON.parse(message);
       const outcome = verificationScript.shift();
       if (outcome instanceof Error) throw outcome;
-      args.tools.verify.execute({ passed: outcome ?? true, reason: "复核结论", quotes: [context.text.slice(0, 5)] });
+      const result = typeof outcome === "object" ? outcome : { passed: outcome ?? true,
+        quotes: [{ paragraph: 1, quote: context.paragraphs[0].text.slice(0, 5) }] };
+      args.tools.verify.execute({ ...result, reason: "复核结论" });
     }
     return { text: generateTextResult, steps: [], response: { messages: [] } };
   },
@@ -127,6 +139,7 @@ beforeEach(() => {
   // 校验循环脚本状态复位（缺省 = 一次通过；用例内按需覆盖）
   repairScript = [];
   verificationScript = [];
+  interruptAfterRepair = false;
   patchCalls = [];
   generateObjectCalls = [];
   reviewScript = {};
@@ -912,12 +925,13 @@ describe("writeChapter", () => {
     // 基础阶段：错称谓（text）。逻辑阶段：同一句与伏笔真相冲突（foreshadow-error），
     // 多带一条伏笔资料引用——两阶段证据不同但共享同一句原文，应只保留一条问题
     const same = { paragraph: 1, quote: "师叔" };
+    const longer = { paragraph: 1, quote: "唤他师叔" };
     reviewScript = {
       basic: [{ kind: "text", description: "错称谓", guidance: "改为师傅", acceptance: "称谓为师傅",
         evidence: [same], references: [], repairType: "edit",
         targets: [{ ...same, operation: "replace" }] }],
       logic: [{ kind: "foreshadow-error", description: "称谓与真相冲突", guidance: "核对真相", acceptance: "不再称师叔",
-        evidence: [same], references: [{ key: "chapter", quote: "少年在市集拾得碎片" }], repairType: "edit",
+        evidence: [longer], references: [{ key: "chapter", quote: "少年在市集拾得碎片" }], repairType: "edit",
         targets: [{ ...same, operation: "replace" }] }],
     };
     repairScript = [({ issue: item }) => ({ proposal: "patched", reason: "统一改称师傅",
@@ -931,10 +945,83 @@ describe("writeChapter", () => {
     // 同一句只排队一次：保留先入队的类别与指导，逻辑阶段的伏笔证据并入同一条
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ kind: "text", description: "错称谓", attempts: 1, status: "fixed" });
+    expect(issues[0]!.guidance).toContain("核对真相");
+    expect(issues[0]!.acceptance).toContain("不再称师叔");
     expect(issues[0]!.evidence.filter(item => item.source === "reference").map(item => item.quote))
       .toEqual(["少年在市集拾得碎片"]);
     // 修复与验收各只跑一次（不占两套预算）
     expect(patchCalls).toHaveLength(1);
+  });
+
+  test("同段或同资料中的旁证不会合并不同的修改目标", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextResult = "林衡走入房间。旁人称他为师叔。";
+    const name = { paragraph: 1, quote: "林衡" };
+    const title = { paragraph: 1, quote: "师叔" };
+    const scene = { paragraph: 1, quote: "走入房间" };
+    const references = [{ key: "chapter", quote: "少年在市集拾得碎片" }];
+    reviewScript = {
+      basic: [{ kind: "text", description: "姓名拼错", guidance: "改名", acceptance: "姓名正确",
+        evidence: [name, scene], references, repairType: "edit", targets: [{ ...name, operation: "replace" }] }],
+      logic: [{ kind: "foreshadow-error", description: "亲属伏笔错误", guidance: "改称谓", acceptance: "称谓正确",
+        evidence: [scene, title], references, repairType: "edit", targets: [{ ...title, operation: "replace" }] }],
+    };
+    repairScript = [replaceFirstTarget("林恒"), replaceFirstTarget("师傅")];
+    const { documentId } = await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues.map(issue => issue.description)).toEqual(["姓名拼错", "亲属伏笔错误"]);
+    expect(readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8")).toBe("林恒走入房间。旁人称他为师傅。");
+  });
+
+  test("同一轮初审重复报告相同位置和证据时，只修一次", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const wrong = { paragraph: 1, quote: "灵脉" };
+    const issue = { kind: "text", description: "错写", guidance: "更正", acceptance: "改妥", evidence: [wrong],
+      references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }] };
+    reviewScript = { basic: [issue, issue] };
+    repairScript = [replaceFirstTarget("灵泉")];
+    await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues.map(({ status, attempts }) => [status, attempts])).toEqual([["fixed", 1]]);
+  });
+
+  test.each(["新任务", "旧任务恢复"])("%s：两次初审的邻章正文均受预算约束", async (scenario) => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    const channel = new FakeChannel([]);
+    const options = { channel, novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    const quote = "少年在市集拾得碎片";
+    const neighborProse = "雪山静立".repeat(1300) + quote;
+    const path = "novel/第一部/第二章.md";
+    writeDocumentArtifact(path, neighborProse, ctx.outputDir);
+    const neighbor = ctx.documentStore.saveChapterDocument(NOVEL_ID, ctx.secondChapterNodeId, path, neighborProse.length);
+    const originalParagraph = scenario === "新任务" ? 1 : 7;
+    if (scenario === "旧任务恢复") {
+      reviewScript.error = new Error("初审中断");
+      await expect(writeChapter(options)).rejects.toThrow("初审中断");
+      const queue = new ChapterReviewStore(ctx.db);
+      const paused = queue.active(ctx.chapterNodeId)!;
+      queue.saveRun({ ...paused, references: paused.references!.map(reference => reference.key === "next"
+        ? { ...reference, content: `（原文第 ${originalParagraph} 段）${neighborProse}` } : reference) });
+      reviewScript = {};
+      generateObjectCalls = [];
+    }
+
+    await writeChapter(options);
+    expect(generateObjectCalls.map(call => call.schemaName)).toEqual(["chapter_basic_review", "chapter_logic_review"]);
+    for (const call of generateObjectCalls) {
+      const message = call.messages?.[0]?.content;
+      const part = Array.isArray(message) ? message[0] : undefined;
+      if (!part || part.type !== "text") throw new Error("审校请求缺少资料");
+      const references = JSON.parse(part.text) as { key: string; recordId: string; content: string }[];
+      const next = references.find(reference => reference.key === "next")!;
+      expect(next.recordId).toBe(neighbor.id);
+      expect(next.content.length).toBeLessThanOrEqual(REVIEW_NEIGHBOR_PROSE_BUDGET);
+      expect(next.content.startsWith(`（原文第 ${originalParagraph} 段节选）`)).toBeTrue();
+      expect(next.content.includes(quote)).toBeTrue();
+    }
   });
 
   test("两次校验共用初稿与剧情资料，空队列只评最终文风", async () => {
@@ -1029,6 +1116,7 @@ describe("writeChapter", () => {
     // 复验记录出现更高的复核轮次且结论为未通过（不是停留在首轮 fixed）
     const rechecks = reappeared.history.filter(attempt => attempt.outcome === "verificationFailed");
     expect(rechecks.length).toBeGreaterThan(0);
+    expect(rechecks[0]!.recheck).toBeTrue();
     expect(Math.max(...rechecks.map(attempt => attempt.verifiedRound ?? 0))).toBeGreaterThan(1);
     // 复验追加记录：首轮「已通过」的原记录与理由、引文保持原样（不被后续结论覆盖）
     expect(reappeared.history[0]).toMatchObject({
@@ -1125,8 +1213,7 @@ describe("writeChapter", () => {
       basic: [{ kind: "text", description: "错写", guidance: "改写", acceptance: "改妥",
         evidence: [wrong], references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }] }],
     };
-    repairScript = [({ issue: item }) => ({ proposal: "patched", reason: "已改",
-      edits: [{ targetId: item.targets[0]!.targetId, text: "灵脉之力" }] })];
+    repairScript = [replaceFirstTarget("灵脉之力"), replaceFirstTarget("灵脉之力")];
     // 第一次在验收阶段中断，留下工作稿检查点
     verificationScript = [new Error("验收中断")];
     await expect(writeChapter(options)).rejects.toThrow("验收中断");
@@ -1143,10 +1230,182 @@ describe("writeChapter", () => {
     expect(ctx.documentStore.getDocumentByChapter(ctx.chapterNodeId)?.id).toBe(documentId);
     expect(channel.notifies.some(n => n.includes("校审工作稿已不可读"))).toBeTrue();
     expect(ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)?.node.status).toBe("completed");
-    // 回退稿里原有补丁仍生效：待验收项重新验收后转 fixed，任务不再锁章
     const [issue] = review.issues(withWork.id);
-    expect(["pending", "awaitingVerification", "fixed"]).toContain(issue!.status);
-    expect(issue!.attempts).toBeGreaterThanOrEqual(1);
+    expect(issue).toMatchObject({ status: "fixed", attempts: 1 });
+    expect(issue!.history).toHaveLength(1);
+    expect(readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8")).toContain("灵脉之力断绝");
+  });
+
+  test("修复阶段工作稿丢失后重做位置偏移的补丁并解锁章节", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextResult = "错名甲与错名乙";
+    reviewScript = { basic: ["错名甲", "错名乙"].map(quote => ({ kind: "text", description: quote,
+      guidance: "改名", acceptance: "正名", evidence: [{ paragraph: 1, quote }], references: [], repairType: "edit",
+      targets: [{ paragraph: 1, quote, operation: "replace" }],
+    })) };
+    repairScript = [replaceFirstTarget("甲的正确姓名"), () => { throw new Error("第二项修复中断"); },
+      replaceFirstTarget("甲的正确姓名"), replaceFirstTarget("乙的正确姓名")];
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    await expect(writeChapter(options)).rejects.toThrow("第二项修复中断");
+    const review = new ChapterReviewStore(ctx.db);
+    const run = review.active(ctx.chapterNodeId)!;
+    expect(run.stage).toBe("repair");
+    rmSync(run.workPath!);
+    const { documentId } = await writeChapter(options);
+    expect(readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8")).toBe("甲的正确姓名与乙的正确姓名");
+    expect(review.issues(run.id).map(({ status, attempts }) => [status, attempts])).toEqual([["fixed", 1], ["fixed", 1]]);
+    expect(review.active(ctx.chapterNodeId)).toBeUndefined();
+  });
+
+  test("验收中断后丢失旧格式工作稿时，已通过的未提交修改也重新修复", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextResult = "他是师叔。\n\n钥匙是红色。";
+    reviewScript = { basic: ["师叔", "红色"].map((quote, index) => ({ kind: "text", description: quote,
+      guidance: "改写", acceptance: "改妥", evidence: [{ paragraph: index + 1, quote }], references: [], repairType: "edit",
+      targets: [{ paragraph: index + 1, quote, operation: "replace" }],
+    })) };
+    repairScript = [replaceFirstTarget("师傅"), replaceFirstTarget("金色"), replaceFirstTarget("师傅"), replaceFirstTarget("金色")];
+    verificationScript = [true, new Error("第二项验收中断")];
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    await expect(writeChapter(options)).rejects.toThrow("第二项验收中断");
+    const review = new ChapterReviewStore(ctx.db);
+    const run = review.active(ctx.chapterNodeId)!;
+    expect(review.issues(run.id).map(issue => issue.status)).toEqual(["fixed", "awaitingVerification"]);
+    ctx.db.query("UPDATE chapter_review_runs SET state = json_remove(state, '$.checkpoint') WHERE id = ?").run(run.id);
+    rmSync(run.workPath!);
+    const { documentId } = await writeChapter(options);
+    expect(readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8")).toBe("他是师傅。\n\n钥匙是金色。");
+    expect(review.issues(run.id).map(({ status, attempts, history }) => [status, attempts, history.length]))
+      .toEqual([["fixed", 1, 1], ["fixed", 1, 1]]);
+  });
+
+  test("恢复旧任务的已提交版本时，目标段其他位置的相同字词不能证明改文已落盘", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextResult = "灯是红色。钥匙是蓝色。\n\n错名乙开门。\n\n错名丙关窗。";
+    reviewScript = { basic: ["蓝色", "错名乙", "错名丙"].map((quote, index) => ({ kind: "text", description: quote,
+      guidance: "改写", acceptance: "改妥", evidence: [{ paragraph: index + 1, quote }], references: [], repairType: "edit",
+      targets: [{ paragraph: index + 1, quote, operation: "replace" }],
+    })) };
+    repairScript = [unresolved, replaceFirstTarget("乙的正确姓名"), unresolved, replaceFirstTarget("红色"),
+      replaceFirstTarget("丙的正确姓名"), replaceFirstTarget("红色"), replaceFirstTarget("丙的正确姓名")];
+    verificationScript = [
+      { passed: true, quotes: [{ paragraph: 2, quote: "乙的正确姓名开门" }] },
+      { passed: true, quotes: [{ paragraph: 1, quote: "钥匙是红色" }] },
+      new Error("第三项验收中断"),
+    ];
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    await expect(writeChapter(options)).rejects.toThrow("第三项验收中断");
+    const review = new ChapterReviewStore(ctx.db);
+    const run = review.active(ctx.chapterNodeId)!;
+    expect(run.round).toBe(1);
+    expect(run.documentId).not.toBe(run.initialId);
+    ctx.db.query("UPDATE chapter_review_runs SET state = json_remove(state, '$.checkpoint') WHERE id = ?").run(run.id);
+    for (const issue of review.issues(run.id)) {
+      const history = issue.history.map(({ citations: _citations, changedParagraphIds: _positions, verifiedStep: _step, ...attempt }) => attempt);
+      review.saveIssue({ ...issue, executionAttempts: undefined, history });
+    }
+    const prior = review.issues(run.id)[1]!;
+    rmSync(run.workPath!);
+    const { documentId } = await writeChapter(options);
+    expect(readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8"))
+      .toBe("灯是红色。钥匙是红色。\n\n乙的正确姓名开门。\n\n丙的正确姓名关窗。");
+    const issues = review.issues(run.id);
+    expect(issues.map(({ status, attempts }) => [status, attempts])).toEqual([["fixed", 1], ["fixed", 1], ["fixed", 1]]);
+    expect(issues[1]!.history).toEqual(prior.history);
+  });
+
+  test("最后一次定位失败已落库时，中断恢复不再调用修复模型", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    process.env.NOVEL_CHAPTER_REPAIR_ATTEMPTS = "1";
+    const wrong = { paragraph: 1, quote: "灵脉" };
+    reviewScript = { basic: [{ kind: "text", description: "错写", guidance: "改写", acceptance: "改妥",
+      evidence: [wrong], references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }],
+    }] };
+    repairScript = [unresolved, unresolved];
+    interruptAfterRepair = true;
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    await expect(writeChapter(options)).rejects.toThrow("修复检查点后中断");
+    interruptAfterRepair = false;
+    const { documentId } = await writeChapter(options);
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues[0]).toMatchObject({ attempts: 0, status: "closed", reason: expect.stringContaining("1 次") });
+    expect(run!.issues[0]!.history).toHaveLength(1);
+    expect(patchCalls).toHaveLength(1);
+    expect(readFileSync(ctx.documentStore.getDocument(documentId)!.filePath, "utf8")).toBe(PROSE.trim());
+  });
+
+  test("修复模型在提交前中断时也受执行重试上限约束", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    process.env.NOVEL_CHAPTER_REPAIR_ATTEMPTS = "1";
+    const wrong = { paragraph: 1, quote: "灵脉" };
+    reviewScript = { basic: [{ kind: "text", description: "错写", guidance: "改写", acceptance: "改妥",
+      evidence: [wrong], references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }],
+    }] };
+    repairScript = [() => { throw new Error("尚未提交即中断"); }];
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    await expect(writeChapter(options)).rejects.toThrow("尚未提交即中断");
+    await writeChapter(options);
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    expect(run!.issues[0]).toMatchObject({ attempts: 0, status: "closed", history: [] });
+    expect(patchCalls).toHaveLength(1);
+  });
+
+  test("同一业务轮的定位重试改动后，以通过时的段落证据复验重复短引", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextResult = "他腰间挂着旧钥匙。\n\n柜中仍有红钥匙，倒出两把。\n\n柜中只有一把钥匙。\n\n她回想柜中仍有红钥匙。";
+    const oldKey = { paragraph: 1, quote: "挂着旧钥匙" };
+    const count = { paragraph: 2, quote: "红钥匙，倒出两把" };
+    reviewScript = {
+      basic: [{ kind: "setting", description: "红钥匙所在位置", guidance: "去掉腰间钥匙", acceptance: "红钥匙在柜中",
+        evidence: [oldKey], references: [], repairType: "edit", targets: [{ ...oldKey, operation: "replace" }] }],
+      logic: [{ kind: "contradiction", description: "钥匙数量矛盾", guidance: "统一数量", acceptance: "数量一致",
+        evidence: [count, { paragraph: 3, quote: "柜中只有一把钥匙" }], references: [], repairType: "edit",
+        targets: [{ ...count, operation: "replace" }] }],
+    };
+    repairScript = [replaceFirstTarget("挂着空绳"), unresolved, replaceFirstTarget("蓝钥匙，倒出一把"),
+      () => ({ proposal: "dismiss", reason: "无法自动修复", edits: [] })];
+    verificationScript = [
+      { passed: true, quotes: [{ paragraph: 2, quote: "柜中仍有红钥匙" }] },
+      { passed: true, quotes: [{ paragraph: 2, quote: "柜中仍有蓝钥匙" }] },
+      { passed: false, quotes: [{ paragraph: 2, quote: "柜中仍有蓝钥匙" }] },
+      { passed: false, quotes: [{ paragraph: 2, quote: "柜中仍有蓝钥匙" }] },
+    ];
+    process.env.NOVEL_CHAPTER_REPAIR_ATTEMPTS = "2";
+    await writeChapter({ channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx });
+    const [run] = new ChapterReviewStore(ctx.db).latestForNovel(NOVEL_ID);
+    const issue = run!.issues[0]!;
+    expect(issue.status).toBe("closed");
+    expect(issue.history).toMatchObject([
+      { round: 1, outcome: "fixed", quotes: ["柜中仍有红钥匙"] },
+      { round: 1, outcome: "verificationFailed", recheck: true, quotes: ["柜中仍有蓝钥匙"] },
+      { outcome: "verificationFailed", proposal: "dismiss" },
+    ]);
+  });
+
+  test("验收不能用跨段重复的无定位引文宣告通过", async () => {
+    const ctx = await setupDb();
+    cleanupAll.push(ctx.cleanup);
+    generateTextResult = "甲持有旧剑。\n\n旧剑不在甲手上。";
+    const wrong = { paragraph: 2, quote: "不在" };
+    reviewScript = { basic: [{ kind: "text", description: "旧剑位置错误", guidance: "改写", acceptance: "归甲",
+      evidence: [wrong], references: [], repairType: "edit", targets: [{ ...wrong, operation: "replace" }],
+    }] };
+    repairScript = [replaceFirstTarget("仍在")];
+    verificationScript = [{ passed: true, quotes: ["旧剑"] }];
+    const options = { channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx };
+    await expect(writeChapter(options)).rejects.toThrow("请引用当前稿件");
+    const review = new ChapterReviewStore(ctx.db);
+    const run = review.active(ctx.chapterNodeId)!;
+    expect(review.issues(run.id)[0]?.status).toBe("awaitingVerification");
+    verificationScript = [{ passed: true, quotes: [{ paragraph: 2, quote: "旧剑仍在甲手上" }] }];
+    await writeChapter(options);
+    expect(review.issues(run.id)[0]?.status).toBe("fixed");
   });
 
   test("放弃校审：任务置不活动解锁章卡，已落盘版本与问题清单保留", async () => {

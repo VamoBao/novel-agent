@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
+import { ChapterReviewStore, type ReviewRun } from "./state/chapter-review-store";
 import { CharacterStore } from "./state/character-store";
 import { DocumentStore } from "./state/document-store";
 import { ForeshadowStore } from "./state/foreshadow-store";
@@ -958,8 +959,8 @@ describe("query CLI save-document-content（手动编辑保存）", () => {
 });
 
 describe("query abandon-chapter-review（放弃未完成的校审）", () => {
-  test("置任务不活动并解锁章卡；无任务 / 章节不属于该小说时报可读错误", async () => {
-    const { db, outputDir } = await newFixture();
+  async function reviewFixture() {
+    const { db, dir, outputDir } = await newFixture();
     const id = "aaaaaaaa-0000-7000-8000-000000000041";
     new NovelStore(db).createNovel({ id });
     const outlines = new OutlineStore(db);
@@ -970,30 +971,106 @@ describe("query abandon-chapter-review（放弃未完成的校审）", () => {
     const document = new DocumentStore(db).saveChapterDocument(
       id, chapter!.id, writeDocumentArtifact(join(id, "第一章.md"), "初稿", outputDir), 2,
     );
-    try {
-      expect(() => abandonChapterReview(db, id, chapter!.id)).toThrow("没有未完成的校审任务");
+    const chapterId = chapter!.id;
+    const candidate: ReviewRun = {
+      id: "abandon-run", novelId: id, chapterId, expectedCurrent: document.id, initialId: document.id,
+      documentId: document.id, stage: "verify", limit: 3, round: 1, step: 0,
+      workPath: join(outputDir, "work.checkpoint"),
+    };
+    const runAbandon = (...args: string[]) => Bun.spawnSync(
+      ["bun", join(import.meta.dir, "query.ts"), "abandon-chapter-review", id, chapterId, ...args],
+      { env: { ...process.env, NOVEL_DB_PATH: join(dir, "test.db") } },
+    );
+    return { db, id, chapterId, document, outputDir, candidate, queue: new ChapterReviewStore(db), runAbandon };
+  }
 
-      // 造一条活动校审任务（含工作稿检查点）
-      const workPath = join(outputDir, "work.checkpoint");
-      await writeFile(workPath, "工作稿");
-      db.exec(`
-        INSERT INTO chapter_review_runs (id, chapter_id, active, state) VALUES
-        ('abandon-run', '${chapter!.id}', 1, '${JSON.stringify({
-          novelId: id, chapterId: chapter!.id, expectedCurrent: document.id, initialId: document.id,
-          documentId: document.id, stage: "verify", limit: 3, round: 1, step: 0, workPath,
-        })}');
-      `);
-      expect(abandonChapterReview(db, id, chapter!.id)).toEqual({ runId: "abandon-run", chapterId: chapter!.id });
-      // 任务不再活动、工作稿清理；正文行与问题快照保留
-      expect(db.prepare("SELECT active FROM chapter_review_runs WHERE id = 'abandon-run';").get()).toEqual({ active: 0 });
-      expect(existsSync(workPath)).toBe(false);
-      expect(new DocumentStore(db).getDocumentByChapter(chapter!.id)?.id).toBe(document.id);
-      // 放弃后同一章可以新建校审任务（唯一活动索引不再冲突）
-      db.exec(`
-        INSERT INTO chapter_review_runs (id, chapter_id, active, state) VALUES
-        ('next-run', '${chapter!.id}', 1, '{}');
-      `);
+  test("放弃后详情标记任务不活动，保留当前正文并清理工作稿", async () => {
+    const { db, id, chapterId, document, outputDir, candidate, queue } = await reviewFixture();
+    try {
+      expect(() => abandonChapterReview(db, id, chapterId)).toThrow("没有未完成的校审任务");
+      await writeFile(candidate.workPath!, "工作稿");
+      const run = queue.claim(candidate);
+      delete run.worker;
+      queue.saveRun(run);
+      queue.saveIssue({
+        id: "pending-issue", reviewRunId: run.id, novelId: id, chapterId,
+        kind: "setting", stage: "logic", description: "场景细节有待核对", guidance: "检查开场",
+        acceptance: "和章节概要一致", evidence: [{ source: "reference", recordId: chapterId, field: "summary", quote: "开场" }],
+        targets: [], repairType: "edit", status: "pending", attempts: 0, history: [],
+      });
+      expect(buildNovelDetail(db, id, outputDir).chapterReviews?.[0])
+        .toMatchObject({ id: run.id, stage: "verify", active: true });
+      expect(abandonChapterReview(db, id, chapterId)).toEqual({ runId: run.id, chapterId });
+      expect(buildNovelDetail(db, id, outputDir).chapterReviews?.[0])
+        .toMatchObject({ id: run.id, stage: "verify", active: false, issues: [{ id: "pending-issue", status: "pending" }] });
+      expect(queue.active(chapterId)).toBeUndefined();
+      expect(existsSync(run.workPath!)).toBe(false);
+      expect(new DocumentStore(db).getDocumentByChapter(chapterId)?.id).toBe(document.id);
+      expect(queue.claim({ ...candidate, id: "next-run" }).id).toBe("next-run");
       expect(() => abandonChapterReview(db, id, "no-such-chapter")).toThrow("章节节点不存在或不属于该小说");
+    } finally {
+      db.close();
+    }
+  });
+
+  test("校审进程仍持有任务时拒绝放弃，保留工作稿", async () => {
+    const { db, chapterId, candidate, queue, runAbandon } = await reviewFixture();
+    try {
+      await writeFile(candidate.workPath!, "工作稿");
+      const run = queue.claim(candidate);
+      const result = runAbandon(run.id);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain("本章已有正文校审任务在运行");
+      expect(queue.active(chapterId)?.id).toBe(run.id);
+      expect(existsSync(run.workPath!)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("迟到的校审写入无法重新激活已放弃的任务", async () => {
+    const { db, id, chapterId, candidate, queue } = await reviewFixture();
+    try {
+      const run = queue.claim(candidate);
+      const released = { ...run };
+      delete released.worker;
+      queue.saveRun(released);
+      abandonChapterReview(db, id, chapterId);
+      expect(() => queue.saveRun({ ...run, stage: "repair" })).toThrow("校审任务已结束");
+      expect(queue.active(chapterId)).toBeUndefined();
+      expect(queue.latestForNovel(id)[0]?.stage).toBe("verify");
+    } finally {
+      db.close();
+    }
+  });
+
+  test("请求中的任务 ID 过期时保留本章的新任务", async () => {
+    const { db, chapterId, candidate, queue, runAbandon } = await reviewFixture();
+    try {
+      const run = queue.claim(candidate);
+      delete run.worker;
+      queue.saveRun(run);
+      const stale = runAbandon("previous-run");
+      expect(stale.exitCode).not.toBe(0);
+      expect(stale.stderr.toString()).toContain("校审任务已变化");
+      expect(queue.active(chapterId)?.id).toBe(run.id);
+      const current = runAbandon(run.id);
+      expect(current.exitCode).toBe(0);
+      expect(JSON.parse(current.stdout.toString())).toEqual({ runId: run.id, chapterId });
+    } finally {
+      db.close();
+    }
+  });
+
+  test("无法清理工作稿时放弃仍返回成功", async () => {
+    const { db, id, chapterId, candidate, queue } = await reviewFixture();
+    try {
+      const run = queue.claim(candidate);
+      delete run.worker;
+      queue.saveRun(run);
+      await mkdir(run.workPath!);
+      expect(abandonChapterReview(db, id, chapterId)).toEqual({ runId: run.id, chapterId });
+      expect(queue.active(chapterId)).toBeUndefined();
     } finally {
       db.close();
     }

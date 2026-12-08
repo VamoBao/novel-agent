@@ -10,6 +10,7 @@ export const chapterTextAnchorSchema = z.object({
   documentId: z.string().min(1),
   revision: z.number().int().positive(),
   paragraphId: z.string().min(1),
+  start: z.number().int().nonnegative().optional(),
   quote: z.string().min(1),
   prefix: z.string(),
   suffix: z.string(),
@@ -31,6 +32,10 @@ export const chapterIssueAttemptSchema = z.object({
   outcome: z.enum(["fixed", "dismissed", "verificationFailed"]).optional(),
   verification: z.string().optional(),
   quotes: z.array(z.string()).optional(),
+  citations: z.array(chapterTextAnchorSchema.pick({ paragraphId: true, quote: true, prefix: true, suffix: true })).optional(),
+  changedParagraphIds: z.array(z.string()).optional(),
+  recheck: z.literal(true).optional(),
+  verifiedStep: z.number().int().nonnegative().optional(),
   verifiedRound: z.number().int().positive().optional(),
   observations: z.array(z.object({ quote: z.string().min(1), description: z.string().min(1) })).optional(),
 });
@@ -81,6 +86,7 @@ export type DocumentRevisionResult = z.infer<typeof documentRevisionResultSchema
 export const chapterReviewSummarySchema = z.object({
   id: z.string(),
   chapterId: z.string(),
+  active: z.boolean().optional(),
   stage: z.enum(["draft", "basic", "logic", "repair", "verify", "style", "finish", "complete"]),
   round: z.number().int().positive(),
   limit: z.number().int().positive(),

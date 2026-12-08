@@ -39,6 +39,46 @@ export const PREVIOUS_CHAPTER_PROSE_BUDGET = 8000;
 /** 审校邻章正文纳入单份请求的字符预算（阶段 1、2 与逐项验收反复注入，须更紧） */
 export const REVIEW_NEIGHBOR_PROSE_BUDGET = 4000;
 
+function sliceProse(text: string, start: number, length: number): string {
+  return text.slice(start, start + length).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+}
+
+function excerptAroundMatches(text: string, grams: ReadonlySet<string>, length: number): string {
+  const matches: number[] = [];
+  for (let index = 0; index < text.length - 1; index += 1) {
+    if (grams.has(text.slice(index, index + 2))) matches.push(index);
+  }
+  let first = 0;
+  let bestCount = 0;
+  let start = 0;
+  for (const [last, offset] of matches.entries()) {
+    while (first < last && offset + 2 - matches[first]! > length) first += 1;
+    const count = last - first + 1;
+    if (count <= bestCount) continue;
+    bestCount = count;
+    const spare = length - (offset + 2 - matches[first]!);
+    start = Math.min(text.length - length, Math.max(0, matches[first]! - Math.floor(spare / 2)));
+  }
+  return sliceProse(text, start, length);
+}
+
+type ProseParagraph = Pick<ReturnType<typeof indexDraft>["paragraphs"][number], "id" | "text">;
+
+function boundaryExcerpts(head: ProseParagraph, tail: ProseParagraph, budget: number): string {
+  const headLabel = `（原文第 ${head.id} 段开头）`;
+  const tailLabel = `（原文第 ${tail.id} 段结尾）`;
+  const available = budget - headLabel.length - tailLabel.length - 1;
+  if (available < 2) {
+    return budget > headLabel.length ? headLabel + sliceProse(head.text, 0, budget - headLabel.length) : "";
+  }
+  const headLength = Math.min(head.text.length, Math.max(Math.floor(available / 2), available - tail.text.length));
+  const tailLength = Math.min(tail.text.length, available - headLength);
+  return [
+    headLabel + sliceProse(head.text, 0, headLength),
+    tailLabel + sliceProse(tail.text, tail.text.length - tailLength, tailLength),
+  ].join("\n");
+}
+
 /**
  * 从长邻章正文里挑出与本章相关的片段（带出处，不做无出处的截断）。
  *
@@ -50,37 +90,51 @@ export function selectRelevantProse(
   prose: string,
   query: string,
   budget = REVIEW_NEIGHBOR_PROSE_BUDGET,
+  fromSnapshot = false,
 ): { text: string; truncated: boolean } {
   if (prose.length <= budget) return { text: prose, truncated: false };
-  const paragraphs = indexDraft(prose, 1).paragraphs.map(({ id, text }) => ({ id, text }));
+  // 旧版本可能为超预算的首个片段写入了段号；这类快照只包含这个片段。
+  const storedLabel = fromSnapshot ? /^（原文第 ([1-9][0-9]*) 段）/.exec(prose) : null;
+  const paragraphs = storedLabel
+    ? [{ id: Number(storedLabel[1]), text: prose.slice(storedLabel[0].length) }]
+    : indexDraft(prose, 1).paragraphs;
+  const head = paragraphs[0];
+  const tail = paragraphs.at(-1);
+  if (!head || !tail) return { text: "", truncated: true };
   // 用二元词（bigram）而不是单字：单字「的」「了」「人」几乎每段都有，会把无关段落全部命中
   const queryText = query.replace(/[^\p{Script=Han}\p{L}\p{N}]/gu, "");
   const grams = new Set<string>();
   for (let index = 0; index < queryText.length - 1; index += 1) grams.add(queryText.slice(index, index + 2));
+  const queryGrams = [...grams];
   const scored = paragraphs.map(paragraph => ({
     paragraph,
-    score: [...grams].reduce((total, gram) => total + (paragraph.text.includes(gram) ? 1 : 0), 0),
+    score: queryGrams.reduce((total, gram) => total + Number(paragraph.text.includes(gram)), 0),
   }));
   // 只保留达到显著重合的段落：某个常用词（如「市集」）可能出现在大量段落里，
   // 按绝对分数取前几名才能挑出真正相关的那几段；并列满分（同分）时保持原文顺序
-  const maxScore = Math.max(...scored.map(item => item.score));
-  const threshold = Math.max(2, Math.ceil(maxScore * 0.5));
-  const relevant = scored.filter(item => item.score >= threshold);
-  const ranked = relevant.length
-    ? [...relevant].sort((a, b) => b.score - a.score || a.paragraph.id - b.paragraph.id).slice(0, 6)
-    : scored.length > 1 ? [scored[0]!, scored.at(-1)!] : scored;
-  const picked: typeof ranked = [];
-  let used = 0;
-  for (const item of ranked) {
-    const cost = item.paragraph.text.length + 16;
-    if (used + cost > budget && picked.length > 0) continue;
-    picked.push(item);
-    used += cost;
-    if (used >= budget) break;
+  const maxScore = scored.reduce((best, item) => Math.max(best, item.score), 0);
+  if (maxScore === 0) return { text: boundaryExcerpts(head, tail, budget), truncated: true };
+  const ranked = scored.filter(item => item.score >= Math.ceil(maxScore / 2))
+    .sort((a, b) => b.score - a.score || a.paragraph.id - b.paragraph.id).slice(0, 6);
+  const picked: ProseParagraph[] = [];
+  let remaining = budget;
+  for (const { paragraph } of ranked) {
+    const label = `（原文第 ${paragraph.id} 段）`;
+    const line = label + paragraph.text;
+    if (line.length <= remaining) {
+      picked.push({ id: paragraph.id, text: line });
+      remaining -= line.length + 1;
+    } else if (picked.length === 0) {
+      const excerptLabel = `（原文第 ${paragraph.id} 段节选）`;
+      const length = budget - excerptLabel.length;
+      return {
+        text: length > 0 ? excerptLabel + excerptAroundMatches(paragraph.text, grams, length) : "",
+        truncated: true,
+      };
+    }
   }
-  picked.sort((a, b) => a.paragraph.id - b.paragraph.id);
   return {
-    text: picked.map(item => `（原文第 ${item.paragraph.id} 段）${item.paragraph.text}`).join("\n"),
+    text: picked.sort((a, b) => a.id - b.id).map(item => item.text).join("\n"),
     truncated: true,
   };
 }

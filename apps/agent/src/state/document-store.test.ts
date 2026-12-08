@@ -439,20 +439,39 @@ describe("DocumentStore.updateDocumentContent（手动编辑保存）", () => {
     },
   );
 
-  test("暂存后基版被标为定稿：提交时继承最新作者状态，不把章降回草稿", async () => {
+  test.each([
+    ["默认草稿 → 定稿", null, "final"], ["草稿 → 定稿", "draft", "final"], ["定稿 → 草稿", "final", "draft"],
+  ] as const)("%s：提交继承基版最新状态", async (_transition, initialStatus, currentStatus) => {
     const f = await editableFixture();
     const base = f.store().getDocumentByChapter(f.chapterNodeId)!;
     const identity = { novelId: NOVEL_ID, baseId: base.id, sessionId: crypto.randomUUID() };
-    // 从草稿开始暂存
-    const staged = f.store().editRevision({ ...identity, action: "stage", text: "暂存时的正文。" }, f.outputDir)!;
-    expect(f.store().getDocument(staged.id)?.status).toBe("draft");
-    // 暂存之后作者把基版标为定稿——提交应以最新状态为准
-    f.store().setDocumentStatus(NOVEL_ID, base.id, "final");
-    f.store().editRevision({ ...identity, action: "commit", revisionId: staged.id, fixedIds: [] }, f.outputDir);
-    expect(f.store().getDocumentByChapter(f.chapterNodeId)).toMatchObject({
-      id: staged.id, status: "final",
-    });
-    f.close();
+    try {
+      if (initialStatus) f.store().setDocumentStatus(NOVEL_ID, base.id, initialStatus);
+      const staged = f.store().editRevision({ ...identity, action: "stage", text: "暂存时的正文。" }, f.outputDir)!;
+      expect(f.store().getDocument(staged.id)?.status).toBe(initialStatus ?? "draft");
+      f.store().setDocumentStatus(NOVEL_ID, base.id, currentStatus);
+      f.store().editRevision({ ...identity, action: "commit", revisionId: staged.id, fixedIds: [] }, f.outputDir);
+      expect(f.store().getDocumentByChapter(f.chapterNodeId)).toMatchObject({ id: staged.id, status: currentStatus });
+      expect(f.store().getDocument(base.id)).toMatchObject({ status: currentStatus, isCurrent: false });
+    } finally {
+      f.close();
+    }
+  });
+
+  test("暂存后基版变为已发布：拒绝提交并保留当前版与暂存", async () => {
+    const f = await editableFixture();
+    const identity = { novelId: NOVEL_ID, baseId: f.document.id, sessionId: crypto.randomUUID() };
+    try {
+      const staged = f.store().editRevision({ ...identity, action: "stage", text: "暂存正文。" }, f.outputDir)!;
+      expect(f.store().getDocument(staged.id)?.status).toBe("draft");
+      f.store().setDocumentStatus(NOVEL_ID, f.document.id, "published");
+      expect(() => f.store().editRevision({ ...identity, action: "commit", revisionId: staged.id, fixedIds: [] }, f.outputDir))
+        .toThrow("已发布的正文不可编辑");
+      expect(f.store().getDocumentByChapter(f.chapterNodeId)).toMatchObject({ id: f.document.id, status: "published" });
+      expect(f.store().stagedSession(f.document.id)).toBe(identity.sessionId);
+    } finally {
+      f.close();
+    }
   });
 
   test("断点：提升当前版失败 → 事务回滚、新版本行与文件均不残留", async () => {

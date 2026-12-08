@@ -9,11 +9,12 @@ import {
 } from "@novel/shared";
 import { runReactAgent } from "../../../agents/react";
 import { generateUuidV7 } from "../../../state/id";
-import { ChapterReviewStore, type IssueAttempt, type ReviewParagraph, type ReviewReference, type ReviewRun, type StoredIssue } from "../../../state/chapter-review-store";
+import { ChapterReviewStore, type IssueAttempt, type ReviewCheckpoint, type ReviewParagraph, type ReviewReference, type ReviewRun, type StoredIssue } from "../../../state/chapter-review-store";
 import type { DocumentStore } from "../../../state/document-store";
 import { readDocumentArtifact, writeFileAtomically, type ChapterDocumentPathInput } from "../../../output/document-writer";
 import type { ChapterReviewContext } from "./chapter-review";
 import { indexDraft } from "./chapter-patch";
+import { REVIEW_NEIGHBOR_PROSE_BUDGET, selectRelevantProse } from "./chapter-context";
 
 const quoteSchema = z.object({ paragraph: z.number().int().positive(), quote: z.string().min(1) });
 const proposalSchema = z.object({
@@ -60,14 +61,17 @@ function loadText(path: string): string {
   return content;
 }
 
-/** 文本是否可读（恢复判断用，不抛错） */
-function readTextOrNull(path: string): string | null {
-  return readDocumentArtifact(path);
-}
-
 function locateUnique(text: string, quote: string): number | null {
   const offset = text.indexOf(quote);
   return offset < 0 || text.indexOf(quote, offset + 1) >= 0 ? null : offset;
+}
+
+type Citation = NonNullable<IssueAttempt["citations"]>[number];
+
+function makeCitation(text: string, paragraph: ReviewParagraph, start: number, quote: string): Citation {
+  return { paragraphId: paragraph.id, quote,
+    prefix: text.slice(Math.max(paragraph.start, start - 32), start),
+    suffix: text.slice(start + quote.length, Math.min(paragraph.end, start + quote.length + 32)) };
 }
 
 function toIssue(run: ReviewRun, document: Document, text: string, references: ReviewReference[], raw: z.infer<typeof proposalSchema>): StoredIssue {
@@ -76,11 +80,9 @@ function toIssue(run: ReviewRun, document: Document, text: string, references: R
     const paragraph = paragraphs[item.paragraph - 1];
     const offset = paragraph ? locateUnique(paragraph.text, item.quote) : null;
     if (!paragraph || offset === null) throw new Error("审校问题引用的原文无法唯一定位");
-    return {
-      documentId: document.id, revision: document.revision, paragraphId: String(paragraph.id),
-      quote: item.quote, prefix: paragraph.text.slice(Math.max(0, offset - 32), offset),
-      suffix: paragraph.text.slice(offset + item.quote.length, offset + item.quote.length + 32),
-    };
+    const start = paragraph.start + offset;
+    return { ...makeCitation(text, { ...paragraph, id: String(paragraph.id) }, start, item.quote),
+      documentId: document.id, revision: document.revision, start };
   }
   const evidence: ChapterIssue["evidence"] = raw.evidence.map(item => ({ source: "prose", anchor: anchor(item) }));
   for (const reference of raw.references) {
@@ -111,24 +113,54 @@ function suggestedOrder(issue: StoredIssue): number {
   return evidence?.source === "prose" ? Number(evidence.anchor.paragraphId) : Infinity;
 }
 
-/**
- * 证据出处键：同一段原文引用（段号 + 引文）或同一条资料引用（记录 + 字段 + 引文）。
- * 两阶段对同一处错误的引用通常不完全相同（逻辑阶段常多带一条伏笔真相引用），
- * 因此同源判断用「共享任一出处」而不是整组证据相等。
- */
 function evidenceKey(item: StoredIssue["evidence"][number]): string {
   return JSON.stringify(item.source === "prose"
     ? ["prose", item.anchor.paragraphId, item.anchor.quote]
     : ["reference", item.recordId, item.field, item.quote]);
 }
 
-/** 同源但不完全相同的两阶段问题：把后续阶段的证据并进来（保留先入队的类别与指导），
- *  让验收能同时核对两阶段看到的依据 */
-function mergeEvidence(existing: StoredIssue, incoming: StoredIssue): StoredIssue {
-  const seen = new Set(existing.evidence.map(evidenceKey));
-  const added = incoming.evidence.filter(item => !seen.has(evidenceKey(item)));
-  if (!added.length) return existing;
-  return { ...existing, evidence: [...existing.evidence, ...added] };
+function targetKey({ anchor, operation }: StoredIssue["targets"][number]): string {
+  return JSON.stringify([anchor.paragraphId, anchor.quote, operation]);
+}
+
+function proposalSourceKey(issue: StoredIssue): string {
+  return JSON.stringify([issue.kind, issue.repairType, issue.evidence.map(evidenceKey).sort(), issue.targets.map(targetKey).sort()]);
+}
+
+function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    const value = key(item);
+    if (seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  });
+}
+
+/** 同源问题须指向相同编辑位置，且两份原文证据在该位置重叠。共享的资料和旁证不足以合并。 */
+function issueFocus(issue: StoredIssue, text: string, paragraphs: ReviewParagraph[]) {
+  return issue.targets.flatMap(target => {
+    const start = resolveCitation(text, target.anchor, paragraphs);
+    if (start === null) return [];
+    const end = start + target.anchor.quote.length;
+    return proseEvidence(issue).flatMap(anchor => {
+      const evidenceStart = resolveCitation(text, anchor, paragraphs);
+      if (evidenceStart === null) return [];
+      const sharedStart = Math.max(start, evidenceStart);
+      const sharedEnd = Math.min(end, evidenceStart + anchor.quote.length);
+      return sharedStart < sharedEnd ? [{ start: sharedStart, end: sharedEnd, operation: target.operation }] : [];
+    });
+  });
+}
+
+function mergeIssues(existing: StoredIssue, incoming: StoredIssue): StoredIssue {
+  return { ...existing,
+    guidance: [...new Set([existing.guidance, incoming.guidance])].join("\n"),
+    acceptance: [...new Set([existing.acceptance, incoming.acceptance])].join("\n"),
+    repairType: existing.repairType === incoming.repairType ? existing.repairType : "edit",
+    evidence: uniqueBy([...existing.evidence, ...incoming.evidence], evidenceKey),
+    targets: uniqueBy([...existing.targets, ...incoming.targets], targetKey),
+  };
 }
 
 async function inspectInitial(options: RevisionReviewOptions, run: ReviewRun, document: Document, text: string, references: ReviewReference[]) {
@@ -158,8 +190,7 @@ ${rules}`,
     .sort((a, b) => suggestedOrder(a) - suggestedOrder(b));
 }
 
-function resolveTarget(text: string, target: ChapterIssue["targets"][number], paragraphs: ReviewParagraph[]): number | null {
-  const { paragraphId, quote, prefix, suffix } = target.anchor;
+function resolveCitation(text: string, { paragraphId, quote, prefix, suffix }: Citation, paragraphs: ReviewParagraph[]): number | null {
   const paragraph = paragraphs.find(item => item.id === paragraphId);
   if (!paragraph) return null;
   const start = paragraph.start;
@@ -172,7 +203,7 @@ function resolveTarget(text: string, target: ChapterIssue["targets"][number], pa
 
 function previewEdits(text: string, issue: StoredIssue, paragraphs: ReviewParagraph[]) {
   return issue.targets.flatMap(target => {
-    const offset = resolveTarget(text, target, paragraphs);
+    const offset = resolveCitation(text, target.anchor, paragraphs);
     return offset === null ? [] : [{ ...target, offset }];
   });
 }
@@ -192,8 +223,8 @@ function applyEdits(text: string, issue: StoredIssue, edits: Edit[], paragraphs:
     const replacement = edit.text.replace(/\r?\n/g, newline);
     const after = target.operation === "insertBefore" ? replacement + newline.repeat(2) :
       target.operation === "insertAfter" ? newline.repeat(2) + replacement : replacement;
-    return { start, end, after, before: text.slice(start, end) };
-  }).sort((a, b) => a.start - b.start);
+    return { start, end, after, before: text.slice(start, end), paragraphId: target.anchor.paragraphId };
+  }).filter(range => range.before !== range.after).sort((a, b) => a.start - b.start);
   let position = 0;
   let content = "";
   for (const [index, range] of ranges.entries()) {
@@ -220,45 +251,61 @@ function applyEdits(text: string, issue: StoredIssue, edits: Edit[], paragraphs:
   const inserted = indexDraft(content, 1).paragraphs.filter(item => !mapped.some(paragraph =>
     item.start < paragraph.end && item.end > paragraph.start,
   )).map(({ start, end }) => ({ id: generateUuidV7(), start, end }));
-  return { content, paragraphs: [...mapped, ...inserted], changes: ranges.map(({ before, after }) => ({ before, after })) };
+  return { content, paragraphs: [...mapped, ...inserted].sort((a, b) => a.start - b.start),
+    changes: ranges.map(({ before, after }) => ({ before, after })),
+    changedParagraphIds: [...new Set([...ranges.map(range => range.paragraphId), ...inserted.map(item => item.id)])] };
 }
 
-async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewStore, run: ReviewRun, issue: StoredIssue, document: Document) {
-  const work = loadText(run.workPath ?? document.filePath);
+function locateCitation(text: string, paragraphs: ReviewParagraph[], quote: string, paragraph?: number) {
+  const scope = paragraph === undefined ? undefined : paragraphs[paragraph - 1];
+  if (!scope && paragraph !== undefined) return undefined;
+  const offset = locateUnique(scope ? text.slice(scope.start, scope.end) : text, quote);
+  if (offset === null) return undefined;
+  const start = (scope?.start ?? 0) + offset;
+  const location = scope ?? paragraphs.find(item => item.start <= start && start + quote.length <= item.end);
+  return location ? { ...makeCitation(text, location, start, quote), start } : undefined;
+}
+
+function numberedParagraphs(text: string, paragraphs: ReviewParagraph[]) {
+  return paragraphs.map(({ id, start, end }, index) => ({ paragraph: index + 1, id, text: text.slice(start, end) }));
+}
+
+async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewStore, run: ReviewRun, issue: StoredIssue,
+  document: Document, work: string) {
   const initial = options.store.getDocument(run.initialId);
   if (!initial) throw new Error("初稿版本缺失");
   let done = false;
   let authorized = issue;
   let preview: Edit[] | undefined;
   const paragraphs = run.paragraphs ?? [];
+  const initialText = readDocumentArtifact(initial.filePath);
   function save(proposal: IssueAttempt["proposal"], reason: string, edits: Edit[]) {
     if (done) return { saved: true };
     options.signal?.throwIfAborted();
     let nextPath: string | undefined;
-    let changes: IssueAttempt["changes"] = [];
-    let updatedParagraphs = paragraphs;
-    if (proposal === "patched") {
-      const patch = applyEdits(work, authorized, edits, paragraphs);
-      changes = patch.changes;
-      updatedParagraphs = patch.paragraphs;
+    const patch = proposal === "patched" ? applyEdits(work, authorized, edits, paragraphs) : undefined;
+    if (patch) {
       nextPath = join(dirname(document.filePath), `.${run.id}-${run.step + 1}.work`);
       writeFileAtomically(nextPath, patch.content);
     }
-    const updated = { ...run, paragraphs: updatedParagraphs, step: run.step + 1, ...(nextPath ? { workPath: nextPath } : {}) };
-    queue.transaction(() => {
-      // unresolved 不是一次有效修复（没有补丁，验收也必然不通过）：不消耗业务尝试次数，
-      // 只把工作稿步号与记录往前推，交给有限的执行重试——否则连续三次「定位不到」会把
-      // 一条从未收到有效补丁的记录直接关闭。
-      const attempt = { round: run.round, proposal, reason, changes };
-      if (proposal === "unresolved") {
-        queue.saveIssue({ ...issue, status: "pending", reason,
-          history: [...issue.history, attempt] });
-      } else {
-        queue.saveIssue({ ...issue, attempts: issue.attempts + 1, status: "awaitingVerification",
-          history: [...issue.history, attempt] });
-      }
-      queue.saveRun(updated);
-    });
+    const updated = { ...run, paragraphs: patch?.paragraphs ?? paragraphs, step: run.step + 1, ...(nextPath ? { workPath: nextPath } : {}) };
+    try {
+      queue.transaction(() => {
+        // 定位失败只占执行预算；有效补丁和不成立提议进入业务验收。
+        const attempt: IssueAttempt = { round: run.round, proposal, reason, changes: patch?.changes ?? [],
+          ...(patch ? { changedParagraphIds: patch.changedParagraphIds } : {}) };
+        if (proposal === "unresolved") {
+          queue.saveIssue({ ...issue, status: "pending", reason, history: [...issue.history, attempt] });
+        } else {
+          queue.saveIssue({ ...issue, executionAttempts: 0, attempts: issue.attempts + 1, status: "awaitingVerification",
+            history: [...issue.history, attempt] });
+        }
+        queue.saveRun(updated);
+      });
+    } catch (error) {
+      if (nextPath) rmSync(nextPath, { force: true });
+      throw error;
+    }
     if (nextPath && run.workPath && run.workPath !== nextPath) rmSync(run.workPath, { force: true });
     Object.assign(run, updated);
     done = true;
@@ -268,27 +315,32 @@ async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewS
   await runReactAgent({
     onUsage: usage => options.usage("revising", options.model, run.round, startedAt, usage),
     model: options.model, ...(options.signal ? { abortSignal: options.signal } : {}),
+    continuationMax: 0,
     system: "你负责修一个小说问题。先判断问题在当前稿是否成立；若不成立，引用原文说明理由。确实存在又无法安全定位时提交 unresolved，说明缺失的证据。修改只使用授权目标。缺失或原锚点已变时可申请按当前原句重新定位。保留无关文句。",
-    prompt: JSON.stringify({ issue, initial: loadText(initial.filePath), current: work, authorized: previewEdits(work, issue, paragraphs) }),
+    prompt: JSON.stringify({ issue, ...(initialText !== null && initialText !== work ? { initial: initialText } : {}),
+      paragraphs: numberedParagraphs(work, paragraphs), authorized: previewEdits(work, issue, paragraphs) }),
     isDone: () => done,
     tools: {
       locate: tool({
-        description: "读取当前可写位置。旧锚点无法定位时，可提供与问题相关且唯一的当前原句申请定位。",
-        inputSchema: z.object({ quote: z.string().nullable(), operation: z.enum(["replace", "insertBefore", "insertAfter"]) }),
-        execute: ({ quote, operation }) => {
+        description: "读取当前可写位置。旧锚点无法定位时，可提供当前段号与该段内唯一原句申请定位。",
+        inputSchema: z.object({ quote: z.string().nullable(), operation: z.enum(["replace", "insertBefore", "insertAfter"]),
+          paragraph: z.number().int().positive().optional() }),
+        execute: ({ quote, operation, paragraph }) => {
           if (quote && !done) {
             const stillLocated = previewEdits(work, issue, paragraphs);
-            const offset = locateUnique(work, quote);
-            const scope = paragraphs.find(paragraph => offset !== null &&
-              paragraph.start <= offset && offset + quote.length <= paragraph.end);
+            const citation = locateCitation(work, paragraphs, quote, paragraph);
             const matchesOriginalScope = !issue.targets.length && operation !== "replace" ||
-              issue.targets.some(target => target.anchor.paragraphId === scope?.id);
-            if (stillLocated.length || (operation !== "replace") !== (issue.repairType === "insert") ||
-                quote.length > 240 || offset === null || !scope || !matchesOriginalScope) throw new Error("请使用已有位置或提供符合修复类型的唯一原句");
-            authorized = { ...issue, targets: [{
+              issue.targets.some(target => target.anchor.paragraphId === citation?.paragraphId && target.operation === operation &&
+                !stillLocated.some(item => item.targetId === target.targetId));
+            const matchesRepairType = issue.repairType === "edit" || (operation !== "replace") === (issue.repairType === "insert");
+            if (!matchesRepairType || quote.length > 240 || !citation || !matchesOriginalScope) {
+              throw new Error("请使用已有位置或提供符合修复类型的唯一原句");
+            }
+            authorized = { ...issue, targets: [...stillLocated, {
               targetId: generateUuidV7(), operation,
-              anchor: { documentId: document.id, revision: document.revision, paragraphId: scope.id, quote, prefix: "", suffix: "" },
+              anchor: { ...citation, documentId: document.id, revision: document.revision },
             }] };
+            preview = undefined;
           }
           return previewEdits(work, authorized, paragraphs);
         },
@@ -336,58 +388,41 @@ async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewS
   if (!done) throw new Error("修复 Agent 未提交有效结果，可恢复校审");
 }
 
-/**
- * 本轮（run.round）补丁触达的原文范围：改动前后文本 + 目标锚点的段号与引文。
- * 用于判断本轮编辑是否触及先前已通过项——只看「上一轮验收短引是否从全文消失」不够：
- * 同一句仍可能在别段出现，或相关事实被改写而短引保留（正文被改坏但引文没动）。
- */
-interface TouchedEvidence {
-  changed: string[];
-  paragraphIds: Set<string>;
-  quotes: Set<string>;
+function proseEvidence(issue: StoredIssue): Citation[] {
+  return issue.evidence.flatMap(item => item.source === "prose" ? [item.anchor] : []);
 }
 
-function collectTouchedEvidence(issues: StoredIssue[], round: number): TouchedEvidence {
-  const changed: string[] = [];
+function changesSinceCheckpoint(issues: StoredIssue[], checkpoint: ReviewCheckpoint) {
+  const changes: IssueAttempt["changes"] = [];
   const paragraphIds = new Set<string>();
-  const quotes = new Set<string>();
+  const previous = new Map(checkpoint.issues.map(item => [item.id, item.historyLength]));
   for (const issue of issues) {
-    for (const attempt of issue.history) {
-      if (attempt.proposal !== "patched" || attempt.round !== round) continue;
-      for (const change of attempt.changes) {
-        if (change.before) changed.push(change.before);
-        if (change.after) changed.push(change.after);
-      }
-      for (const target of issue.targets) {
-        paragraphIds.add(target.anchor.paragraphId);
-        quotes.add(target.anchor.quote);
-      }
-      for (const item of issue.evidence) {
-        if (item.source === "prose") {
-          paragraphIds.add(item.anchor.paragraphId);
-          quotes.add(item.anchor.quote);
-        }
-      }
+    for (const attempt of issue.history.slice(previous.get(issue.id) ?? 0)) {
+      if (attempt.proposal !== "patched" || !attempt.changes.length) continue;
+      changes.push(...attempt.changes);
+      for (const id of attempt.changedParagraphIds ?? issue.targets.map(target => target.anchor.paragraphId)) paragraphIds.add(id);
     }
   }
-  return { changed, paragraphIds, quotes };
+  return { changes, paragraphIds };
 }
 
-/** 本轮改动是否触及该已通过项：命中同一段、引用同一原句，或改动文本里带着它的原句 */
-function issueTouched(issue: StoredIssue, touched: TouchedEvidence): boolean {
-  const anchors = [
-    ...issue.targets.map(target => target.anchor),
-    ...issue.evidence.flatMap(item => item.source === "prose" ? [item.anchor] : []),
-  ];
-  return anchors.some(anchor =>
-    touched.paragraphIds.has(anchor.paragraphId)
-    || touched.quotes.has(anchor.quote)
-    || touched.changed.some(change => change.includes(anchor.quote)));
+function issueTouched(issue: StoredIssue, touched: ReturnType<typeof changesSinceCheckpoint>, text: string,
+  paragraphs: ReviewParagraph[]): boolean {
+  const proposalAnchors = [...issue.targets.map(target => target.anchor), ...proseEvidence(issue)];
+  if (proposalAnchors.some(anchor => touched.paragraphIds.has(anchor.paragraphId) || touched.changes.some(({ before, after }) =>
+    !before.includes(anchor.quote) && after.includes(anchor.quote)))) return true;
+  const accepted = issue.history.at(-1);
+  if (accepted?.citations) return accepted.citations.some(anchor =>
+    touched.paragraphIds.has(anchor.paragraphId) || resolveCitation(text, anchor, paragraphs) === null);
+  // 历史引文未绑定段号，只能在受触及段与已消失的全文引文中保守判断。
+  return (accepted?.quotes ?? []).some(quote => !text.includes(quote) || paragraphs.some(paragraph =>
+    touched.paragraphIds.has(paragraph.id) && text.slice(paragraph.start, paragraph.end).includes(quote)) ||
+    touched.changes.some(({ before, after }) => before.includes(quote) && !after.includes(quote)));
 }
 
-/** 该问题历史尾部连续「定位失败」的次数（跨轮累计，遇到任何有效提交即清零） */
-function trailingUnresolved(issue: StoredIssue | undefined): number {
-  if (!issue) return 0;
+function executionAttempts(issue: StoredIssue): number {
+  if (issue.executionAttempts !== undefined) return issue.executionAttempts;
+  // 旧任务仅记录已提交的连续 unresolved，不会保存未返回的调用。
   let count = 0;
   for (let index = issue.history.length - 1; index >= 0; index -= 1) {
     if (issue.history[index]!.proposal !== "unresolved") break;
@@ -404,32 +439,40 @@ async function verifyIssue(options: RevisionReviewOptions, queue: ChapterReviewS
   await runReactAgent({
     onUsage: usage => options.usage("reviewing", options.reviewModel, run.round, startedAt, usage),
     model: options.reviewModel, ...(options.signal ? { abortSignal: options.signal } : {}),
-    system: "你是独立验收编辑。验证单个问题的验收条件及改动涉及的相关事实。用最新版原文作证。对不成立提议独立检查解释。发现独立的新疑点可记录其原文与原因。不要修改正文。",
-    prompt: JSON.stringify({ text, issue, attempt, references, recheck }),
+    system: "你是独立验收编辑。验证单个问题的验收条件及改动涉及的相关事实。用最新版原文及其段号作证。对不成立提议独立检查解释。发现独立的新疑点可记录其原文与原因。不要修改正文。",
+    prompt: JSON.stringify({ paragraphs: numberedParagraphs(text, run.paragraphs ?? []), issue, attempt, references, recheck }),
     isDone: () => done,
     tools: {
       verify: tool({
         description: "提交本问题验收，引用最新版原文。",
         inputSchema: z.object({
-          passed: z.boolean(), reason: z.string().min(1), quotes: z.array(z.string().min(1)),
+          passed: z.boolean(), reason: z.string().min(1), quotes: z.array(z.union([quoteSchema, z.string().min(1)])),
           observations: z.array(z.object({ quote: z.string().min(1), description: z.string().min(1) })).optional(),
         }),
         execute: ({ passed, reason, quotes, observations }) => {
           if (done) return { saved: true };
           options.signal?.throwIfAborted();
-          if ([...quotes, ...(observations ?? []).map(item => item.quote)].some(quote => !text.includes(quote)) || (passed && !quotes.length)) throw new Error("请引用当前稿件的真实证据");
+          const paragraphs = run.paragraphs ?? [];
+          const citations = quotes.map(item => typeof item === "string" ? locateCitation(text, paragraphs, item) :
+            locateCitation(text, paragraphs, item.quote, item.paragraph));
+          if (citations.some(item => !item) || (observations ?? []).some(item => !text.includes(item.quote)) ||
+              (passed && !citations.length)) throw new Error("请引用当前稿件中可唯一定位的真实证据");
           if (passed && attempt.proposal === "unresolved") throw new Error("本次没有提交可验收的修复");
           const status = passed ? (attempt.proposal === "dismiss" ? "dismissed" : "fixed") : "verificationFailed";
-          const conclusion = { outcome: status, verification: reason, quotes,
-            verifiedRound: run.round, ...(observations ? { observations } : {}) } as const;
+          const anchors = citations.filter(item => item !== undefined).map(({ start: _start, ...anchor }) => anchor);
+          const conclusion = { outcome: status, verification: reason, quotes: anchors.map(item => item.quote), citations: anchors,
+            verifiedRound: run.round, verifiedStep: run.step, ...(observations ? { observations } : {}) } as const;
           // 首次验收：把结论写进最近一次修复记录。复验（后续轮次复查已通过项）：
           // 追加一条只带结论的复验记录——原修复轮次的验收理由、引文与轮次不被覆盖，
           // 过程卡按轮次展示「首轮通过 → 后续复验推翻」的完整轨迹。
-          const history = recheck && attempt.outcome !== undefined
+          const history = recheck
             ? [...issue.history, { round: run.round, proposal: attempt.proposal, reason: "复验已通过项",
-                changes: [], ...conclusion }]
+                recheck: true as const, changes: [], ...conclusion }]
             : [...issue.history.slice(0, -1), { ...attempt, ...conclusion }];
-          queue.saveIssue({ ...issue, status, reason, history });
+          queue.transaction(() => {
+            queue.saveRun(run);
+            queue.saveIssue({ ...issue, status, reason, history });
+          });
           done = true;
           return { saved: true };
         },
@@ -437,6 +480,91 @@ async function verifyIssue(options: RevisionReviewOptions, queue: ChapterReviewS
     },
   });
   if (!done) throw new Error("验收 Agent 未提交有效结论，可恢复校审");
+}
+
+function paragraphMap(text: string): ReviewParagraph[] {
+  return indexDraft(text, 1).paragraphs.map(({ id, start, end }) => ({ id: String(id), start, end }));
+}
+
+function checkpoint(paragraphs: ReviewParagraph[], issues: StoredIssue[]): ReviewCheckpoint {
+  return { paragraphs, issues: issues.map(({ id, status, attempts, reason, executionAttempts, history }) =>
+    ({ id, status, attempts, reason, executionAttempts, historyLength: history.length })) };
+}
+
+/** 旧状态只保存工作稿的偏移。用未改动段落确定新旧段号，再对齐之间等长的区间。 */
+function legacyParagraphMap(text: string, initial: string): ReviewParagraph[] {
+  const base = indexDraft(initial, 1).paragraphs;
+  const current = indexDraft(text, 1).paragraphs;
+  const aligned = new Map<number, string>();
+  let left = -1;
+  let right = -1;
+  function alignGap(baseEnd: number, currentEnd: number) {
+    if (baseEnd - left !== currentEnd - right) return;
+    for (let offset = 1; offset < baseEnd - left; offset += 1) {
+      aligned.set(right + offset, String(base[left + offset]!.id));
+    }
+  }
+  const byText = new Map<string, number[]>();
+  const baseCounts = new Map<string, number>();
+  for (const item of base) baseCounts.set(item.text, (baseCounts.get(item.text) ?? 0) + 1);
+  for (const [index, item] of current.entries()) {
+    const positions = byText.get(item.text) ?? [];
+    positions.push(index);
+    byText.set(item.text, positions);
+  }
+  for (const [index, item] of base.entries()) {
+    const matches = byText.get(item.text);
+    if (matches?.length !== 1 || matches[0]! <= right || baseCounts.get(item.text) !== 1) continue;
+    const position = matches[0]!;
+    alignGap(index, position);
+    aligned.set(position, String(item.id));
+    left = index;
+    right = position;
+  }
+  alignGap(base.length, current.length);
+  return current.map(({ start, end }, index) => ({ id: aligned.get(index) ?? generateUuidV7(), start, end }));
+}
+
+function legacyCheckpoint(store: DocumentStore, run: ReviewRun, document: Document, text: string, issues: StoredIssue[]) {
+  if (!run.workPath) return checkpoint(run.paragraphs ?? paragraphMap(text), issues);
+  const initial = store.getDocument(run.initialId);
+  const initialText = initial ? readDocumentArtifact(initial.filePath) : null;
+  const mapping = document.id === run.initialId ? paragraphMap(text) : legacyParagraphMap(text, initialText ?? "");
+  // 已提交的同业务轮可能包含定位重试前保存的补丁。旧记录无提交步号，只在完整版本找到
+  // 对应授权位置中的实际改文时保留该轮结论；早于当前轮的验收一定已结算。
+  const versions = store.listDocuments(run.novelId, true).filter(item => item.chapterId === run.chapterId &&
+    item.revision > (initial?.revision ?? document.revision) && item.revision <= document.revision).flatMap(item => {
+    const content = item.id === document.id ? text : readDocumentArtifact(item.filePath);
+    return content === null ? [] : [{ content, paragraphs: item.id === document.id ? mapping : legacyParagraphMap(content, initialText ?? "") }];
+  });
+  function containsPatch(attempt: IssueAttempt, issue: StoredIssue) {
+    return attempt.changes.length > 0 && versions.some(({ content, paragraphs }) => attempt.changes.every(({ before, after }) =>
+      issue.targets.some(target => {
+        if (target.operation === "replace") {
+          const { paragraphId, quote, prefix, suffix } = target.anchor;
+          if (before !== quote || resolveCitation(content, target.anchor, paragraphs) !== null) return false;
+          const paragraph = paragraphs.find(item => item.id === paragraphId);
+          if (!paragraph) return false;
+          const scope = content.slice(paragraph.start, paragraph.end);
+          return prefix || suffix ? locateUnique(scope, prefix + after + suffix) !== null : scope === after;
+        }
+        const offset = resolveCitation(content, target.anchor, paragraphs);
+        if (offset === null) return false;
+        const start = target.operation === "insertBefore" ? offset - after.length : offset + target.anchor.quote.length;
+        return start >= 0 && content.startsWith(after, start);
+      })));
+  }
+  const settled = issues.map(issue => {
+    if (issue.status === "closed" || issue.history.every(attempt => attempt.proposal === "unresolved")) return issue;
+    const last = issue.history.findLastIndex(attempt => attempt.verifiedRound !== undefined &&
+      (attempt.verifiedRound < run.round || containsPatch(attempt, issue)));
+    const history = issue.history.slice(0, last + 1);
+    return { ...issue, history, executionAttempts: undefined, status: history.at(-1)?.outcome ?? "pending" as const,
+      attempts: history.filter(attempt => attempt.proposal !== "unresolved" && !attempt.recheck &&
+        !(attempt.reason === "复验已通过项" && !attempt.changes.length)).length,
+      reason: history.at(-1)?.verification };
+  });
+  return checkpoint(mapping, settled);
 }
 
 export async function runRevisionReview(options: RevisionReviewOptions): Promise<Document> {
@@ -452,7 +580,7 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
   const reference = (field: string, content: string): ReviewReference => ({
     key: field, recordId: chapter.chapterId, field, content,
   });
-  const references = run.references ?? [
+  const availableReferences = run.references ?? [
     reference("chapter", context.summary),
     reference("outline", context.outlineLines.join("\n")),
     reference("worldview", JSON.stringify(context.worldview)),
@@ -468,6 +596,23 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
     Object.assign(run, changed);
   }
 
+  function restoreWork(base: ReviewCheckpoint) {
+    queue.transaction(() => {
+      const byId = new Map(base.issues.map(issue => [issue.id, issue]));
+      for (const issue of queue.issues(run.id)) {
+        const saved = byId.get(issue.id);
+        if (!saved) continue;
+        const { historyLength, ...state } = saved;
+        const history = issue.history.slice(0, historyLength);
+        // 已发出的定位调用仍占执行预算；被丢弃的补丁不计业务次数。
+        const executions = Math.max(executionAttempts(issue), executionAttempts({ ...issue, ...state, history }));
+        queue.saveIssue({ ...issue, ...state, history, executionAttempts: executions });
+      }
+      update({ stage: "repair", workPath: undefined, nextDocumentId: undefined, paragraphs: base.paragraphs });
+    });
+    options.notify?.("⚠️ 校审工作稿已不可读，已回退到最近完整版本并恢复待修问题");
+  }
+
   function saveVersion(id: string, parentId: string | null, content: string, source: "generated" | "reviewed",
     next: Partial<ReviewRun>, closed: StoredIssue[] = []) {
     return store.createRevision({
@@ -475,12 +620,13 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
       novelId: chapter.novelId, chapterId: chapter.chapterId,
       ...(run.expectedCurrent === null ? { currentFrom: parentId } : {}),
     }, document => {
-      const issues = queue.issues(run.id);
       for (const issue of closed) {
         queue.saveIssue({ ...issue, status: "closed", closedRevision: document.revision }, document.id);
       }
-      queue.saveIssueSnapshot(document.id, [...issues.filter(item => item.status === "closed"), ...closed].map(item => item.id));
+      const issues = queue.issues(run.id);
+      queue.saveIssueSnapshot(document.id, issues.filter(item => item.status === "closed").map(item => item.id));
       const changed = { ...run, ...next, documentId: document.id };
+      changed.checkpoint = checkpoint(changed.paragraphs ?? [], issues);
       delete changed.workPath;
       delete changed.nextDocumentId;
       queue.saveRun(changed);
@@ -491,21 +637,37 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
   }
 
   try {
+    const summary = availableReferences.find(item => item.key === "chapter")?.content ?? context.summary;
+    const references = availableReferences.map(item => {
+      if (item.field !== "previousProse" && item.field !== "nextProse") return item;
+      const selected = selectRelevantProse(
+        item.content, `${context.chapterName} ${summary}`, REVIEW_NEIGHBOR_PROSE_BUDGET, run.references !== undefined,
+      );
+      if (!selected.truncated) return item;
+      const neighbor = item.field === "previousProse" ? "上一章" : "下一章";
+      options.notify?.(`📎 ${neighbor}正文较长，审校只纳入有原文出处的片段`);
+      return { ...item, content: selected.text };
+    }).filter(item => item.content.length > 0);
+
     if (run.stage === "draft") {
       progress("drafting", run);
       const content = (await options.generate()).trim();
       signal?.throwIfAborted();
       if (!content) throw new Error("写作模型返回了空正文，请稍后重试");
-      const paragraphs = indexDraft(content, 1).paragraphs.map(({ id, start, end }) => ({ id: String(id), start, end }));
+      const paragraphs = paragraphMap(content);
       saveVersion(run.initialId, run.expectedCurrent, content, "generated", {
         stage: "basic", paragraphs, references, styleSamples: context.styleSamples, outputDir: options.outputDir,
       });
     }
-    while (run.stage !== "complete") {
+    reviewLoop: while (run.stage !== "complete") {
       signal?.throwIfAborted();
       const document = store.getDocument(run.documentId);
       if (!document) throw new Error("本轮正文版本缺失");
       const text = loadText(document.filePath);
+      if ((run.stage === "repair" || run.stage === "verify") && !run.checkpoint) {
+        const base = legacyCheckpoint(store, run, document, text, queue.issues(run.id));
+        update({ checkpoint: base, paragraphs: run.paragraphs ?? base.paragraphs });
+      }
       switch (run.stage) {
         case "basic":
         case "logic": {
@@ -514,88 +676,94 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
           signal?.throwIfAborted();
           queue.transaction(() => {
             const existing = queue.issues(run.id);
-            /** 同源 = 共享任一证据出处；命中即并入先入队的那条，不重复排队 */
-            const match = (issue: StoredIssue) => {
-              const keys = new Set(issue.evidence.map(evidenceKey));
-              return existing.find(prior => prior.evidence.some(item => keys.has(evidenceKey(item))));
-            };
+            const paragraphs = run.paragraphs ?? paragraphMap(text);
+            const priorFocus = existing.map(issue => ({ id: issue.id, stage: issue.stage, focus: issueFocus(issue, text, paragraphs) }));
+            const matchedSources = new Map<string, string>();
             for (const issue of issues) {
-              const prior = match(issue);
+              const focus = issueFocus(issue, text, paragraphs);
+              const key = proposalSourceKey(issue);
+              const matchedId = matchedSources.get(key) ?? priorFocus.find(item => item.stage !== issue.stage &&
+                item.focus.some(a => focus.some(b => a.operation === b.operation && a.start < b.end && b.start < a.end)))?.id;
+              const prior = existing.find(item => item.id === matchedId);
               if (prior) {
-                const merged = mergeEvidence(prior, issue);
-                if (merged !== prior) {
-                  queue.saveIssue(merged);
-                  existing[existing.indexOf(prior)] = merged;
-                }
-                continue;
+                const merged = mergeIssues(prior, issue);
+                queue.saveIssue(merged);
+                existing[existing.indexOf(prior)] = merged;
+                matchedSources.set(key, prior.id);
+              } else {
+                queue.saveIssue(issue);
+                existing.push(issue);
+                matchedSources.set(key, issue.id);
               }
-              queue.saveIssue(issue);
-              existing.push(issue);
             }
-            update({ stage: run.stage === "basic" ? "logic" : existing.length ? "repair" : "style" });
+            update({ stage: run.stage === "basic" ? "logic" : existing.length ? "repair" : "style",
+              checkpoint: checkpoint(paragraphs, existing) });
           });
           break;
         }
         case "repair": {
           for (const issue of queue.issues(run.id)) {
             if (issue.status !== "pending" && issue.status !== "verificationFailed") continue;
-            progress("revising", run, issue);
-            await repairIssue(options, queue, run, issue, document);
-            const latest = queue.issues(run.id).find(item => item.id === issue.id);
-            const unresolved = trailingUnresolved(latest);
-            if (latest && latest.status === "pending" && unresolved >= run.limit) {
-              // 连续定位失败已到执行重试上限：标记为本次结算的失败项，由结算统一转人工并
-              // 绑定版本（不消耗业务尝试——该问题从未收到有效补丁）
-              queue.saveIssue({ ...latest, status: "verificationFailed",
-                reason: `连续 ${unresolved} 次无法定位可修改位置：${latest.history.at(-1)?.reason ?? ""}` });
-              options.notify?.(`⚠️ 有一项问题连续 ${unresolved} 次无法定位，将转人工处理`);
+            const work = run.workPath ? readDocumentArtifact(run.workPath) : text;
+            if (work === null) {
+              restoreWork(run.checkpoint!);
+              continue reviewLoop;
             }
+            const executions = executionAttempts(issue);
+            if (executions >= run.limit || issue.attempts >= run.limit) continue;
+            progress("revising", run, issue);
+            signal?.throwIfAborted();
+            const reserved = { ...issue, executionAttempts: executions + 1 };
+            queue.transaction(() => {
+              queue.saveRun(run);
+              queue.saveIssue(reserved);
+            });
+            await repairIssue(options, queue, run, reserved, document, work);
           }
           update({ stage: "verify" });
           break;
         }
         case "verify": {
           const workPath = run.workPath;
-          // 工作稿检查点被移走（磁盘清理、外部移动）时不再反复失败锁章：
-          // 退回本轮已落盘的完整版本（document）继续结算，丢弃未结算的待验收项
-          const work = workPath ? readTextOrNull(workPath) : text;
-          const workMissing = work === null;
-          if (workMissing) {
-            options.notify?.("⚠️ 校审工作稿已不可读，已回退到最近完整版本继续结算");
-            for (const issue of queue.issues(run.id)) {
-              if (issue.status === "awaitingVerification") {
-                queue.saveIssue({ ...issue, status: "pending" });
-              }
-            }
+          const settled = workPath ? readDocumentArtifact(workPath) : text;
+          if (settled === null) {
+            restoreWork(run.checkpoint!);
+            continue reviewLoop;
           }
-          const settled = work ?? text;
           for (const issue of queue.issues(run.id)) {
             if (issue.status !== "awaitingVerification") continue;
             progress("review-verification", run, issue);
             await verifyIssue(options, queue, run, issue, settled, references);
             progress("review-verification", run, queue.issues(run.id).find(item => item.id === issue.id));
           }
-          // 已通过项复验：本轮编辑触及它的目标或相关证据时必须复查——同一句可能仍在
-          // 别段出现，或相关事实被改写而验收短引照旧保留（正文改坏但引文没动）。
-          const touched = collectTouchedEvidence(queue.issues(run.id), run.round);
-          for (const issue of queue.issues(run.id)) {
+          const issues = queue.issues(run.id);
+          const base = run.checkpoint!;
+          const touched = changesSinceCheckpoint(issues, base);
+          for (const issue of issues) {
             const attempt = issue.history.at(-1);
-            if (issue.status !== "fixed" || attempt?.verifiedRound === run.round) continue;
-            const citeGone = (attempt?.quotes ?? []).some(quote => !settled.includes(quote));
-            if (!citeGone && !issueTouched(issue, touched)) continue;
+            if (issue.status !== "fixed" && issue.status !== "dismissed") continue;
+            const historyLength = base.issues.find(prior => prior.id === issue.id)?.historyLength ?? 0;
+            if (attempt?.verifiedStep === run.step || (attempt?.verifiedStep === undefined &&
+                attempt?.verifiedRound === run.round && historyLength < issue.history.length)) continue;
+            if (!touched.changes.length || !issueTouched(issue, touched, settled, run.paragraphs ?? [])) continue;
+            progress("review-verification", run, issue);
             await verifyIssue(options, queue, run, issue, settled, references, true);
+            progress("review-verification", run, queue.issues(run.id).find(item => item.id === issue.id));
           }
-          const failed = queue.issues(run.id).filter(issue => issue.status === "verificationFailed");
-          // 关闭条件：修满业务尝试次数，或定位失败已达执行重试上限（attempts 为 0 也不卡住）
-          const closed = failed.filter(issue =>
-            issue.attempts >= run.limit || trailingUnresolved(issue) >= run.limit);
-          // 仍有待修复项（本轮定位失败等未提交有效补丁的）时回到修复阶段，不提前进文风评分
-          const stillPending = queue.issues(run.id).some(issue => issue.status === "pending");
+          const unfinished = queue.issues(run.id).filter(issue => issue.status === "pending" || issue.status === "verificationFailed");
+          const closed = unfinished.filter(issue => issue.attempts >= run.limit || executionAttempts(issue) >= run.limit).map(issue => {
+            const executions = executionAttempts(issue);
+            if (executions < run.limit) return issue;
+            const reason = issue.history.at(-1)?.proposal === "unresolved" ? "无法定位可修改位置" : "未提交有效修复";
+            options.notify?.(`⚠️ 有一项问题连续 ${executions} 次${reason}，将转人工处理`);
+            return { ...issue, reason: `连续 ${executions} 次${reason}${issue.reason ? `：${issue.reason}` : ""}` };
+          });
+          const continuing = unfinished.filter(issue => !closed.some(item => item.id === issue.id));
           signal?.throwIfAborted();
           if (!run.nextDocumentId) update({ nextDocumentId: generateUuidV7() });
           saveVersion(run.nextDocumentId!, document.id, settled, "reviewed", {
-            stage: failed.length > closed.length || stillPending ? "repair" : "style",
-            round: run.round + Number(failed.length > closed.length),
+            stage: continuing.length ? "repair" : "style",
+            round: run.round + Number(continuing.some(issue => issue.status === "verificationFailed")),
           }, closed);
           if (workPath) rmSync(workPath, { force: true });
           break;

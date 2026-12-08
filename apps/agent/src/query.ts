@@ -72,7 +72,7 @@ import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-
  *   / `save-document-content <novelId> <documentId>`（手动编辑保存：新建人工修订版并提升为当前，
  *   旧版保留可回溯；正文内容经 **stdin** 传入——不进 argv，不受命令行长度上限约束、
  *   不出现在进程参数里）
- *   / `abandon-chapter-review <novelId> <chapterNodeId>`（放弃本章未完成的校审任务：
+ *   / `abandon-chapter-review <novelId> <chapterNodeId> [expectedRunId]`（放弃本章未完成的校审任务：
  *   置不活动解锁章卡，已落盘版本与问题清单保留）
  *   / `set-novel-creation-params <novelId> <创作条件JSON>` / `set-writing-prefs <novelId> <偏好JSON>`（写作偏好小说级覆盖：篇幅 min/max
  *   两项全量替换，null=清空回落系统设置）
@@ -283,14 +283,14 @@ export function abandonChapterReview(
   db: ReturnType<typeof openDatabase>,
   novelId: string,
   chapterNodeId: string,
+  expectedRunId?: string,
 ): ChapterReviewAbandoned {
   const chapter = new OutlineStore(db).getOutlineNode(chapterNodeId);
   if (!chapter || chapter.novelId !== novelId) throw new Error(`章节节点不存在或不属于该小说：${chapterNodeId}`);
-  const queue = new ChapterReviewStore(db);
-  const run = queue.active(chapterNodeId);
-  if (!run) throw new Error("该章没有未完成的校审任务");
-  queue.abandon(chapterNodeId, run.id);
-  if (run.workPath) rmSync(run.workPath, { force: true });
+  const run = new ChapterReviewStore(db).abandon(chapterNodeId, expectedRunId);
+  if (run.workPath) {
+    try { rmSync(run.workPath, { force: true }); } catch { /* 任务已放弃，尽力清理工作稿。 */ }
+  }
   return chapterReviewAbandonedSchema.parse({ runId: run.id, chapterId: chapterNodeId });
 }
 
@@ -612,9 +612,9 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       case "abandon-chapter-review": {
-        const [chapterNodeId] = rest;
-        if (!novelId || rest.length !== 1 || !chapterNodeId) break;
-        process.stdout.write(`${JSON.stringify(abandonChapterReview(db, novelId, chapterNodeId))}\n`);
+        const [chapterNodeId, expectedRunId] = rest;
+        if (!novelId || !chapterNodeId || rest.length > 2 || expectedRunId === "") break;
+        process.stdout.write(`${JSON.stringify(abandonChapterReview(db, novelId, chapterNodeId, expectedRunId))}\n`);
         return 0;
       }
       case "rename":

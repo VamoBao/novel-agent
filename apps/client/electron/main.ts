@@ -551,12 +551,15 @@ ipcMain.handle("library:editDocumentRevision", async (_event, input: unknown) =>
 });
 
 /** 放弃本章未完成的校审任务：解锁章卡（编辑 / 重试），已落盘版本与问题清单保留 */
-ipcMain.handle("library:abandonChapterReview", async (_event, novelId: unknown, chapterNodeId: unknown) => {
+ipcMain.handle("library:abandonChapterReview", async (_event, novelId: unknown, chapterNodeId: unknown, expectedRunId?: unknown) => {
   if (typeof novelId !== "string" || !novelId || typeof chapterNodeId !== "string" || !chapterNodeId) {
     throw new Error("放弃校审缺少小说或章节标识。");
   }
+  if (expectedRunId !== undefined && (typeof expectedRunId !== "string" || !expectedRunId)) {
+    throw new Error("校审任务标识无效。");
+  }
   return chapterReviewAbandonedSchema.parse(
-    await runLibraryQuery(["abandon-chapter-review", novelId, chapterNodeId]),
+    await runLibraryQuery(["abandon-chapter-review", novelId, chapterNodeId, ...(expectedRunId ? [expectedRunId] : [])]),
   );
 });
 

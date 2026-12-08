@@ -33,7 +33,7 @@ interface ChapterDocumentEditorProps {
   document: DocumentEntry;
   /** 保存请求（浏览页接线到 library:saveDocumentContent，成功后原地更新详情）；失败时 reject。
    *  返回值里的当前正文 ID（可能是新建的人工修订版本）用于把草稿迁到新版本上 */
-  onSave: (content: string) => Promise<unknown>;
+  onSave: (content: string, documentId: string) => Promise<unknown>;
   /** 「完成」且没有未保存修改后调用（退出编辑） */
   onFinished: () => void;
 }
@@ -69,7 +69,7 @@ export function ChapterDocumentEditor({ novelId, document, onSave, onFinished }:
   saveRef.current = onSave;
   const deps = useMemo<DraftSaveDeps>(
     () => ({
-      save: (_novelId, _documentId, content) => saveRef.current(content),
+      save: (_novelId, documentId, content) => saveRef.current(content, documentId),
       resolveNewId: (result) => {
         const id = (result as { id?: unknown } | null)?.id;
         return typeof id === "string" && id.length > 0 ? id : undefined;

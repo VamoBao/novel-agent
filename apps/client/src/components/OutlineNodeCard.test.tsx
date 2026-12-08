@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DocumentEntry, OutlineNodeEntry, ReviewReport } from "@novel/shared";
 import { OutlineNodeCard, type ChapterWriteProgress } from "./OutlineNodeCard";
+import { ChapterWritingProgress } from "./chapter-writing/ChapterWritingProgress";
 
 const chapter: OutlineNodeEntry = {
   id: "chapter-1", parentId: "act-1", type: "chapter", name: "第一章",
@@ -250,4 +252,74 @@ describe("OutlineNodeCard 待人工处理问题定位", () => {
     expect(out).not.toContain("定位原文");
     expect(out).toContain("原句不在当前正文中");
   });
+});
+
+test("定位引文后，换版或同版内容变化仍逐字显示当前正文", async () => {
+  const script = `
+    import { Window } from 'happy-dom';
+    const dom = new Window();
+    Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const { act, createElement } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const { OutlineNodeCard } = await import('./src/components/OutlineNodeCard');
+    const node = { id: 'ch', type: 'chapter', name: '第一章', sort: 1, summary: '梗概', keyPlotPoints: null };
+    const issue = { id: 'issue', status: 'closed', description: '错写', guidance: '核对', closedRevision: 1,
+      evidence: [{ source: 'prose', anchor: { documentId: 'doc-1', revision: 1, paragraphId: '1',
+        quote: '钥匙', prefix: '他捡到', suffix: '。' } }] };
+    const box = dom.document.createElement('div');
+    dom.document.body.append(box);
+    const root = createRoot(box);
+    const render = (id, revision, content) => act(async () => root.render(createElement(OutlineNodeCard, {
+      node, document: { id, revision, content, status: 'draft', styleScore: null, issues: [issue] },
+    })));
+    const focus = () => act(async () => [...box.querySelectorAll('button')]
+      .find(button => button.textContent === '定位原文').click());
+    const read = () => ({ prose: box.querySelector('.prose-content').textContent, mark: box.querySelector('mark')?.textContent });
+    await render('doc-1', 1, '他捡到钥匙。');
+    await focus();
+    const focused = read();
+    await render('doc-2', 2, '窗外正在下雨。');
+    const newer = read();
+    await render('doc-1', 1, '他捡到钥匙。');
+    await focus();
+    await render('doc-1', 1, '屋里满地碎玻璃。');
+    const changed = read();
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    console.log(JSON.stringify({ focused, newer, changed }));
+  `;
+  const proc = Bun.spawn([process.execPath, "--eval", script], {
+    cwd: fileURLToPath(new URL("../..", import.meta.url)), stdout: "pipe", stderr: "pipe",
+  });
+  const [stdout, stderr, exit] = await Promise.all([
+    new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+  ]);
+  expect(stderr).toBe("");
+  expect(exit).toBe(0);
+  expect(JSON.parse(stdout)).toEqual({
+    focused: { prose: "他捡到钥匙。", mark: "钥匙" },
+    newer: { prose: "窗外正在下雨。" },
+    changed: { prose: "屋里满地碎玻璃。" },
+  });
+});
+
+test("校审历史分别展示未定位修复位置、复验和两者的原因", () => {
+  const html = renderToStaticMarkup(<ChapterWritingProgress chapterName="第一章" session={{
+    novelId: "novel", chapterNodeId: "chapter", startedAt: 0, status: "completed", replacing: false,
+    progress: { reviewRunId: "run", stageResults: [], phase: "saving", round: 3, totalRounds: 3 },
+    reports: [],
+    issues: [{
+      id: "issue", reviewRunId: "run", novelId: "novel", chapterId: "chapter", stage: "basic",
+      kind: "text", repairType: "edit", status: "fixed", description: "错写", guidance: "核对",
+      acceptance: "改好", evidence: [], targets: [], attempts: 1,
+      history: [
+        { round: 1, proposal: "unresolved", reason: "找不到可修改位置", changes: [] },
+        { round: 2, verifiedRound: 3, recheck: true, proposal: "unresolved", reason: "持续成立", changes: [], verification: "核对完毕" },
+      ],
+    }],
+  }} />);
+  expect(html).toContain("第 1 轮未定位修复位置");
+  expect(html).toContain("找不到可修改位置");
+  expect(html).toContain("第 3 轮复验");
+  expect(html).toContain("持续成立");
 });

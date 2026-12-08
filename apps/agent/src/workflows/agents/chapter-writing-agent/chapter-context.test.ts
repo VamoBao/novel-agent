@@ -440,7 +440,7 @@ describe("selectRelevantProse（长邻章正文按相关内容选片段）", () 
     expect(text).toContain("钥匙交给老张");
     // 片段带出处：原文段序标注
     expect(text).toMatch(/（原文第 \d+ 段）/);
-    expect(text.length).toBeLessThanOrEqual(REVIEW_NEIGHBOR_PROSE_BUDGET + 40);
+    expect(text.length).toBeLessThanOrEqual(REVIEW_NEIGHBOR_PROSE_BUDGET);
     // 无关段落不进片段（只收相关段落，不因常见单字全量命中）
     expect(text.split("（原文第").length - 1).toBeLessThan(5);
   });
@@ -460,6 +460,33 @@ describe("selectRelevantProse（长邻章正文按相关内容选片段）", () 
     const prose = Array.from({ length: 20 }, (_, index) => `\u3000\u3000第${index}段有林舟出场，他继续赶路。`).join("\n\n");
     const { text, truncated } = selectRelevantProse(prose, "林舟", 200);
     expect(truncated).toBe(true);
-    expect(text.length).toBeLessThanOrEqual(240);
+    expect(text.length).toBeLessThanOrEqual(200);
+  });
+
+  test("单段超长且无标点时，在预算内保留靠后的相关原文", () => {
+    const relevant = "林舟把钥匙还给老张";
+    const prose = "雪山静立".repeat(1300) + relevant + "雾渐散".repeat(400);
+    const { text, truncated } = selectRelevantProse(prose, relevant);
+    expect(truncated).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(REVIEW_NEIGHBOR_PROSE_BUDGET);
+    expect(text).toContain(relevant);
+    expect(text).toContain("原文第 1 段");
+  });
+
+  test("同一个超长段落没有相关词时，首尾均保留且含出处不超预算", () => {
+    const prose = "开篇是落雪" + "掠过山脊".repeat(60) + "尾声有人敲门";
+    const { text } = selectRelevantProse(prose, "无关线索", 90);
+    expect(text.length).toBeLessThanOrEqual(90);
+    expect(text).toContain("开篇是落雪");
+    expect(text).toContain("尾声有人敲门");
+  });
+
+  test("旧快照已带原段号时，重新截取不改写出处", () => {
+    const relevant = "林舟把钥匙还给老张";
+    const snapshot = "（原文第 7 段）" + "雪山静立".repeat(1300) + relevant;
+    const { text } = selectRelevantProse(snapshot, relevant, REVIEW_NEIGHBOR_PROSE_BUDGET, true);
+    expect(text.length).toBeLessThanOrEqual(REVIEW_NEIGHBOR_PROSE_BUDGET);
+    expect(text).toContain("原文第 7 段");
+    expect(text).toContain(relevant);
   });
 });

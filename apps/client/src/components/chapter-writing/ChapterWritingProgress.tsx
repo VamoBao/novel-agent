@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { saveErrorMessage } from "./edit-drafts";
 import { Check, ChevronDown, CircleCheck, CirclePause, Clock3, Feather, LoaderCircle, Minus, PenLine, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { ChapterIssue, ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
 import { isWriting, type ChapterWriteSession } from "./write-session";
@@ -72,12 +73,17 @@ function RevisionIssue({ issue }: { issue: ChapterIssue }) {
         ))}
         <p>{issue.guidance}</p>
         {(issue.history ?? []).map((attempt, index) => {
-          // 复验记录（后续轮次复查已通过项）只带结论、没有改动，按轮次与序号展示
-          const recheck = attempt.proposal !== "patched" && attempt.changes.length === 0 && attempt.round !== attempt.verifiedRound;
+          // 旧记录用固定原因标识复验，未定位修复位置的记录同样没有改动。
+          const recheck = attempt.recheck === true || (
+            attempt.reason === "复验已通过项" && attempt.verifiedRound !== undefined
+          );
+          const label = recheck ? `第 ${attempt.verifiedRound ?? attempt.round} 轮复验`
+            : attempt.proposal === "unresolved" ? `第 ${attempt.round} 轮未定位修复位置`
+            : `第 ${attempt.round} 轮修复`;
           return (
             <section key={`${attempt.round}-${index}`}>
-              <strong>{recheck ? `第 ${attempt.verifiedRound ?? attempt.round} 轮复验` : `第 ${attempt.round} 次修复`}</strong>
-              {recheck ? null : <p>{attempt.reason}</p>}
+              <strong>{label}</strong>
+              <p>{attempt.reason}</p>
               {attempt.changes.map((change, index) => (
                 <div key={index} className="writing-diff">
                   {change.before ? <del>{change.before}</del> : null}
@@ -105,10 +111,24 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
   onStart?: () => void;
   onRetry?: () => void;
   /** 放弃未完成的校审（工作稿不可恢复 / 确定性失败）；有当前正文时解锁章卡继续人工编辑 */
-  onAbandon?: () => void;
+  onAbandon?: () => Promise<void>;
   currentIssueCount?: number | undefined;
 }) {
   const [now, setNow] = useState(Date.now());
+  const [abandoning, setAbandoning] = useState(false);
+  const [abandonError, setAbandonError] = useState<string>();
+  async function abandon() {
+    if (!onAbandon || abandoning) return;
+    setAbandoning(true);
+    setAbandonError(undefined);
+    try {
+      await onAbandon();
+    } catch (error) {
+      setAbandonError(saveErrorMessage(error));
+    } finally {
+      setAbandoning(false);
+    }
+  }
   const active = isWriting(session);
   useEffect(() => {
     if (!active) return;
@@ -122,10 +142,11 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
     (currentIssueCount ?? session?.issues?.filter(issue => issue.status === "closed").length ?? 0) > 0);
   const reviewComplete = progress?.phase === "reviewing" && progress.report?.round === progress.round;
   const label = status === "idle" ? "准备开始" : status === "preparing" ? "正在准备"
-    : status === "failed" ? "生成已中断" : status === "completed" ? needsReview ? "已保存 · 待复核" : "正文已保存"
+    : status === "failed" ? "生成已中断" : status === "abandoned" ? "已放弃校审"
+    : status === "completed" ? needsReview ? "已保存 · 待复核" : "正文已保存"
     : reviewComplete ? progress.report?.rejected ? "已退回候选稿" : "整章审校完成"
     : progress ? PHASE_COPY[progress.phase].label : "正在处理";
-  const StatusIcon = status === "failed" ? CirclePause : status === "completed" ? needsReview ? TriangleAlert : CircleCheck : active ? LoaderCircle : Feather;
+  const StatusIcon = status === "failed" || status === "abandoned" ? CirclePause : status === "completed" ? needsReview ? TriangleAlert : CircleCheck : active ? LoaderCircle : Feather;
   const currentPhase = progress?.phase === "revising" ? "drafting" : progress?.phase;
   const revisionReview = Boolean(progress?.reviewRunId);
   const reviewPhases = [
@@ -162,7 +183,7 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
       <div className="writing-identity"><span className="writing-eyebrow">正文创作</span><h3>{chapterName}</h3></div>
       <span className={`writing-status ${needsReview ? "warning" : status}`} role="status"><StatusIcon size={14} aria-hidden />{label}</span>
     </div>
-    {session ? <details className="writing-process-details" open={status !== "completed"}>
+    {session ? <details className="writing-process-details" open={status !== "completed" && status !== "abandoned"}>
       <summary><span>{needsReview ? "仍有未达标项，展开审校记录" : "查看本次生成过程与审校记录"}</span><span>{progress ? [`第 ${progress.round} 轮`, duration].filter(Boolean).join(" · ") : duration}</span><ChevronDown size={14} aria-hidden /></summary>
       <div className="writing-meta"><span><RefreshCw size={13} aria-hidden />{progress ? `第 ${progress.round} / ${progress.totalRounds} 轮` : "准备章节资料"}</span>{duration ? <span><Clock3 size={13} aria-hidden />{duration}</span> : null}</div>
       {!revisionReview ? <ol className="progress-steps writing-steps" data-joint={joint || undefined} aria-label="正文生成步骤">
@@ -180,6 +201,7 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
         <StatusIcon size={18} aria-hidden /><div><strong>{label}</strong>
           <p>{status === "preparing" ? "正在准备章节资料与写作模型，进度将在这里更新。"
             : status === "failed" ? session.error ?? "生成意外结束，未收到保存完成确认。"
+            : status === "abandoned" ? "可以编辑或重新生成。此前保存的版本与校审记录仍可查看。"
             : status === "completed" ? needsReview ? "正文已保存，可展开查看待人工处理的问题。" : "本章正文已完成并保存，可以继续阅读。"
             : progress ? PHASE_COPY[progress.phase].description : "正在等待生成进度。"}</p>
           {progress?.note ? <p>{progress.note}</p> : null}
@@ -190,9 +212,12 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
           ? "可以从已保存的步骤继续校审；若工作稿已无法恢复，可放弃本次校审（已保存版本保留）。"
           : session.replacing ? "原有正文仍保留，可继续阅读。" : "本次生成尚未确认保存。重新尝试将重新生成本章正文。"}</p>
         <div className="chapter-editor-actions">
-          {onRetry ? <button className="primary" disabled={disabled} onClick={onRetry}><RefreshCw size={15} aria-hidden />重新尝试</button> : null}
-          {onAbandon ? <button type="button" disabled={disabled} onClick={onAbandon}>放弃本次校审</button> : null}
+          {onRetry ? <button className="primary" disabled={disabled || abandoning}
+            onClick={() => { setAbandonError(undefined); onRetry(); }}><RefreshCw size={15} aria-hidden />重新尝试</button> : null}
+          {onAbandon ? <button type="button" disabled={disabled || abandoning}
+            onClick={() => void abandon()}>{abandoning ? "正在放弃…" : "放弃本次校审"}</button> : null}
         </div>
+        {abandonError ? <p className="form-error" role="alert">{abandonError}</p> : null}
       </div> : null}
       {revisionReview ? (
         <div className="writing-reviews">
@@ -240,8 +265,9 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
           </div>
         </details>)}
       </div> : null}
-    </details> : <div className="writing-launch"><p>初稿写完即保存，随后检查文本、剧情逻辑并逐项修复和验收。启用参考文风时会对最终稿评分。</p>
+    </details> : null}
+    {onStart && (!session || status === "abandoned") ? <div className="writing-launch"><p>初稿写完即保存，随后检查文本、剧情逻辑并逐项修复和验收。启用参考文风时会对最终稿评分。</p>
       <div><span><ShieldCheck size={14} aria-hidden />生成 · 保存初稿 · 校审</span><button className="primary" disabled={disabled} onClick={onStart}><PenLine size={15} aria-hidden />{disabled ? disabledReason ?? "其他章节正在生成…" : "生成本章正文"}</button></div>
-    </div>}
+    </div> : null}
   </section>;
 }
