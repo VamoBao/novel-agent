@@ -183,11 +183,11 @@ test("校审过程合并同任务问题并保留实时状态，隔离上一任�
     const snapshot = { ...detail.chapterReviews[0], id: 'new-run', stage: 'verify', active: true,
       documentId: 'new-doc', issues: [priorIssue, storedIssue] };
     await render({ ...detail, chapterReviews: [snapshot] });
-    const merged = box.querySelector('.writing-reviews').textContent;
+    const merged = [...box.querySelectorAll('.writing-issue')].map(n=>n.textContent);
     await act(async () => message({ type: 'run_finished', novelId: 'n' }));
     await render({ ...detail, chapterReviews: [{ ...snapshot, stage: 'complete', active: false,
       issues: [{ ...storedIssue, status: 'closed' }] }] });
-    const final = box.querySelector('.writing-reviews').textContent;
+    const final = [...box.querySelectorAll('.writing-issue')].map(n=>n.textContent);
     const result={beforeRestart,leaked:during.includes('上一任务的旧问题'), merged, final};
     await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
   `;
@@ -196,8 +196,9 @@ test("校审过程合并同任务问题并保留实时状态，隔离上一任�
   expect(err).toBe("");expect(code).toBe(0);const r=JSON.parse(out);
   expect(r.beforeRestart).toBe(true);
   expect(r.leaked).toBe(false);
-  expect(r.merged).toContain("同次较早问题 · 待验收");
-  expect(r.merged).toContain("本次实时更新 · 已修复");
-  expect(r.merged).not.toContain("本次实时更新 · 待验收");
-  expect(r.final).toContain("本次实时更新 · 待人工处理");
+  const row = (rows: string[], text: string) => rows.find(row => row.includes(text));
+  expect(row(r.merged, "同次较早问题")).toContain("待验收");
+  expect(row(r.merged, "本次实时更新")).toContain("已修复");
+  expect(row(r.merged, "本次实时更新")).not.toContain("待验收");
+  expect(row(r.final, "本次实时更新")).toContain("待人工处理");
 });

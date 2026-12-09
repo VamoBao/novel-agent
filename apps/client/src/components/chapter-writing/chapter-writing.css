@@ -13,17 +13,26 @@
 .writing-status.running > svg, .writing-status.preparing > svg, .writing-steps .current svg { animation: writing-spin 1.6s linear infinite; }
 .writing-meta { display: flex; justify-content: space-between; gap: 12px; margin: 18px 0; color: var(--fg-muted); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
 .writing-meta > span { display: inline-flex; align-items: center; gap: 6px; }
-.writing-process .writing-steps { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
-.writing-process .writing-steps[data-joint] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.writing-steps > li { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 4px; font-size: var(--font-xs); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-sidebar); color: var(--fg-subtle); }
-.writing-step-icon { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: var(--fg-muted); background: var(--bg-subtle); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
-.writing-steps .current { border-color: color-mix(in srgb, var(--accent) 35%, var(--border-default)); color: var(--accent); background: var(--bg-accent-subtle); }
+/* 单行步骤条：连接线贯穿各阶段，窄容器也保持一行，状态用图标 + 文字表达。 */
+.writing-process .writing-steps { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
+.writing-steps > li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 2px; font-size: var(--font-xs); color: var(--fg-subtle); text-align: center; }
+.writing-steps > li:not(:first-child)::before { content: ""; position: absolute; top: 13px; left: calc(-50% + 15px); right: calc(50% + 15px); height: 1px; background: var(--border-default); }
+.writing-step-icon { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--border-default); color: var(--fg-muted); background: var(--bg-panel); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.writing-step-label { white-space: nowrap; line-height: 1.5; }
+.writing-step-note { color: var(--fg-subtle); font-size: var(--font-xs); line-height: 1.4; }
 .writing-steps .done { color: var(--success); }
-.writing-steps .done .writing-step-icon { background: var(--bg-success-subtle); color: var(--success); }
-.writing-steps .current .writing-step-icon { color: var(--accent); background: var(--bg-panel); }
-.writing-steps .warning { color: var(--fg-default); background: var(--bg-warning-subtle); border-color: var(--border-warning); }
-.writing-steps .failed { color: var(--danger); background: var(--bg-danger-subtle); border-color: var(--border-danger); }
-.writing-steps .warning .writing-step-icon, .writing-steps .failed .writing-step-icon { color: inherit; background: var(--bg-panel); }
+.writing-steps .done .writing-step-icon { border-color: color-mix(in srgb, var(--success) 35%, var(--border-default)); background: var(--bg-success-subtle); color: var(--success); }
+.writing-steps .done:not(:first-child)::before { background: color-mix(in srgb, var(--success) 45%, var(--border-default)); }
+.writing-steps .current { color: var(--accent); }
+.writing-steps .current .writing-step-icon { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-default)); color: var(--accent); background: var(--bg-accent-subtle); }
+.writing-steps .current:not(:first-child)::before { background: color-mix(in srgb, var(--accent) 45%, var(--border-default)); }
+.writing-steps .warning { color: var(--fg-default); }
+.writing-steps .warning .writing-step-icon { border-color: var(--border-warning); background: var(--bg-warning-subtle); }
+.writing-steps .failed { color: var(--danger); }
+.writing-steps .failed .writing-step-icon { border-color: var(--border-danger); background: var(--bg-danger-subtle); }
+.writing-steps .skipped { color: var(--fg-subtle); }
+.writing-steps .skipped .writing-step-label { text-decoration: line-through; }
+.writing-steps .skipped .writing-step-icon { border-style: dashed; }
 .writing-step-accessible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .writing-current { display: flex; align-items: flex-start; gap: 10px; padding: 16px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-sidebar); }
 .writing-current > svg { color: var(--accent); flex: none; margin-top: 2px; }
@@ -34,6 +43,37 @@
 .writing-current.completed > svg { color: var(--success); }
 .writing-current.warning { border-color: var(--border-warning); background: var(--bg-warning-subtle); }
 .writing-reviews { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+/* 校审流程：单行步骤条在上，问题清单独占一区。 */
+.writing-reviews.writing-revision { display: block; }
+.writing-revision-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.writing-revision-version { color: var(--fg-muted); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.writing-revision .writing-steps { margin-bottom: 20px; }
+.writing-issue-panel { border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; background: var(--bg-sidebar); }
+.writing-issue-panel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-default); background: var(--bg-panel); }
+.writing-issue-panel-head h4 { display: inline-flex; align-items: center; gap: 7px; margin: 0; font-size: var(--font-sm); font-weight: 600; }
+.writing-issue-panel-head > span { color: var(--fg-muted); font-size: var(--font-xs); }
+.writing-issue-active { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--border-default); background: var(--bg-accent-subtle); color: var(--accent); font-size: var(--font-xs); line-height: 1.7; }
+.writing-issue-list { list-style: none; margin: 0; padding: 0; }
+.writing-issue { border-bottom: 1px solid var(--border-default); }
+.writing-issue:last-child { border-bottom: 0; }
+.writing-issue-details > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; font-size: var(--font-sm); }
+.writing-issue-details > summary::-webkit-details-marker { display: none; }
+.writing-issue-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.writing-issue-state { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 88px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; background: var(--bg-subtle); color: var(--fg-muted); font-size: var(--font-xs); }
+.writing-issue-state[data-tone="success"] { background: var(--bg-success-subtle); color: var(--success); }
+.writing-issue-state[data-tone="danger"] { background: var(--bg-danger-subtle); color: var(--danger); }
+.writing-issue-state[data-tone="warning"] { background: var(--bg-warning-subtle); color: var(--fg-default); }
+.writing-issue-state[data-tone="active"] { background: var(--bg-accent-subtle); color: var(--accent); }
+.writing-issue-desc { min-width: 0; line-height: 1.7; }
+.writing-issue-attempts { color: var(--fg-muted); font-size: var(--font-xs); white-space: nowrap; }
+.writing-issue-chevron { flex: none; margin-top: 3px; color: var(--fg-subtle); transition: transform .15s; }
+.writing-issue-details[open] .writing-issue-chevron { transform: rotate(180deg); }
+.writing-issue-body { padding: 2px 16px 16px; border-top: 1px dashed var(--border-default); font-size: var(--font-sm); line-height: 1.85; overflow-wrap: anywhere; }
+.writing-issue-body blockquote { margin: 12px 0 0; padding: 8px 12px; border-left: 2px solid var(--border-default); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--bg-panel); color: var(--fg-muted); }
+.writing-issue-body p { margin: 10px 0 0; }
+.writing-issue-body strong { margin-right: 8px; font-weight: 600; }
+.writing-issue-attempt { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-default); }
+.writing-issue-empty { margin: 0; padding: 16px; color: var(--fg-muted); font-size: var(--font-sm); }
 .writing-review, .writing-report { min-width: 0; border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; }
 .writing-review > summary, .writing-report > summary { display: flex; align-items: flex-start; gap: 8px; padding: 14px; cursor: pointer; list-style: none; font-size: var(--font-xs); }
 .writing-review > summary::-webkit-details-marker, .writing-report > summary::-webkit-details-marker { display: none; }
@@ -72,11 +112,13 @@
   .writing-review > summary { align-items: center; }
   .writing-review summary > span { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; }
   .writing-review summary span > span { margin-top: 0; }
+  .writing-issue-panel-head, .writing-issue-details > summary { padding-inline: 12px; }
+  .writing-issue-active { padding-inline: 12px; }
+  .writing-issue-body { padding-inline: 12px; }
 }
 @container writing (max-width: 360px) {
   .writing-process-header { flex-wrap: wrap; }
   .writing-status { margin-left: 52px; }
-  .writing-process .writing-steps { gap: 4px; }
   .writing-launch button { width: 100%; }
 }
 @keyframes writing-spin { to { transform: rotate(360deg); } }

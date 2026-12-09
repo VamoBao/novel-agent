@@ -12,6 +12,8 @@
 
 ## 已完成
 
+- 2026-12-09 [fix] 正文校审过程卡布局：五阶段改为单行步骤条（连接线 + 当前/完成/跳过状态图标与文字），问题从三列审校卡移入步骤条下方的独立「问题清单」区，按状态徽标列出并可展开证据、修改方向、验收条件与修复历史；窄容器与浅暗主题验证通过，typecheck / lint / 全量 965 用例通过。
+
 - 2026-12-09 [docs] README 重写为产品介绍页：以「长篇小说 AI 创作工作台」定位，按产品宣言、设计亮点（编辑室流程 / 角色迁移 / 伏笔全生命周期 / 五阶段校审 / 三族模型 / 断点恢复）、创作流水线、功能全景、快速开始、数据隐私组织；移除已退役的大纲 JSON、`update-character`、文风合格线及 emoji/右键入口描述，并同步清理 `.env.example` 的过时配置注释。
 
 - 2026-12-08 [fix] 正文校审不再因模型返回其他阶段的问题类别而整章中断。两次初审的 schema 与规则按阶段收窄（基础：文本、设定；逻辑：事实、逻辑矛盾、伏笔错误、伏笔未兑现），越界类别收录并通知作者，结构化输出校验失败时按可解析条目继续，证据无法核验的单条跳过——修复「逻辑校验报文本错误即抛错、需从当前阶段重跑」的问题。两项新增回归（越界收录、结构失败抢救、证据跳过）与既有去重、邻章预算用例全绿；`bun run typecheck`、`bun run lint` 通过，本机全量测试存在既有 Windows 环境失败（临时目录 EBUSY），相对基线无新增。决策与取舍见 [DECISIONS](DECISIONS.md#2026-12-08-两阶段审校保留按阶段收窄问题类别并软兜底)，模块记录见 [workflows 进度](apps/agent/src/workflows/PROGRESS.md#已完成)。
@@ -20,23 +22,17 @@
 
 - 2026-12-07 [feat] 正文先保存初稿，再进行基础校验、逻辑校验、逐项修复、独立验收和可选文风评分。SQLite v30 保存章节修订、问题归属和尝试记录。章卡可查看历版及切回整版，作者暂存与提交分开，保存修订同时更新问题状态。隔离 Electron 验证提交、放弃及两种主题与窗口宽度。[实现计划与验证](docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
 
-- 2026-12-07 [feat] 设置页模型配置新增「测试连接」（复杂需求，任务包经用户确认）：
-  - [x] 任务 1：共享结果契约——`packages/shared/src/model-test.ts` 定义成功/失败判别联合 zod schema（失败分 kind：config / auth / model / rate-limit / network / timeout / server / unknown，带 statusCode），字段全中文 describe，index.ts 导出（状态：已完成）
-  - [x] 任务 2：agent 探测函数——`apps/agent/src/providers/model-test.ts` 的 `testModelConnection`：本地齐全性检查 → createProviderModel → generateText(maxRetries: 0, timeout 20s) → 错误分类；单测用 fetch 拦截，不发起真实付费调用（状态：已完成）
-  - [x] 任务 3：CLI 子命令与 IPC——`apps/agent/src/query.ts` 新增 `test-model`（连接 JSON 经 stdin，且不触发 openDatabase），main.ts 加 IPC handler（30s 超时 + schema 复验），preload.ts / env.d.ts 同步（状态：已完成）
-  - [x] 任务 4：设置页三个模型组各加「测试连接」按钮与独立状态（idle/testing/ok/error），成功 role=status 带接口类型+模型名+耗时，失败 role=alert 带分类与原始信息；写作/校审三项不齐时提示回落并测 Agent 模型；测试不自动保存（状态：已完成）
-  - [x] 任务 5：测试补齐——model-test.test.ts、query.test.ts 真实 CLI 用例、SettingsPage.interaction 三例，并修既有 `.field-actions button` 索引与 `.settings-api-key button` 计数断言；typecheck 4 工程 + lint + 全量（基线 873）（状态：已完成）
-  - [x] 任务 6：真实 Electron 隔离验证（三组测通 / 错 Key / 错地址 / 未配齐回落 / 浅暗×1100·640 截图）+ 文档同步（AGENTS / ARCHITECTURE / PROGRESS / DECISIONS）+ feat/model-connection-test 原子提交（状态：已完成）
-
-- 2026-12-07 [feat] 删除文风阈值设置，文风评分只记录并仅在章节页展示（复杂需求，任务清单 6 项全部完成并归一；未设合格线时的展示条件与编辑后清空等边界经任务包确认）：`novels.style_pass_score` 与系统环境变量 `NOVEL_STYLE_PASS_SCORE` 一并移除（schema 28→29 迁移物理 DROP 该列，旧 settings.json 与旧载荷残留值静默忽略），写作偏好只剩章节篇幅两项；`chapter-review` 不再接收阈值——prompt 改为「仅记录、不作为通过或返修的判据」，`passed` 只看内容约束与章内自洽，`repairs` 过滤全部 style 项（偏差建议仍展示给作者）；`writeChapter` 保存时把评分写入新增列 `documents.style_score`（未启用参考文风或依据不足记 NULL），章卡在「评分非空 + 有启用文风样本」时显示「· 文风评分 N 分」，`DocumentStore.updateDocumentContent` 与 `App.handleDocumentContentSave` 在手动编辑后同步清空评分；进度卡去掉阈值比较（有分数即完成、依据不足标待复核、建议始终展示），`write-progress` 消息不再携带 `stylePassScore`（`PROTOCOL_VERSION` 仍为 6）。AC：typecheck 4 工程 / lint / 全量 873 项（83 文件）通过（基线 861，净增 12）；真实 Electron 隔离实例（影子仓库根 + v28 临时库）经 CDP 验证旧库升 29 后列变化与数据保留、生成后章卡显示评分、停用全部文风样本后不显示、手动编辑保存后评分清空且不再展示（此项暴露并修复了 `App` 原地更新详情未清 `styleScore` 的缺陷，已补回归用例）、设置页与写作偏好弹窗只剩篇幅两项；浅暗主题 × 1100/640px 截图目测无溢出；全流程未触碰仓库 data/ 与 output/。
-
-- 2026-12-07 [feat] 正文手动编辑（复杂需求，任务清单 7 项全部完成并归一；三项默认决策经用户确认，决策见 DECISIONS 当日条目）：草稿与定稿的正文可在章卡内原位编辑（`chapter-writing/ChapterDocumentEditor`：输入框随内容撑开、状态行（未保存 / 保存中 / 已保存时刻 / 失败原因）+ 实时字数 + 当前间隔与快捷键 + 「保存」「保存并完成」），支持 ⌘S / Ctrl+S、按钮、系统设置间隔的定时自动保存（`autosaveIntervalMinutes` 默认 2 分钟、1~60 整数，设置页「写作偏好 → 正文编辑」维护）与离开编辑器 / 切换章节 / 关闭窗口前的自动保存；草稿文本与保存状态放组件外的草稿仓（`chapter-writing/edit-drafts.ts`，按正文 ID、保存单飞、保存期间新输入自动续存、失败保留可重试），正文被重新生成替换后清理无处可存的草稿。保存经 `save-document-content`（正文走 stdin）→ `DocumentStore.updateDocumentContent`（immediate 事务内校验 + 原子覆盖文件 + 更新字数，库更新失败还原文件），正文 ID / 状态 / 生成时间不变；已发布 / 文件缺失 / 本章生成中禁用入口，编辑中隐藏「重新生成」并禁用重试生成与状态下拉；关窗由 `electron/close-coordinator.ts` 协调，保存失败留在应用内并定位到该章。附带修正客户端搬进 apps/client 后的开发态路径缺陷（入口回落绝对路径、数据根逐级向上找仓库根）。AC：typecheck 4 工程 / lint / 全量 861 项（83 文件）通过（基线 818，净增 43）；真实 Electron 隔离实例（影子仓库根 + 临时库）经 CDP 验证草稿与定稿编辑、⌘S 写盘与库字数、切章自动保存、关窗前保存（应用退出、13 字落盘）、关窗保存失败（应用未退出、修改保留、原因可见）、已发布禁用、设置间隔 5 分钟后状态行生效；浅暗主题 × 1100/640px 截图目测无溢出；全流程未触碰仓库 data/ 与 output/。
-
-- 2026-12-01 [docs] 工作流新增「编码前同步上游远程分支」规则（用户直接指令）。`AGENTS.md` 工作流第 1 步改为远程分支同步强制项：`git fetch` + `git status -sb` / `git rev-list --left-right --count @{u}...HEAD` 比较上游，工作区干净时 `git pull --ff-only` 后继续；本地有未提交改动或已分叉时不强行 pull / rebase / merge，由用户选择「先提交或暂存再同步 / 新分支继续 / 独立 worktree 继续」；无 pull 权限时停止编码、如实报告错误并请用户决定是否改在新分支或 worktree 继续。`docs/feature-check-guide.md` 工作流程新增第 0 步同款规则（含基线提交记录要求），`docs/bug-fix-guide.md` 类别 A 修复流程前置引用该步。AC：文档中的检查命令在本仓库实测可用（含上游已同步与未设置上游两种情形）。
-
-- 2026-12-01 [fix] 角色润色不再复用未完成的旧根（流程审核缺陷 5）。`runWorkflow` 增 `reusePending` 选项（默认 `true`），润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根。schema 升 28：唯一索引 `idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根（27→28 迁移段 DROP 后按基线 DDL 重建，只放宽不收紧）。回归用例覆盖中断后换表单再点润色、`reusePending` 开 / 关两种接续语义、v27 升 28 后润色根并存而 create 仍唯一；移除开关后新用例即失败，确认可复现缺陷。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过。
-
 ## 历史归档
+
+- 2026-12-07 [归档摘要] 设置页模型配置「测试连接」：共享失败分类契约、agent 探测（20s 超时）、CLI/IPC 接线与三组按钮状态；typecheck 4 工程 / lint / 全量 873 通过，真实 Electron 隔离验证三组测通、错 Key / 错地址与未配齐回落，浅暗 ×1100/640 截图。完整任务清单与验收见 Git 历史。
+
+- 2026-12-07 [归档摘要] 删除文风合格线：schema 28→29 物理删除 `novels.style_pass_score` 与环境变量，评分只记录、不参与通过或返修判定；评分写入 `documents.style_score`，手动编辑后清空；typecheck / lint / 全量 873 通过，真实 Electron 隔离库验证升级与评分展示。完整记录见 Git 历史与 DECISIONS。
+
+- 2026-12-07 [归档摘要] 正文手动编辑：草稿/定稿原位编辑、⌘S 与定时自动保存、离开 / 切章 / 关窗前保存协调，保存经 `save-document-content` 原子覆盖并保留正文 ID；typecheck / lint / 全量 861 通过，真实 Electron CDP 验证保存与失败路径、浅暗 ×1100/640 截图。完整记录见 Git 历史。
+
+- 2026-12-01 [归档摘要] 工作流新增「编码前同步上游远程分支」强制步骤（用户直接指令）：`AGENTS.md` 第 1 步与 `docs/feature-check-guide.md` 第 0 步要求 fetch + 比较上游，工作区干净时 `git pull --ff-only`，有未提交改动或已分叉时不强拉、由用户选择提交暂存 / 新分支 / worktree；`docs/bug-fix-guide.md` 类别 A 流程前置引用；检查命令在已同步与未设置上游两种情形实测可用。完整记录见 Git 历史。
+
+- 2026-12-01 [归档摘要] 角色润色不再复用未完成旧根：`runWorkflow` 增 `reusePending`（默认 `true`），润色传 `false`，仅显式 `resumeRunId` 才接续；schema 27→28 将唯一索引 `idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；回归用例覆盖中断后换表单再润色、开 / 关两种接续语义与 v27 升 28；typecheck 4 工程 / lint / 全量 818 通过。完整记录见 Git 历史。
 
 - 2026-11-29～2026-11-30 [归档摘要] 书库首页信息、正文状态、Token 用量与浏览空状态完成，修复模型 Key 的生效来源展示。完整实现和验收见 Git 历史。
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { saveErrorMessage } from "./edit-drafts";
-import { Check, ChevronDown, CircleCheck, CirclePause, Clock3, Feather, LoaderCircle, Minus, PenLine, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleSlash, Clock3, Feather, ListChecks, LoaderCircle, Minus, PenLine, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { ChapterIssue, ReviewReport, ReviewStageResult, WriteProgressPhase } from "@novel/shared";
 import { isWriting, type ChapterWriteSession } from "./write-session";
 import "./chapter-writing.css";
@@ -58,47 +58,91 @@ function StyleDetails({ style, showSuggestions }: { style: ReviewReport["style"]
   </>;
 }
 
-const ISSUE_STATES: Record<ChapterIssue["status"], string> = {
-  pending: "待修复", awaitingVerification: "待验收", fixed: "已修复",
-  verificationFailed: "验收未通过", dismissed: "问题不成立", closed: "待人工处理",
+const ISSUE_STATES: Record<ChapterIssue["status"], { label: string; tone: "pending" | "active" | "success" | "danger" | "muted" | "warning" }> = {
+  pending: { label: "待修复", tone: "pending" },
+  awaitingVerification: { label: "待验收", tone: "active" },
+  verificationFailed: { label: "验收未通过", tone: "danger" },
+  fixed: { label: "已修复", tone: "success" },
+  dismissed: { label: "问题不成立", tone: "muted" },
+  closed: { label: "待人工处理", tone: "warning" },
 };
+function issueStateIcon(tone: (typeof ISSUE_STATES)[ChapterIssue["status"]]["tone"]) {
+  if (tone === "success") return CircleCheck;
+  if (tone === "danger") return TriangleAlert;
+  if (tone === "warning") return CircleAlert;
+  if (tone === "muted") return CircleSlash;
+  if (tone === "active") return Clock3;
+  return CircleDashed;
+}
 
-function RevisionIssue({ issue }: { issue: ChapterIssue }) {
+/** 单行步骤条：连接线贯穿各阶段，窄容器也保持一行，状态同时用图标与文字表达。 */
+function WritingStepper({ label, steps }: {
+  label: string;
+  steps: { key: string; label: string; state: string; accessible?: string }[];
+}) {
+  return <ol className="writing-steps" aria-label={label}>
+    {steps.map((step, index) => {
+      const skipped = step.state === "skipped";
+      const Icon = step.state === "done" ? Check : skipped ? Minus
+        : step.state === "warning" || step.state === "failed" ? TriangleAlert
+        : step.state === "current" ? LoaderCircle : undefined;
+      return <li key={step.key} className={step.state} aria-current={step.state === "current" ? "step" : undefined}>
+        <span className="writing-step-icon">{Icon ? <Icon size={14} aria-hidden /> : String(index + 1).padStart(2, "0")}</span>
+        <span className="writing-step-label">{step.label}</span>
+        {skipped ? <span className="writing-step-note" aria-hidden>已跳过</span> : null}
+        <span className="writing-step-accessible">{step.accessible ?? (skipped ? "（已跳过）" : step.state === "pending" ? "（等待中）" : "")}</span>
+      </li>;
+    })}
+  </ol>;
+}
+
+function RevisionIssue({ issue, attemptLimit }: { issue: ChapterIssue; attemptLimit?: number }) {
+  const state = ISSUE_STATES[issue.status];
+  const Icon = issueStateIcon(state.tone);
   return (
-    <details className="writing-report">
-      <summary>{issue.description} · {ISSUE_STATES[issue.status]}</summary>
-      <div className="writing-review-body">
-        {issue.evidence.map((evidence, index) => (
-          <blockquote key={index}>{evidence.source === "prose" ? evidence.anchor.quote : evidence.quote}</blockquote>
-        ))}
-        <p>{issue.guidance}</p>
-        {(issue.history ?? []).map((attempt, index) => {
-          // 旧记录用固定原因标识复验，未定位修复位置的记录同样没有改动。
-          const recheck = attempt.recheck === true || (
-            attempt.reason === "复验已通过项" && attempt.verifiedRound !== undefined
-          );
-          const label = recheck ? `第 ${attempt.verifiedRound ?? attempt.round} 轮复验`
-            : attempt.proposal === "unresolved" ? `第 ${attempt.round} 轮未定位修复位置`
-            : `第 ${attempt.round} 轮修复`;
-          return (
-            <section key={`${attempt.round}-${index}`}>
-              <strong>{label}</strong>
-              <p>{attempt.reason}</p>
-              {attempt.changes.map((change, index) => (
-                <div key={index} className="writing-diff">
-                  {change.before ? <del>{change.before}</del> : null}
-                  <ins>{change.after}</ins>
-                </div>
-              ))}
-              {attempt.verification ? <p>验收 · {attempt.verification}</p> : null}
-              {attempt.observations?.map((item, index) => (
-                <p key={index}>供核对 · {item.description}「{item.quote}」</p>
-              ))}
-            </section>
-          );
-        })}
-      </div>
-    </details>
+    <li className="writing-issue" data-status={issue.status}>
+      <details className="writing-issue-details">
+        <summary>
+          <span className="writing-issue-state" data-tone={state.tone}><Icon size={13} aria-hidden />{state.label}</span>
+          <span className="writing-issue-desc">{issue.description}
+            {issue.attempts > 0 ? <span className="writing-issue-attempts"> · 已尝试 {issue.attempts}{attemptLimit ? `/${attemptLimit}` : ""} 次</span> : null}
+          </span>
+          <ChevronDown size={14} aria-hidden className="writing-issue-chevron" />
+        </summary>
+        <div className="writing-issue-body">
+          {issue.evidence.map((evidence, index) => (
+            <blockquote key={index}>{evidence.source === "prose" ? evidence.anchor.quote : evidence.quote}</blockquote>
+          ))}
+          <p><strong>修改方向</strong>{issue.guidance}</p>
+          <p><strong>验收条件</strong>{issue.acceptance}</p>
+          {(issue.history ?? []).map((attempt, index) => {
+            // 旧记录用固定原因标识复验，未定位修复位置的记录同样没有改动。
+            const recheck = attempt.recheck === true || (
+              attempt.reason === "复验已通过项" && attempt.verifiedRound !== undefined
+            );
+            const label = recheck ? `第 ${attempt.verifiedRound ?? attempt.round} 轮复验`
+              : attempt.proposal === "unresolved" ? `第 ${attempt.round} 轮未定位修复位置`
+              : `第 ${attempt.round} 轮修复`;
+            return (
+              <section key={`${attempt.round}-${index}`} className="writing-issue-attempt">
+                <strong>{label}</strong>
+                <p>{attempt.reason}</p>
+                {attempt.changes.map((change, index) => (
+                  <div key={index} className="writing-diff">
+                    {change.before ? <del>{change.before}</del> : null}
+                    <ins>{change.after}</ins>
+                  </div>
+                ))}
+                {attempt.verification ? <p>验收 · {attempt.verification}</p> : null}
+                {attempt.observations?.map((item, index) => (
+                  <p key={index}>供核对 · {item.description}「{item.quote}」</p>
+                ))}
+              </section>
+            );
+          })}
+        </div>
+      </details>
+    </li>
   );
 }
 
@@ -177,6 +221,24 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
     if (index === currentIndex) return status === "failed" ? "failed" : "current";
     return index === 0 && currentIndex > 0 ? "done" : "pending";
   };
+  const mainSteps = steps.map((step, index) => ({ key: step.phase, label: step.short, state: stageState(step.phase, index) }));
+  const issues = session?.issues ?? [];
+  const reviewIndex = progress ? reviewPhases.findIndex(([phase]) => phase === progress.phase) : -1;
+  const reviewFinished = status === "completed" || progress?.phase === "saving";
+  const reviewSteps = reviewPhases.map(([phase, stepLabel], index) => {
+    const current = progress?.phase === phase;
+    const skipped = status === "completed" && (
+      (phase === "review-style" && progress?.note === "未启用参考文风") ||
+      ((phase === "revising" || phase === "review-verification") && !issues.length)
+    );
+    return {
+      key: phase, label: stepLabel,
+      state: current ? status === "failed" ? "failed" : "current"
+        : skipped ? "skipped" : reviewFinished || reviewIndex > index ? "done" : "pending",
+    };
+  });
+  const fixedCount = issues.filter(issue => issue.status === "fixed").length;
+  const manualCount = issues.filter(issue => issue.status === "closed").length;
 
   return <section className="viewcard writing-process" data-status={status} aria-label="正文生成过程">
     <div className="writing-process-header"><span className="writing-avatar"><Feather size={20} aria-hidden /></span>
@@ -186,17 +248,7 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
     {session ? <details className="writing-process-details" open={status !== "completed" && status !== "abandoned"}>
       <summary><span>{needsReview ? "仍有未达标项，展开审校记录" : "查看本次生成过程与审校记录"}</span><span>{progress ? [`第 ${progress.round} 轮`, duration].filter(Boolean).join(" · ") : duration}</span><ChevronDown size={14} aria-hidden /></summary>
       <div className="writing-meta"><span><RefreshCw size={13} aria-hidden />{progress ? `第 ${progress.round} / ${progress.totalRounds} 轮` : "准备章节资料"}</span>{duration ? <span><Clock3 size={13} aria-hidden />{duration}</span> : null}</div>
-      {!revisionReview ? <ol className="progress-steps writing-steps" data-joint={joint || undefined} aria-label="正文生成步骤">
-        {steps.map((step, index) => {
-          const state = stageState(step.phase, index);
-          const skipped = state === "skipped";
-          const Icon = state === "done" ? Check : skipped ? Minus : state === "warning" || state === "failed" ? TriangleAlert : state === "current" ? LoaderCircle : undefined;
-          return <li key={step.phase} className={state} aria-current={state === "current" ? "step" : undefined}>
-            <span className="writing-step-icon">{Icon ? <Icon size={14} aria-hidden /> : String(index + 1).padStart(2, "0")}</span>
-            <span>{step.short}</span><span className="writing-step-accessible">{skipped ? "（已跳过）" : state === "pending" ? "（等待中）" : ""}</span>
-          </li>;
-        })}
-      </ol> : null}
+      {!revisionReview ? <WritingStepper label="正文生成步骤" steps={mainSteps} /> : null}
       <div className={`writing-current ${needsReview ? "warning" : status}`}>
         <StatusIcon size={18} aria-hidden /><div><strong>{label}</strong>
           <p>{status === "preparing" ? "正在准备章节资料与写作模型，进度将在这里更新。"
@@ -220,21 +272,21 @@ export function ChapterWritingProgress({ chapterName, session, disabled = false,
         {abandonError ? <p className="form-error" role="alert">{abandonError}</p> : null}
       </div> : null}
       {revisionReview ? (
-        <div className="writing-reviews">
-          <ol className="progress-steps writing-steps" aria-label="正文校审阶段">
-            {reviewPhases.map(([phase, stepLabel]) => {
-              const current = active && progress?.phase === phase;
-              const skipped = status === "completed" && (
-                (phase === "review-style" && progress?.note === "未启用参考文风") ||
-                ((phase === "revising" || phase === "review-verification") && !session.issues?.length)
-              );
-              return <li key={phase} className={current ? "current" : skipped ? "skipped" : status === "completed" ? "done" : "pending"}
-                aria-current={current ? "step" : undefined}>{stepLabel}{skipped ? " · 已跳过" : ""}</li>;
-            })}
-          </ol>
-          {progress?.revision ? <p>最近已保存正文 · 第 {progress.revision} 版</p> : null}
-          {progress?.issue ? <p>{progress.issue.description} · 已尝试 {progress.issue.attempts}/{progress.totalRounds} 次</p> : null}
-          {(session.issues ?? []).map(issue => <RevisionIssue key={issue.id} issue={issue} />)}
+        <div className="writing-reviews writing-revision">
+          <div className="writing-revision-head">
+            <span className="writing-eyebrow">校审流程</span>
+            {progress?.revision ? <span className="writing-revision-version">最近已保存正文 · 第 {progress.revision} 版</span> : null}
+          </div>
+          <WritingStepper label="正文校审阶段" steps={reviewSteps} />
+          <div className="writing-issue-panel">
+            <div className="writing-issue-panel-head">
+              <h4><ListChecks size={15} aria-hidden />问题清单</h4>
+              <span>{issues.length ? `共 ${issues.length} 项 · 已修复 ${fixedCount}${manualCount ? ` · 待人工处理 ${manualCount}` : ""}` : "本次校审暂未记录问题"}</span>
+            </div>
+            {progress?.issue && active ? <p className="writing-issue-active">正在处理 · {progress.issue.description} · 已尝试 {progress.issue.attempts}/{progress.totalRounds} 次</p> : null}
+            {issues.length ? <ol className="writing-issue-list">{issues.map(issue => <RevisionIssue key={issue.id} issue={issue} attemptLimit={progress?.totalRounds} />)}</ol>
+              : <p className="writing-issue-empty">{status === "completed" ? "本次校审没有需要修复的问题。" : "校审结果会实时出现在这里。"}</p>}
+          </div>
         </div>
       ) : null}
       {progress && !revisionReview ? <div className="writing-reviews">
