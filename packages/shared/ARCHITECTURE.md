@@ -1,0 +1,28 @@
+# 共享契约层架构
+
+[根架构索引](../../ARCHITECTURE.md) · [Agent 运行时](../../apps/agent/ARCHITECTURE.md) · [客户端](../../apps/client/ARCHITECTURE.md)
+
+`@novel/shared` 是 agent 与 Electron 客户端唯一共同依赖的跨端契约层：纯 zod schema 与纯函数，零运行时依赖，不导入任何工作区包。
+
+## 目录
+
+```text
+packages/shared/src/     # @novel/shared：双端共享纯 zod 层——领域 schema（model-provider（provider
+                         #   三选枚举与官方默认地址 + 按有效地址迁移的生效 provider 解析纯函数，agent
+                         #   侧与客户端设置页共用）/ worldview / character /
+                         #   character-migration（迁移记录与入参/patch 契约 + 受控字段路径枚举 +
+                         #   字段读写与值校验纯函数）/ location / foreshadow / style-reference /
+                         #   conflict / outline / chapter-plan / audience / outline-node）+
+                         #   outline-order（buildChapterOrder 全书章序纯函数，agent 迁移链校验与
+                         #   客户端共用）+ 展示视图（views）+ stdio 协议消息（protocol）+
+                         #   库查询结果契约（query），agent 与客户端共同引用，零运行时依赖
+```
+
+## 契约边界
+
+- **领域 schema**：`novel` / `worldview` / `character` / `character-migration` / `location` / `foreshadow` / `style-reference` / `conflict` / `outline` / `outline-node` / `chapter` / `chapter-plan` / `chapter-review` / `document` / `review` / `audience` / `workflow-instance` / `workflow-run` / `token-usage` / `activity`。agent 写入前按 schema 校验，客户端只读消费。
+- **纯函数**：`outline-order`（全书章序）、`writing-prefs`（两级偏好解析）、`model-provider`（provider 推断与默认地址）、`model-test`（连通性结果分类）、`character-migration`（字段路径与值校验）、`agent-bin`（spawn 命令解析）——两端复用同一实现，不复制规则。
+- **消息与视图**：`protocol`（stdio NDJSON 消息，当前 v7）、`views`（CLI / 协议展示视图）、`query`（库查询结果契约）。
+- **依赖方向**：shared 不导入 `apps/*`；agent 与 client 经 `workspace:*` 引用。新增跨端字段先改 shared，再改两端消费方。
+- **兼容规则**：协议消息和查询结果只增不改语义；新增字段优先可选以兼容旧载荷；破坏性变更升 `PROTOCOL_VERSION`，并同步两端与测试。
+- **校验位置**：schema 是结构与边界的唯一来源，业务规则（如章节顺序、迁移链）留在 agent 编排或纯函数中，不写进展示层。

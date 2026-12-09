@@ -199,7 +199,7 @@ bun run dist
 
 ## 技术底座
 
-为长篇稳定性而选的技术组合，细节见 [ARCHITECTURE.md](ARCHITECTURE.md)：
+为长篇稳定性而选的技术组合，细节见 [架构文档索引](ARCHITECTURE.md)：
 
 - **运行时**：Bun 1.4 + TypeScript 6
 - **桌面端**：Electron + React
@@ -220,7 +220,7 @@ bun run dist
 ## 文档
 
 - [AGENTS.md](AGENTS.md) —— 项目结构与 Agent 工作流入口
-- [ARCHITECTURE.md](ARCHITECTURE.md) —— 架构蓝图、分层与关键约定
+- [ARCHITECTURE.md](ARCHITECTURE.md) —— 架构文档索引，按模块进入分层与数据流说明
 - [DESIGN.md](DESIGN.md) —— 客户端设计语言与实现验收清单
 - [PROGRESS.md](PROGRESS.md) —— 进度与已知问题
 - [DECISIONS.md](DECISIONS.md) —— 重大决策记录

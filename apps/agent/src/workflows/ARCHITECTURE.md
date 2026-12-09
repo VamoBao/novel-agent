@@ -1,7 +1,7 @@
 # workflows 模块架构
 
 > 业务编排层：多步骤流程、模型与工具组合所在层，是依赖图的最高层（仅被应用入口 `apps/agent/src/index.ts` 导入）。
-> 项目级蓝图见根目录 `ARCHITECTURE.md`；本文件描述模块内部的文件职责、协作协议与数据流。
+> 根架构索引见 [../../../../ARCHITECTURE.md](../../../../ARCHITECTURE.md)；Agent 运行时分层见 [../ARCHITECTURE.md](../../ARCHITECTURE.md)。本文件描述模块内部的文件职责、协作协议与数据流。
 
 ## 文件职责
 
@@ -12,6 +12,8 @@
 ### 正文五阶段校审与修订版本
 
 `writeChapter` 继续组装写作上下文，生成和续跑统一调用 `revision-review.ts`。该流程使用 v30 的独立校审任务与问题持久化。两次初审对照同一初稿及资料快照，后续阶段读取最新工作稿。两次初审的 schema 与规则按阶段收窄（基础：文本、设定；逻辑：事实、逻辑矛盾、伏笔错误、伏笔未兑现），越界或结构化输出失败时按可解析条目收录并 notify 提示，证据无法核验的条目跳过——单条越界不再中断整章校审。修复和验收分别调用复用的 `runReactAgent`。程序在工具返回时核对锚点、授权范围和验收证据，持久化尝试及工作稿指针，恢复按已记录结果继续。
+
+协议 v7 更新章内进度。正文编辑经 `edit-document-revision` 提交暂存、恢复、放弃和提升请求；章卡按当前版本显示正文与待人工处理项，通过 `document-history` 查看或切回整版。
 
 `DocumentStore` 分配修订号并登记文件。首次生成直接展示初稿，重生成在完成时切换当前版本。每轮验收落一份完整稿并绑定达到修复上限的问题。作者暂存保留当前版，保存修订时同事务提交正文、章节点绑定和作者问题标记——提交时读基版**当前**作者状态，避免暂存后改过的状态被旧快照覆盖。样本存在时，仅对最终版独立评分。历史保存入口 `updateDocumentContent` 与作者修订提交共用同一事务语义（新建人工修订版 + 提升为当前 + 校审写锁），旧的原地覆盖路径已退役。[规格与事务边界](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
 
@@ -231,7 +233,7 @@ apps/agent/src/workflows/
 5. 确认前重试刷新两清单，确认结果连同当次序号映射缓存；旧确认缓存回退原 planning-context 映射。确认后暂停期间原空章计划幕已有章时，`agents/chapter-agent/foreshadow-refinement.ts` 的受限细化 Agent 只选择这些伏笔在指定幕的真实回收章，确认与缓存后沿原步骤入库；原章规划和其他设定保持。
 6. `foreshadow-context.describeRecoveryStage` 同时考虑全部计划回收幕。后续幕尚未细化时，当前已知最晚回收章仍是阶段回收；计划幕缺失或跨版本时不猜最终章。写作与内容审核继续复用同源上下文。
 
-新增计划解析模块依赖 shared 和 state 类型，不进行模型调用；存储/迁移、查询与展示协议的主说明见根 ARCHITECTURE.md。具体设计和验收矩阵见 docs/superpowers/specs/2026-10-16-foreshadow-recovery-plan-design.md。
+新增计划解析模块依赖 shared 和 state 类型，不进行模型调用；存储/迁移、查询与展示协议的主说明见本文件「伏笔多幕回收规划」及根架构索引。具体设计和验收矩阵见 docs/superpowers/specs/2026-10-16-foreshadow-recovery-plan-design.md。
 
 ## 角色润色输出契约（2026-10-16）
 
@@ -243,4 +245,4 @@ agents/character-polish-agent/index.ts 的 polishedCharacterSchema 在 character
 
 `onUsage` 通过 stderr 分别记录 drafting、revising 和 reviewing 的时间、模型与计数。对应原始字段缺失时记 null。三种 SDK 的 HTTP 替身覆盖断点、每稿一次请求、独立校审端点、正常及缺失用量。对照报告见模块进度。
 
-供设置页读取的用量由入口注册的模型中间件逐响应入账，工作流内的诊断回调继续服务 stderr 日志。模型返回后即入账，因此后续取消或业务回滚仍保留该笔用量。[项目架构](../../../../ARCHITECTURE.md#设置页-token-用量2026-11-30)
+供设置页读取的用量由入口注册的模型中间件逐响应入账，工作流内的诊断回调继续服务 stderr 日志。模型返回后即入账，因此后续取消或业务回滚仍保留该笔用量。[客户端设置页](../../../client/ARCHITECTURE.md#设置页-token-用量2026-11-30)
