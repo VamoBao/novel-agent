@@ -6,7 +6,12 @@
 
 ## 进行中
 
-（当前无）
+- 2026-12-11 [fix] 缺陷 3a：幕名 / 章名唯一性硬校验 + 章节规划入口预检（[设计规格](../../../../docs/superpowers/specs/2026-12-11-act-chapter-name-uniqueness-design.md)、[实施计划](../../../../docs/superpowers/plans/2026-12-11-act-chapter-name-uniqueness.md)）：状态「待开工（文档已落盘，代码未实施）」。完成判断条件：重名幕 / 同幕重名章无法通过各自入参校验；存量重名数据在章节规划入口得到可读错误且不进入 Agent 循环；typecheck / lint / test 全绿；PROGRESS / ARCHITECTURE / DECISIONS 同步。
+  - [ ] 任务 1：大纲入参幕名唯一 refine + 测试
+  - [ ] 任务 2：章节入参同幕章名唯一 refine + 测试
+  - [ ] 任务 3：章节规划入口预检 + 测试
+  - [ ] 任务 4：文档同步
+  - [ ] 任务 5：全量验证 + 原子提交
 
 ## 已完成
 
@@ -142,7 +147,8 @@
   - 现状：`size` 阶段在生成前提问并缓存（`workflows/create-novel.ts:420-429`、`workflows/regen-outline.ts:131-140`），`saveOutlineInputSchemaFor` 强校验恰好 N 部 M 幕（`workflows/agents/outline-agent/index.ts:101-106`）。用户看过初稿后说「太多了，压成 3 幕」，模型受 schema 约束无法执行；阶段结果已缓存，恢复也不会重问。
   - 建议方向：确认门的反馈阶段允许改变结构（识别到数量变化意图时以 `restart` 重入 `size` 阶段），或提供「换幕数 / 部数重新生成」入口。
   - 完成判断条件：在大纲确认循环内可以改变幕数 / 部数并重新生成；重入 `size` 阶段后旧提案作废，恢复不产生重复建树。
-- [ ] 缺陷 3a：幕名 / 章名唯一性改为 schema 硬校验，数据类校验失败直接告知用户【已复现】｜状态：未开始｜业务目的：一份能通过确认门的大纲不应让后续章节规划无解｜涉及模块：`workflows/agents/outline-agent`、`workflows/agents/chapter-agent`、shared `outline.ts` / `chapter.ts`
+- [ ] 缺陷 3a：幕名 / 章名唯一性改为 schema 硬校验，数据类校验失败直接告知用户【已复现】｜状态：待开工（spec/实施计划已落盘 2026-12-11，代码未实施）｜业务目的：一份能通过确认门的大纲不应让后续章节规划无解｜涉及模块：`workflows/agents/outline-agent`、`workflows/agents/chapter-agent`、shared `outline.ts` / `chapter.ts`
+  - 规划文档（2026-12-11）：[设计规格](../../../../docs/superpowers/specs/2026-12-11-act-chapter-name-uniqueness-design.md)、[实施计划](../../../../docs/superpowers/plans/2026-12-11-act-chapter-name-uniqueness.md)；代码未实施。
   - 现状：`saveOutlineInputSchemaFor`（`workflows/agents/outline-agent/index.ts:77-107`）校验部 / 幕数量、三组清单的内部去重与伏笔引用的幕顺序，但不校验幕名唯一；幕名全书唯一只靠 system prompt（同文件 26 行）。伏笔引用了重名幕时 `actOrderIndex`（70-74 行）返回 undefined 才会被拒绝，没有被伏笔引用的重名幕可以通过。
   - 复现结果：两部各含「第一幕 / 第二幕」的大纲（2 部 4 幕、无伏笔）通过 `save_outline` 入参校验；入库后对「第一幕」「第二幕」任一幕做章节规划，`validateChapterForeshadowPlan` 在入口处即返回「全书大纲中的目标幕必须真实且名字唯一，无法验证歧义引用」（`workflows/agents/chapter-agent/index.ts:119-120`），与规划内容无关。只有一处重名时，未重名的幕不受影响。
   - 后果：该错误经 `save_chapters` 的工具返回值交回模型（`workflows/agents/chapter-agent/index.ts:270-271`），模型无法通过修改规划修复，重试到步数耗尽后以 `ReactTerminalError`「章节 Agent 未能在 N 步内完成规划」失败。用户看到的错误与真实原因无关，重试必然再失败，唯一出路是整本重新生成大纲。多部大纲时这种命名并不违反 schema，是否常见取决于模型——未用真实模型验证。
