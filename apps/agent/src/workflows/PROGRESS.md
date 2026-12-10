@@ -8,6 +8,8 @@
 
 ## 已完成
 
+- 2026-12-10 [feat] 世界观确认门与按反馈修订。`submit_worldview` 携带视图请作者确认（首次带整稿、可选字段必须显式给出，确认前 `worldviews` 零写入）；拒绝后返回按标点切分的反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验、整批成功或整批拒绝），再确认后由 `persist` 与阶段推进同事务入库。草稿由工具结果携带的快照重建（取版本号最大者），接纳凭据带格式标记，确认进行中的并行修改被拒，步数用尽时由代码兜底出确认卡。新增 `worldview-agent/revision.ts` 纯函数与三层用例（revision 22 项、create-novel 确认门 10 项含断点 A 与全链路 B、react-loop 断点 B~F、真实 SDK 并行守卫探针、客户端交互测试）；全量 1007 项、四工程 typecheck、lint 通过，Electron 目视与真实模型人工验收待补。[设计规格](../../../../docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md) · [实现计划](../../../../docs/superpowers/plans/2026-12-10-worldview-confirm-gate.md)
+
 - 2026-12-08 [fix] 复验并修复 `bf6ec8e`…`d862415` 的剩余缺口。修复及验收阶段的工作稿缺失走同一完整版本检查点，回滚未落盘补丁的业务尝试和结论。放弃事务校验任务 ID 和进程占用，保留历史并阻止迟到写入。问题按原文及编辑位置合并，保留两阶段证据、指导和验收条件，复验按实际改动与段落引文独立记录。定位及执行失败按已持久化的领取次数结算。新任务和旧快照的每个邻章正文都受 4,000 字符限制，截取保留原段号。暂存提交继承基版最新状态，章卡同步修复详情乱序、兼容保存续存、原文定位及同任务清单更新。校审 schema 按阶段收窄问题类别（基础：文本/设定；逻辑：事实/逻辑矛盾/伏笔错误/伏笔未兑现），越界或结构化输出失败的条目按可解析条目收录并 notify 提示，证据无法核验的条目跳过，不再因单条越界中断整章校审。全量 926 项（85 文件）、类型检查、lint 和 Electron 构建通过，真实模型未参与。
 
 - 2026-12-07 [feat] 正文五阶段校审与修订版本。初稿先落盘，两次初审形成持久化问题队列，修复和验收各自运行，程序按冻结的重试上限推进。验收每轮完整建版，达到上限的问题随稿保存，文风独立评最终稿。验收中断能从剩余问题继续。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md) · [实现与验收](../../../../docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
@@ -115,11 +117,11 @@
 
 #### 缺陷（按影响排序）
 
-- [ ] 缺陷 1a：世界观加确认门，并提供事后编辑入口｜状态：未开始｜业务目的：世界观被下游全程引用之前，用户能看到并能否决，发现错误后能更正｜涉及模块：`workflows/agents/worldview-agent`、`workflows/create-novel.ts`、`state/worldview-store.ts`、`query.ts`、客户端 `ReadOnlyProfiles`
-  - 现状：世界观 Agent 的 `submit_worldview` 被调用即记录为结果，没有用户确认（`workflows/agents/worldview-agent/index.ts:59-62`）；随后 `persist` 阶段直接入库，`present` 展示发生在入库之后（`workflows/create-novel.ts:186-193`）。事后没有任何修改途径：`saveWorldview` 全仓唯一调用点是 `workflows/create-novel.ts:187`，`query.ts` 没有世界观命令，客户端 `components/library/ReadOnlyProfiles.tsx:52-67` 只读。
-  - 后果：世界观（尤其禁忌 taboos）是大纲、章节规划与正文全程遵循的硬约束，模型整理出错即成为不可更正的设定；也与根 ARCHITECTURE「确认后 upsert 入库」的表述不一致。
-  - 建议方向：`persist` 前增加携带 worldview 视图的 `askConfirm`（拒绝 → 反馈 → 重新整理）；增加 `update-worldview` 查询命令与客户端编辑入口（store 已是 upsert）。修改世界观后对下游的失效规则与「优化 2」一并设计。
-  - 完成判断条件：世界观入库前必经用户确认，拒绝后可按反馈重新整理；已入库小说可在客户端查看并修改世界观，修改后的值进入大纲重生成、章节规划与正文生成的上下文。
+- [ ] 缺陷 1a：事后编辑世界观｜状态：确认门与按反馈修订已完成（2026-12-10），事后编辑入口未开始｜业务目的：世界观被下游全程引用之前，用户能看到并能否决，发现错误后能更正｜涉及模块：`state/worldview-store.ts`、`query.ts`、客户端 `ReadOnlyProfiles`
+  - 已完成（2026-12-10）：`submit_worldview` 携带视图请作者确认，确认前库内零写入；拒绝后返回反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验），再确认后入库。见[设计规格](../../../../docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md)。
+  - 现状：入库后仍没有修改途径——`saveWorldview` 的业务调用点只有新建流程的 `persist`，`query.ts` 没有世界观命令，客户端 `components/library/ReadOnlyProfiles.tsx` 只读。修改时角色与大纲可能已按旧值生成，下游失效规则与「优化 2」一并设计。
+  - 建议方向：增加 `update-worldview` 查询命令与客户端编辑入口（store 已是 upsert）。
+  - 完成判断条件：已入库小说可在客户端查看并修改世界观，修改后的值进入大纲重生成、章节规划与正文生成的上下文。
 - [x] 缺陷 1b：核心冲突加确认门；类型 / 视角 / 受众 / 核心冲突可查看、可编辑｜状态：已由 `857abf1` 解决（2026-12-01 复核）
   - 审核时的现状（基线 `3b2fe9a`）：核心冲突经 `generateObject` 归一化后由阶段 `commit` 直接保存，没有确认门，与根 DECISIONS 2026-09-15 的记载不一致；类型、叙事视角、受众、核心冲突四项在客户端零展示、零编辑，详情查询也没有回传 `narrativePov`——第一题选错类型后既改不了也看不见，而重生成大纲读取的正是这几项。
   - 现状（`857abf1`）：新建会话把类型、视角、受众与补充说明合并为 `novel-basics` 卡片确认，可逐项重选后再确认（`workflows/create-novel.ts:265-304`）；核心冲突归一化后经 `conflict` 视图确认，拒绝则重新描述（同文件 208-225 行）；`query.ts:161` 已回传 `narrativePov`；书库「小说信息」可查看并编辑四项（客户端 `components/library/NovelInfo.tsx`，经 `set-novel-creation-params` 部分更新）。
@@ -187,8 +189,8 @@
 
 #### 流程优化（可与上述缺陷合并推进）
 
-- [ ] 优化 1：确认门支持就地修改或结构化补丁｜状态：未开始｜业务目的：小改动不需要模型整体重生成｜涉及模块：`ui/channel.ts`、shared `protocol.ts`、大纲与章节两个 Agent、客户端 `ViewCard`
-  - 现状：`UiChannel` 的确认只有「确认 / 文本反馈」两种应答；任何修改意见都由模型重新生成整份产物（`save_outline`、`save_chapters` 均为全量入参）再整体确认。改一处会连带重写其他部分，每次往返都是一次完整生成。
+- [ ] 优化 1：确认门支持就地修改或结构化补丁｜状态：世界观已先行，大纲 / 章节规划未开始｜业务目的：小改动不需要模型整体重生成｜涉及模块：`ui/channel.ts`、shared `protocol.ts`、大纲与章节两个 Agent、客户端 `ViewCard`
+  - 现状（世界观已先行，2026-12-10）：世界观拒绝后的修改已是字段级批量操作，未涉及字段逐字不变，确认卡列出本轮改动与出处（[设计规格](../../../../docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md)）。大纲与章节规划仍是「确认 / 文本反馈」两种应答，任何修改意见都由模型重新生成整份产物（`save_outline`、`save_chapters` 均为全量入参）再整体确认。
   - 建议方向：确认视图可就地编辑后回传，或给模型一个结构化 patch 工具（只改命中的部 / 幕 / 章 / 清单项）。与缺陷 2a、2b 同属「把确认门做成真正的评审」。
   - 完成判断条件：对大纲或章节规划的小改动不需要模型整体重生成，未改动部分逐字保持。
 - [ ] 优化 2：分层修订的失效规则｜状态：未开始｜业务目的：设定被修改后，界面能指出受影响的范围并给出下一步｜涉及模块：缺陷 1a / 1c 的编辑入口、缺陷 4a 的修订流、书库「小说信息」（`857abf1`）

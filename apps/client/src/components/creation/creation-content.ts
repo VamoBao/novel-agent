@@ -28,7 +28,7 @@ export function creationNotice(text: string): string | null {
 
 export const TOOL_LABELS: Record<string, string> = {
   ask_user: "向你提问", save_field: "整理角色字段", submit_character: "确认角色卡",
-  submit_worldview: "整理世界观", save_outline: "提交故事大纲", list_characters: "查询角色库",
+  submit_worldview: "提交世界观确认", revise_worldview: "按反馈修改世界观", save_outline: "提交故事大纲", list_characters: "查询角色库",
   list_locations: "查询地点库", save_character: "保存新增角色", save_chapters: "提交章节规划",
   save_foreshadow_recoveries: "细化伏笔回收",
 };

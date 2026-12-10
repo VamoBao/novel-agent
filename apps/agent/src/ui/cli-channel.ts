@@ -20,7 +20,7 @@ import type {
   OutlineNewForeshadow,
   Stage,
   View,
-  Worldview,
+  WorldviewView,
 } from "@novel/shared";
 import type { UiChannel } from "./channel";
 
@@ -89,7 +89,7 @@ export function renderView(view: View): string {
     case "chapter-plan":
       return formatChapterPlan(view, view.newCharacters, view.newForeshadows, view.foreshadowBindings, view.newLocations, view.foreshadowRecoverBindings);
     case "worldview":
-      return formatWorldview(view.worldview);
+      return formatWorldview(view);
     case "conflict":
       return formatConflict(view.conflict);
     case "novel-basics":
@@ -227,18 +227,54 @@ function formatChapterPlan(
   return lines.join("\n");
 }
 
-function formatWorldview(wv: Worldview): string {
+const WORLDVIEW_FIELD_LABELS = {
+  geography: "地理位置",
+  fantasyAttributes: "架空属性",
+  realWorldMapping: "现实映射",
+  taboos: "禁忌",
+} as const;
+
+/** 世界观确认视图：编号禁忌、未设定项、修订轮的本轮改动与未采纳项 */
+function formatWorldview(view: WorldviewView): string {
+  const wv = view.worldview;
   const lines = [
-    `✅ 世界观已确认：`,
+    view.changes?.length ? "📝 世界观 · 已按你的反馈修改：" : "📝 世界观设定：",
     `  地理位置：${wv.background.geography}`,
+    `  架空属性：${wv.background.fantasyAttributes ?? "未设定"}`,
+    `  现实映射：${wv.background.realWorldMapping ?? "未设定"}`,
+    "  禁忌：",
+    ...wv.taboos.map((taboo, index) => `    ${index + 1}. ${taboo}`),
   ];
-  if (wv.background.fantasyAttributes) {
-    lines.push(`  架空属性：${wv.background.fantasyAttributes}`);
+  if (view.changes?.length) {
+    lines.push("  本轮改动：");
+    for (const change of view.changes) {
+      const source = change.sources?.length ? `反馈第 ${change.sources.join("、")} 句 → ` : "";
+      const label = WORLDVIEW_FIELD_LABELS[change.field];
+      switch (change.op) {
+        case "set":
+          lines.push(`    · ${source}${label}：${change.before ?? "未设定"} → ${change.after}`);
+          break;
+        case "clear":
+          lines.push(`    · ${source}${label}：${change.before ?? "未设定"} → 已清除`);
+          break;
+        case "update":
+          lines.push(`    · ${source}${label}：「${change.before}」→「${change.after}」`);
+          break;
+        case "remove":
+          lines.push(`    · ${source}${label}：已删除「${change.before}」`);
+          break;
+        case "add":
+          lines.push(`    · ${source}${label}：新增「${change.after}」`);
+          break;
+      }
+    }
   }
-  if (wv.background.realWorldMapping) {
-    lines.push(`  现实映射：${wv.background.realWorldMapping}`);
+  if (view.ignored?.length) {
+    lines.push("  未采纳的反馈：");
+    for (const item of view.ignored) {
+      lines.push(`    · 第 ${item.index} 句「${item.text}」——${item.reason}`);
+    }
   }
-  lines.push(`  禁忌：${wv.taboos.join("；")}`);
   return lines.join("\n");
 }
 

@@ -742,6 +742,67 @@ button.danger {
   font-size: var(--font-sm);
 }
 
+/* 世界观确认卡：编号禁忌、修订轮的本轮改动与未采纳项 */
+.viewcard .worldview-taboos {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.viewcard .worldview-taboos li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.viewcard .worldview-taboos .taboo-index {
+  min-width: 18px;
+  color: var(--fg-subtle);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.viewcard .worldview-taboos p {
+  margin: 0;
+}
+
+.viewcard .worldview-change {
+  margin: 4px 0 0;
+  color: var(--fg-default);
+  font-size: var(--font-sm);
+  line-height: 1.6;
+}
+
+.viewcard .worldview-change .change-source {
+  display: inline-block;
+  margin-right: 6px;
+  color: var(--fg-subtle);
+  font-size: var(--font-xs);
+}
+
+.viewcard .worldview-change .change-before {
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+
+.viewcard .worldview-change .change-after {
+  color: var(--accent-emphasis);
+}
+
+.viewcard .worldview-change .change-arrow {
+  margin: 0 4px;
+  color: var(--fg-subtle);
+}
+
+.viewcard .worldview-ignored {
+  margin: 4px 0 0;
+  color: var(--fg-muted);
+  font-size: var(--font-sm);
+}
+
 /* ===== 详情卡分区展示（伏笔 / 地点预览）：核心块 + 属性表 + 回收计划 ===== */
 
 /* 核心两块：表面行为 / 隐藏真相并排小面板（窄窗口自动换行堆叠） */

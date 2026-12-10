@@ -239,14 +239,39 @@ describe("renderView", () => {
     expect(renderView({ ...view, newLocations: undefined } as never)).not.toContain("新增地点");
   });
 
-  test("worldview：可选行缺省不渲染", () => {
+  test("worldview：可选行显示未设定，禁忌编号展示", () => {
     const text = renderView({
       kind: "worldview",
-      worldview: { background: { geography: "九州大陆" }, taboos: ["不可出现现代科技"] },
+      worldview: { background: { geography: "九州大陆" }, taboos: ["不可出现现代科技", "不可复活"] },
     });
+    expect(text).toContain("世界观设定");
     expect(text).toContain("地理位置：九州大陆");
-    expect(text).not.toContain("架空属性");
-    expect(text).toContain("禁忌：不可出现现代科技");
+    expect(text).toContain("架空属性：未设定");
+    expect(text).toContain("现实映射：未设定");
+    expect(text).toContain("1. 不可出现现代科技");
+    expect(text).toContain("2. 不可复活");
+    expect(text).not.toContain("本轮改动");
+  });
+
+  test("worldview：修订轮展示本轮改动与未采纳项", () => {
+    const text = renderView({
+      kind: "worldview",
+      worldview: { background: { geography: "东海群岛" }, taboos: ["不可出现现代科技"] },
+      changes: [
+        { sources: [1], field: "geography", op: "set", before: "九州大陆", after: "东海群岛" },
+        { sources: [2], field: "fantasyAttributes", op: "clear", before: "修仙世界" },
+        { sources: [3], field: "taboos", op: "remove", before: "不可复活" },
+        { sources: [4], field: "taboos", op: "add", after: "凡人不得知晓修炼者" },
+      ],
+      ignored: [{ index: 5, text: "辛苦了", reason: "客套话，无需修改" }],
+    });
+    expect(text).toContain("已按你的反馈修改");
+    expect(text).toContain("反馈第 1 句 → 地理位置：九州大陆 → 东海群岛");
+    expect(text).toContain("反馈第 2 句 → 架空属性：修仙世界 → 已清除");
+    expect(text).toContain("反馈第 3 句 → 禁忌：已删除「不可复活」");
+    expect(text).toContain("反馈第 4 句 → 禁忌：新增「凡人不得知晓修炼者」");
+    expect(text).toContain("未采纳的反馈");
+    expect(text).toContain("第 5 句「辛苦了」——客套话，无需修改");
   });
 
   test("conflict：三要素齐全", () => {

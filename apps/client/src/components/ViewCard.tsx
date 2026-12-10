@@ -4,45 +4,71 @@ import {
   CircleCheck,
   ClipboardList,
   FileText,
+  Globe,
   Link,
   ListOrdered,
   Recycle,
   Sparkles,
   User,
 } from "lucide-react";
-import type { View } from "@novel/shared";
+import type { View, WorldviewChange } from "@novel/shared";
 
 /** 只读视图渲染：世界观 / 冲突 / 大纲全量 / 字段摘要 / 角色卡（后两者多见于确认提问内嵌）；
  *  清单标题以 Lucide 图标替代 emoji（CLI 侧 renderView 仍为 emoji 终端渲染，两侧文案一致） */
 export function ViewCard({ view }: { view: View }) {
   switch (view.kind) {
-    case "worldview":
+    case "worldview": {
+      const revised = (view.changes?.length ?? 0) > 0;
       return (
         <section className="viewcard">
           <h3>
-            <CircleCheck className="ic" aria-hidden />
-            世界观已确认
+            {revised ? <Sparkles className="ic" aria-hidden /> : <Globe className="ic" aria-hidden />}
+            {revised ? "世界观 · 已按你的反馈修改" : "世界观设定"}
           </h3>
+          {revised ? (
+            <div className="worldview-changes">
+              <p className="part-name">本轮改动</p>
+              {view.changes?.map((change, index) => (
+                <p key={index} className="worldview-change">
+                  {change.sources?.length ? (
+                    <span className="change-source">反馈第 {change.sources.join("、")} 句</span>
+                  ) : null}
+                  <span className="change-field">{WORLDVIEW_FIELD_LABELS[change.field]}：</span>
+                  {worldviewChangeText(change)}
+                </p>
+              ))}
+            </div>
+          ) : null}
           <dl>
             <dt>地理位置</dt>
             <dd>{view.worldview.background.geography}</dd>
-            {view.worldview.background.fantasyAttributes ? (
-              <>
-                <dt>架空属性</dt>
-                <dd>{view.worldview.background.fantasyAttributes}</dd>
-              </>
-            ) : null}
-            {view.worldview.background.realWorldMapping ? (
-              <>
-                <dt>现实映射</dt>
-                <dd>{view.worldview.background.realWorldMapping}</dd>
-              </>
-            ) : null}
-            <dt>禁忌</dt>
-            <dd>{view.worldview.taboos.join("；")}</dd>
+            <dt>架空属性</dt>
+            <dd>{view.worldview.background.fantasyAttributes ?? <span className="dim">未设定</span>}</dd>
+            <dt>现实映射</dt>
+            <dd>{view.worldview.background.realWorldMapping ?? <span className="dim">未设定</span>}</dd>
           </dl>
+          <p className="part-name">禁忌</p>
+          <ol className="worldview-taboos">
+            {view.worldview.taboos.map((taboo, index) => (
+              <li key={index}>
+                <span className="taboo-index" aria-hidden>{index + 1}</span>
+                <p>{taboo}</p>
+              </li>
+            ))}
+          </ol>
+          {view.ignored?.length ? (
+            <>
+              <p className="part-name">未采纳的反馈</p>
+              {view.ignored.map((item) => (
+                <p key={item.index} className="worldview-ignored">
+                  第 {item.index} 句「{item.text}」——{item.reason}
+                </p>
+              ))}
+            </>
+          ) : null}
         </section>
       );
+    }
     case "novel-basics":
       return (
         <section className="viewcard">
@@ -316,5 +342,46 @@ export function ViewCard({ view }: { view: View }) {
           </dl>
         </section>
       );
+  }
+}
+
+const WORLDVIEW_FIELD_LABELS = {
+  geography: "地理位置",
+  fantasyAttributes: "架空属性",
+  realWorldMapping: "现实映射",
+  taboos: "禁忌",
+} as const;
+
+/** 改动行的旧值与新值；语义靠文字（已删除/新增/已清除）与箭头表达，不只靠颜色 */
+function worldviewChangeText(change: WorldviewChange) {
+  switch (change.op) {
+    case "set":
+      return (
+        <>
+          <span className="change-before">{change.before ?? "未设定"}</span>
+          <span className="change-arrow" aria-hidden>→</span>
+          <span className="change-after">{change.after}</span>
+        </>
+      );
+    case "clear":
+      return (
+        <>
+          <span className="change-before">{change.before ?? "未设定"}</span>
+          <span className="change-arrow" aria-hidden>→</span>
+          <span className="change-after">已清除</span>
+        </>
+      );
+    case "update":
+      return (
+        <>
+          「<span className="change-before">{change.before}</span>」
+          <span className="change-arrow" aria-hidden>→</span>
+          「<span className="change-after">{change.after}</span>」
+        </>
+      );
+    case "remove":
+      return <span className="change-before">已删除「{change.before}」</span>;
+    case "add":
+      return <span className="change-after">新增「{change.after}」</span>;
   }
 }

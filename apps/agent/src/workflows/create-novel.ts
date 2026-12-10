@@ -172,8 +172,9 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   // 5. 世界观（独立 ReAct 子实例）
   channel.stage("worldview");
   channel.notify("\n【2/4】世界观设定");
-  // 初始描述、多轮收集与入库都在 worldview 子实例内：描述作为 description 阶段产物提交，
-  // 恢复时复用已提交的描述（不重复重问），收集完成后由 persist 阶段与入库同事务收尾
+  // 初始描述、多轮收集、确认与入库都在 worldview 子实例内：描述作为 description 阶段产物提交，
+  // 恢复时复用已提交的描述（不重复重问）；submit_worldview 携带视图请作者确认，拒绝时经
+  // revise_worldview 按反馈逐字段修订；确认成功后由 persist 阶段与入库同事务收尾
   const worldview = await context.runStage("worldview", {}, () =>
     context.runChild(
       { callKey: "worldview", kind: "worldview" },
@@ -189,7 +190,6 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
         });
       },
     ));
-  channel.present({ kind: "worldview", worldview });
   channel.notify("🌍 世界观已入库");
 
   // 6. 角色设定（每位角色一个子实例，逐字段确认，至少一名主角）

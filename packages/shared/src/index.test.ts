@@ -22,6 +22,8 @@ import {
   styleReferenceEntrySchema,
   styleReferenceSchema,
   worldviewSchema,
+  worldviewViewSchema,
+  viewSchema,
 } from "./index";
 
 describe("worldviewSchema", () => {
@@ -651,5 +653,50 @@ describe("两确认视图的伏笔可选字段", () => {
     });
     expect(view.foreshadowBindings).toHaveLength(1);
     expect(chapterPlanViewSchema.parse(base).newForeshadows).toBeUndefined();
+  });
+});
+
+describe("worldviewViewSchema 的改动与未采纳可选字段", () => {
+  const baseView = {
+    kind: "worldview",
+    worldview: { background: { geography: "九州大陆" }, taboos: ["不可出现现代科技"] },
+  };
+
+  test("不带改动与未采纳字段的旧视图照旧通过", () => {
+    const view = worldviewViewSchema.parse(baseView);
+    expect(view.changes).toBeUndefined();
+    expect(view.ignored).toBeUndefined();
+    expect(viewSchema.parse(baseView).kind).toBe("worldview");
+  });
+
+  test("修订轮解析出处、旧值新值与未采纳原因", () => {
+    const view = worldviewViewSchema.parse({
+      ...baseView,
+      changes: [
+        { sources: [1], field: "geography", op: "set", before: "九州大陆", after: "东海群岛" },
+        { sources: [1, 2], field: "taboos", op: "add", after: "凡人不得知晓修炼者" },
+        { sources: [3], field: "taboos", op: "remove", before: "不可出现现代科技" },
+      ],
+      ignored: [{ index: 4, text: "辛苦了", reason: "客套话，无需修改" }],
+    });
+    expect(view.changes).toHaveLength(3);
+    expect(view.changes?.[1]?.sources).toEqual([1, 2]);
+    expect(view.changes?.[2]?.after).toBeUndefined();
+    expect(view.ignored?.[0]).toEqual({ index: 4, text: "辛苦了", reason: "客套话，无需修改" });
+  });
+
+  test("非法字段名、操作名与短句序号被拒绝", () => {
+    expect(() => worldviewViewSchema.parse({
+      ...baseView, changes: [{ field: "history", op: "set", after: "x" }],
+    })).toThrow();
+    expect(() => worldviewViewSchema.parse({
+      ...baseView, changes: [{ field: "geography", op: "rename", after: "x" }],
+    })).toThrow();
+    expect(() => worldviewViewSchema.parse({
+      ...baseView, changes: [{ sources: [0], field: "geography", op: "set", after: "x" }],
+    })).toThrow();
+    expect(() => worldviewViewSchema.parse({
+      ...baseView, ignored: [{ index: 1, text: "x", reason: "" }],
+    })).toThrow();
   });
 });

@@ -141,7 +141,8 @@ apps/agent/src/
     ├── *.test.ts                        # 顶层编排、缓存与公共入库逻辑的测试
     └── agents/
         ├── worldview-agent/
-        │   └── index.ts                 # 世界观多轮收集，submit_worldview 终态提交
+        │   ├── index.ts                 # 世界观多轮收集、确认门与按反馈修订（submit_worldview / revise_worldview）
+        │   └── revision.ts              # 纯函数：反馈短句、批量修改、消息重建与确认视图
         ├── character-agent/
         │   ├── index.ts                 # 角色逐字段收集/确认与最终组装
         │   └── index.test.ts
@@ -201,9 +202,7 @@ apps/agent/src/
 
 - `runReactAgent` 封装 `generateText({ tools, stopWhen })`
 - 调用方定义携带 zod schema 的「终态工具」（submit_worldview / save_outline），execute 闭包记录结果
-- 两种停止策略，按终态工具是否可能「被用户否决」选择：
-  - 提交不会被否决的 Agent（worldview）：`stopWhen: [hasToolCall(终态工具), stepCountIs(maxSteps)]`
-  - 终态工具内含用户最终确认、可能被拒需继续修订的 Agent（character / outline）：不设 stopTool，靠 `isDone` 判定 + maxSteps 兜底（hasToolCall 在工具被调用时无条件停止，无法表达「提交被拒需继续」）
+- 停止策略：终态工具都内含用户最终确认、可能被拒需继续修订，一律不设 stopTool，靠 `isDone` 判定 + maxSteps 兜底（hasToolCall 在工具被调用时无条件停止，无法表达「提交被拒需继续」）
 - 续跑机制：传入 `isDone` 后，循环自然结束但终态未达成时（弱模型偶发「宣告调用工具却只输出文本」），自动注入提醒消息并携带完整对话历史续跑（默认 1 次）
 - 优点：结果天然过 schema 校验；无需解析 toolResults 结构
 

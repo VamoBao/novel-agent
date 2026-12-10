@@ -159,7 +159,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - 全部小说的统一管理在独立整页 `library/LibraryPage.tsx`：顶栏右上「书库」入口（含返回按钮、计数、刷新、列表），行点击即选中，**选中行下方展开同一组操作**，空 / 加载 / 错误态页面内呈现，Esc 或返回回浏览页；它与浏览页共用 App 的 `selectedId`，所以书库页选中后返回即为该本小说。
 - 界面状态持久化在 `electron/ui-state.ts`：`userData/ui-state.json`（明文 JSON，与 settings.json 分离——界面痕迹不是配置），单字段 `lastNovelId`，`normalizeUiState` / `readUiStateFile` / `writeUiStateFile` 纯函数 + `ui-state:get` / `ui-state:set-last-novel` IPC。启动时先读书库列表与该记录，**命中列表才自动选中**，记录指向已删除小说则清空记录且不选中；每次切换写回（含删除当前小说导致清空），诊断钩子 `NOVEL_CLIENT_SELECT` 优先；读写异常一律按「无记录」静默回落，不阻塞浏览。
 - `StructureTreePanel` 通过 `StructureGroup` 统一地点、角色、伏笔、大纲、文风分组；世界观为独立入口。分组、大纲节点及伏笔幕的折叠集合分别维护，选中和展开状态用 `aria-current` / `aria-expanded` 表达，原查询/生成/新增回调保持。
-- `components/library/ReadOnlyProfiles.tsx` 承载浏览专用的角色与世界观分区。`PreviewPane` 用角色身份/内核/经历/创作方向及世界背景/禁忌替代长字段连排，全部已设字段保留；迁移面板与伏笔/文风编辑、地点、大纲/章节、正文生成订阅与确认弹框保持。共享 `ViewCard` 的创作确认视图不变。
+- `components/library/ReadOnlyProfiles.tsx` 承载浏览专用的角色与世界观分区。`PreviewPane` 用角色身份/内核/经历/创作方向及世界背景/禁忌替代长字段连排，全部已设字段保留；迁移面板与伏笔/文风编辑、地点、大纲/章节、正文生成订阅与确认弹框保持。共享 `ViewCard` 的世界观确认视图按首轮与修订轮分别展示编号禁忌、未设定项、本轮改动（响应的反馈短句序号与新旧值）与未采纳项；大纲、章节等既有确认视图不变。
 - 专属样式显式保留局部按钮的键盘焦点环，属性区域随字段数量换行填满剩余宽度；规范与来源链接见根 `DESIGN.md`。
 
 ## 设置页 Token 用量（2026-11-30）

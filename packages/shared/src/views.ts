@@ -14,8 +14,9 @@ import { worldviewSchema } from "./worldview";
 /**
  * 结构化展示/确认视图：agent 侧组装、UI 侧渲染共用同一份 schema，
  * 杜绝两侧结构漂移。
- * - field-summary / character-card / outline(confirm) / chapter-plan：确认门视图，与提问原子绑定
- * - worldview / conflict / outline(full)：阶段性成果的独立展示
+ * - field-summary / character-card / outline(confirm) / chapter-plan / worldview：
+ *   确认门视图，与提问原子绑定
+ * - conflict / outline(full)：阶段性成果的独立展示
  */
 export const fieldSummaryViewSchema = z.object({
   kind: z.literal("field-summary"),
@@ -41,9 +42,32 @@ export const outlineViewSchema = z.object({
   newLocations: z.array(newLocationSchema).optional(),
 });
 
+/** 世界观修订的一处改动：响应哪几句反馈、改了哪个字段、旧值与新值（禁忌的更新/删除以原文区分条目） */
+export const worldviewChangeSchema = z.object({
+  /** 响应的反馈短句序号（从 1 起）；首轮提交不带 */
+  sources: z.array(z.number().int().positive()).optional(),
+  field: z.enum(["geography", "fantasyAttributes", "realWorldMapping", "taboos"]),
+  op: z.enum(["set", "clear", "update", "remove", "add"]),
+  /** 改动前的值；新增时缺省 */
+  before: z.string().optional(),
+  /** 改动后的值；删除与清除时缺省 */
+  after: z.string().optional(),
+});
+
+/** 被标为无需修改的反馈短句及原因 */
+export const worldviewIgnoredFeedbackSchema = z.object({
+  index: z.number().int().positive(),
+  text: z.string().min(1),
+  reason: z.string().min(1),
+});
+
 export const worldviewViewSchema = z.object({
   kind: z.literal("worldview"),
   worldview: worldviewSchema,
+  /** 修订轮：自上一张确认卡以来的改动；首次提交与旧消息不带 */
+  changes: z.array(worldviewChangeSchema).optional(),
+  /** 修订轮：标为无需修改的反馈短句；首次提交与旧消息不带 */
+  ignored: z.array(worldviewIgnoredFeedbackSchema).optional(),
 });
 
 /** 章节规划确认门：自包含（幕信息 + 规划全文），UI 渲染不依赖外部上下文 */
@@ -92,6 +116,8 @@ export type FieldSummaryView = z.infer<typeof fieldSummaryViewSchema>;
 export type CharacterCardView = z.infer<typeof characterCardViewSchema>;
 export type OutlineView = z.infer<typeof outlineViewSchema>;
 export type WorldviewView = z.infer<typeof worldviewViewSchema>;
+export type WorldviewChange = z.infer<typeof worldviewChangeSchema>;
+export type WorldviewIgnoredFeedback = z.infer<typeof worldviewIgnoredFeedbackSchema>;
 export type ChapterPlanView = z.infer<typeof chapterPlanViewSchema>;
 export type ConflictView = z.infer<typeof conflictViewSchema>;
 export type View = z.infer<typeof viewSchema>;

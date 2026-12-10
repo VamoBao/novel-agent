@@ -12,6 +12,8 @@
 
 ## 已完成
 
+- 2026-12-10 [feat] 世界观确认门与按反馈修订（复杂需求，[设计规格](docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md) / [实现计划](docs/superpowers/plans/2026-12-10-worldview-confirm-gate.md)，决策见 DECISIONS）。世界观入库前必经作者确认：`submit_worldview` 首次携带整稿、可选字段必须显式给出，确认即写带格式标记的接纳凭据，写库仍在 `persist` 阶段与阶段推进同事务；拒绝时按标点切分反馈短句，模型经 `revise_worldview` 按字段批量修订（整批成功或整批拒绝，禁忌按序号加原文定位），提交前核对每个短句被处理或标为无需修改，确认卡逐处列出响应的短句、字段与新旧值及未采纳项；入库后不再重复展示。草稿由工具结果携带的快照重建（取版本号最大者），确认进行中的并行修改与重复提交被拒，步数用尽时由代码兜底出确认卡。任务 1~7 完成；全量 1007 项（90 文件）、四工程 typecheck、lint 通过；Electron 浅暗与宽窄目视检查未在本机执行，真实模型人工验收待进行。遗留：`runReactAgent` 未设 `toolCallConcurrency`，角色 Agent 的写字段与终态工具存在同类并发窗口（已登记后续建议）。
+
 - 2026-12-09 [docs] 架构文档分层：根 ARCHITECTURE.md 改为架构文档索引（模块文档目录、系统边界、依赖方向、跨模块不变式、维护约定），新增 apps/agent、apps/client、packages/shared 三份模块架构，workflows 模块文档补回链；AGENTS.md 的目录、恢复与伏笔细节改为只指引根索引，feature-check-guide 与 README 的架构入口同步改指索引。同步删除 workflows/PROGRESS.md 的更早模块待办与重复登记，修正「角色润色未接入运行持久化」「未来写作工作流」等失真表述。
 
 - 2026-12-09 [fix] 正文校审过程卡布局：五阶段改为单行步骤条（连接线 + 当前/完成/跳过状态图标与文字），问题从三列审校卡移入步骤条下方的独立「问题清单」区，按状态徽标列出并可展开证据、修改方向、验收条件与修复历史；窄容器与浅暗主题验证通过，typecheck / lint 通过；本机全量测试存在既有 Windows 临时目录 EBUSY 失败（见 [workflows 已知 Bug](apps/agent/src/workflows/PROGRESS.md#已知-bug)）。
@@ -20,11 +22,9 @@
 
 - 2026-12-08 [fix] 正文校审不再因模型返回其他阶段的问题类别而整章中断。两次初审的 schema 与规则按阶段收窄（基础：文本、设定；逻辑：事实、逻辑矛盾、伏笔错误、伏笔未兑现），越界类别收录并通知作者，结构化输出校验失败时按可解析条目继续，证据无法核验的单条跳过——修复「逻辑校验报文本错误即抛错、需从当前阶段重跑」的问题。两项新增回归（越界收录、结构失败抢救、证据跳过）与既有去重、邻章预算用例全绿；`bun run typecheck`、`bun run lint` 通过，本机全量测试存在既有 Windows 环境失败（临时目录 EBUSY），相对基线无新增。决策与取舍见 [DECISIONS](DECISIONS.md#2026-12-08-两阶段审校保留按阶段收窄问题类别并软兜底)，模块记录见 [workflows 进度](apps/agent/src/workflows/PROGRESS.md#已完成)。
 
-- 2026-12-08 [fix] 补齐正文五阶段校审复审发现的缺口。工作稿缺失时从完整版本恢复段落与问题状态，放弃任务后解锁章卡，暂存提交继承基版最新状态。校审队列保留两阶段验收条件，按实际补丁与原文归属触发复验，恢复时也遵守执行次数和邻章预算。客户端防止旧详情覆盖最终稿，兼容编辑器按新版本续存，过程卡合并同任务的实时和持久化结果，定位高亮与显示正文一致。当时 926 项（85 文件）、四个工程的类型检查、lint 和 Electron 构建通过；本机全量测试此后仍受既有 Windows 临时目录 EBUSY 影响（见 [workflows 已知 Bug](apps/agent/src/workflows/PROGRESS.md#已知-bug)）。中断与并发通过临时 SQLite、模拟模型和组件回放验证。[模块修复记录](apps/agent/src/workflows/PROGRESS.md#已完成)
-
-- 2026-12-07 [feat] 正文先保存初稿，再进行基础校验、逻辑校验、逐项修复、独立验收和可选文风评分。SQLite v30 保存章节修订、问题归属和尝试记录。章卡可查看历版及切回整版，作者暂存与提交分开，保存修订同时更新问题状态。隔离 Electron 验证提交、放弃及两种主题与窗口宽度。[实现计划与验证](docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
-
 ## 历史归档
+
+- 2026-12-07～2026-12-08 [归档摘要] 正文五阶段校审与修订版本落地（初稿先落盘、两次初审、逐项修复与独立验收、整版结算、人工暂存与提交），以及复审缺口的补齐（缺失工作稿恢复、放弃任务解锁、两阶段验收条件、邻章预算与客户端合并）。完整记录见 Git 历史、DECISIONS 与[实现计划](docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)。
 
 - 2026-12-07 [归档摘要] 设置页模型配置「测试连接」：共享失败分类契约、agent 探测（20s 超时）、CLI/IPC 接线与三组按钮状态；typecheck 4 工程 / lint / 全量 873 通过，真实 Electron 隔离验证三组测通、错 Key / 错地址与未配齐回落，浅暗 ×1100/640 截图。完整任务清单与验收见 Git 历史。
 
@@ -75,7 +75,6 @@
 - 2026-10-18 [归档摘要] 独立设置页：模型设置、写作偏好、外观三分类及原保存语义、交互测试和双主题截图验证已完成；原 AC 为 typecheck / lint / 全量 672 项通过。完整记录见 Git 历史。
 
 - 2026-10-17～2026-10-18 [归档摘要] 客户端 Lucide 图标替换与数据布局改造：全客户端统一线性图标及基线样式；大纲只入库、正文路径绝对化，打包态标准数据目录与可配置产物目录接线完成。分别经 typecheck / lint / 全量 671 项验证，图标双主题截图通过；真实安装包验证待独立打包需求。详见 Git 历史与 ARCHITECTURE / DECISIONS。
-
 
 - 2026-10-16 [feat] 模型 provider 显式选择与 DeepSeek JSON 输出修复已归档：shared `model-provider.ts` 三选枚举与生效 provider 解析、`providers/model-factory.ts` 按 provider 调用官方 SDK（OpenAI Chat Completions / DeepSeek 官方包自动注入 JSON 指令 / Claude Messages 协议）、设置页两族模型接口类型下拉框与「未触碰写回原值」保存语义、`effectiveProviders` 回显生效值；AC：全量 661 项通过 + 三家服务端约束模拟与真实 socket 冒烟，规格见 docs/superpowers 同日文档，完整验收与决策见 Git 历史及 DECISIONS。
 - 2026-10-16 [feat] 伏笔多幕回收自动规划已归档：大纲伏笔必填 recoverActNames（同幕或后续多幕）、章节 Agent 注入完整当前大纲并确认前校验真实唯一引用、新伏笔必填 recoveryPlan（未规划后幕先定幕后定章）、SQLite 22→23 多幕 JSON 与编辑计数保数据迁移、恢复区分人工编辑与自动追加、原空章计划遇后幕先规划经受限细化再确认；AC：全量 627 项通过，规格/计划见 docs/superpowers 同日 foreshadow-recovery-plan 文档，完整验收与决策见 Git 历史及 DECISIONS。

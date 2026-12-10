@@ -184,8 +184,13 @@ test.each([false, true])("世界观同轮追问遇 EOF 时丢弃并行提交，�
       requests += 1;
       const model = JSON.parse(String(init.body)).model;
       const calls = [makeCall('submit_worldview', {
-        background: { geography: requests === 1 ? '未确认草稿' : '恢复后提交' },
-        taboos: ['不可穿越'],
+        worldview: {
+          background: {
+            geography: requests === 1 ? '未确认草稿' : '恢复后提交',
+            fantasyAttributes: null, realWorldMapping: null,
+          },
+          taboos: ['不可穿越'],
+        },
       })];
       if (requests === 1) calls.push(makeCall('ask_user', { question: '地理细节是什么？' }));
       return Response.json({
@@ -202,7 +207,7 @@ test.each([false, true])("世界观同轮追问遇 EOF 时丢弃并行提交，�
             child.runStage('collect', {}, () => collectWorldview('初始设定', channel)))));
     };
     let firstError = '';
-    await run([null]).catch(error => { firstError = error.name; });
+    await run([null, null]).catch(error => { firstError = error.name; });
     const root = store.listPendingRoots(novelId)[0];
     if (${legacy}) {
       const worldview = store.findChild(root.id, 'worldview', 'worldview');
@@ -218,12 +223,59 @@ test.each([false, true])("世界观同轮追问遇 EOF 时丢弃并行提交，�
       });
       store.releaseRoot(root.id, lease.token);
     }
-    const resumed = await run([], root.id);
+    const resumed = await run([true], root.id);
     return { firstError, requests, geography: resumed.result.background.geography };
   `);
   expect(out.firstError).toBe("UserAbortedError");
   expect(out.requests).toBe(2);
   expect(out.geography).toBe("恢复后提交");
+});
+
+test("同一步并行的修改与提交：修改被拒、草稿保持提交内容", async () => {
+  const out = await probe(`
+    const { collectWorldview } = await import('./src/workflows/agents/worldview-agent');
+    const { FakeChannel } = await import('./src/ui/fake-channel');
+    const makeCall = (name, input) => ({
+      id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(input) },
+    });
+    let requests = 0;
+    globalThis.fetch = async (_url, init) => {
+      requests += 1;
+      const model = JSON.parse(String(init.body)).model;
+      const toolCalls = requests === 1 ? [
+        makeCall('submit_worldview', {
+          worldview: {
+            background: { geography: '九州大陆', fantasyAttributes: null, realWorldMapping: null },
+            taboos: ['不可穿越'],
+          },
+        }),
+        makeCall('revise_worldview', {
+          edits: [{ sources: [1], field: 'geography', op: 'set', value: '不该生效' }],
+        }),
+      ] : [];
+      return Response.json({
+        id: 'chat-1', object: 'chat.completion', created: 1, model,
+        choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: toolCalls } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      });
+    };
+    const fake = new FakeChannel([true]);
+    let runId = '';
+    const result = await runWorkflow({ store, novelId, kind: 'create', channel, onRun: (run) => { runId = run.id; } }, (context) =>
+      context.runStage('worldview', {}, () =>
+        context.runChild({ callKey: 'worldview', kind: 'worldview' }, (child) =>
+          child.runStage('collect', {}, () => collectWorldview('初始设定', fake)))));
+    const worldview = store.findChild(runId, 'worldview', 'worldview');
+    const loop = store.findChild(worldview.id, 'collect', 'react-loop');
+    return {
+      geography: result.result.background.geography,
+      requests,
+      reviseRejected: /确认进行中|尚无世界观草稿/.test(JSON.stringify(loop.messages)),
+    };
+  `);
+  expect(out.requests).toBe(1);
+  expect(out.geography).toBe("九州大陆");
+  expect(out.reviseRejected).toBe(true);
 });
 
 test("无运行上下文时续跑仍带上上一轮回复与工具结果", async () => {
