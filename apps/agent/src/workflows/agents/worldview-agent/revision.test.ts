@@ -358,10 +358,35 @@ describe("buildWorldviewView", () => {
     expect(view.ignored).toEqual([{ index: 2, text: "乙", reason: "无需修改" }]);
   });
 
-  test("首轮视图不带这两个字段", () => {
+  test("首轮视图不带这些字段", () => {
     const view = buildWorldviewView({ ...state(), pendingChanges: [], ignored: new Map() });
     expect(view.changes).toBeUndefined();
+    expect(view.unaddressed).toBeUndefined();
     expect(view.ignored).toBeUndefined();
+  });
+
+  test("兜底视图带仍未处理的反馈", () => {
+    const view = buildWorldviewView({
+      ...state(),
+      feedback: {
+        text: "改地理。再加一条禁忌",
+        clauses: [
+          { index: 1, text: "改地理" },
+          { index: 2, text: "再加一条禁忌" },
+        ],
+      },
+      cited: new Set([1]),
+      ignored: new Map(),
+    });
+    expect(view.unaddressed).toEqual([{ index: 2, text: "再加一条禁忌" }]);
+  });
+
+  test("反馈全部处理完时视图不带仍未处理", () => {
+    const view = buildWorldviewView({
+      ...state(),
+      feedback: { text: "甲。乙", clauses: [{ index: 1, text: "甲" }, { index: 2, text: "乙" }] },
+    });
+    expect(view.unaddressed).toBeUndefined();
   });
 });
 

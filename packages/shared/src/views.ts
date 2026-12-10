@@ -61,11 +61,19 @@ export const worldviewIgnoredFeedbackSchema = z.object({
   reason: z.string().min(1),
 });
 
+/** 兜底确认卡上「仍未处理」的反馈短句（模型没改完就耗尽步数时出现） */
+export const worldviewUnaddressedFeedbackSchema = z.object({
+  index: z.number().int().positive(),
+  text: z.string().min(1),
+});
+
 export const worldviewViewSchema = z.object({
   kind: z.literal("worldview"),
   worldview: worldviewSchema,
   /** 修订轮：自上一张确认卡以来的改动；首次提交与旧消息不带 */
   changes: z.array(worldviewChangeSchema).optional(),
+  /** 兜底确认卡：已提交反馈里既未处理、也未标为无需修改的短句；普通确认卡不带 */
+  unaddressed: z.array(worldviewUnaddressedFeedbackSchema).optional(),
   /** 修订轮：标为无需修改的反馈短句；首次提交与旧消息不带 */
   ignored: z.array(worldviewIgnoredFeedbackSchema).optional(),
 });
@@ -118,6 +126,7 @@ export type OutlineView = z.infer<typeof outlineViewSchema>;
 export type WorldviewView = z.infer<typeof worldviewViewSchema>;
 export type WorldviewChange = z.infer<typeof worldviewChangeSchema>;
 export type WorldviewIgnoredFeedback = z.infer<typeof worldviewIgnoredFeedbackSchema>;
+export type WorldviewUnaddressedFeedback = z.infer<typeof worldviewUnaddressedFeedbackSchema>;
 export type ChapterPlanView = z.infer<typeof chapterPlanViewSchema>;
 export type ConflictView = z.infer<typeof conflictViewSchema>;
 export type View = z.infer<typeof viewSchema>;

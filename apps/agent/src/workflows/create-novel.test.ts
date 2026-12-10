@@ -996,6 +996,36 @@ describe("世界观确认门与按反馈修订（工具契约）", () => {
     expect(new WorldviewStore(db).getWorldview(id)?.worldview.background.geography).toBe("九州大陆");
   });
 
+  test("步数用尽且反馈未处理：兜底确认卡列出仍未处理的反馈", async () => {
+    const db = openDatabase(":memory:");
+    testDatabases.push(db);
+    const id = "wv-gate-fallback-unaddressed";
+    toolResults = [];
+    objectScript = [{ options: [{ label: "青年", description: "成长" }] }];
+    // 提交被拒后模型没有机会修改就耗尽步数：两条反馈都还没被处理
+    textScript = [
+      [[{ tool: "submit_worldview", args: { worldview: submission } }]],
+      [],
+    ];
+    const channel = new FakeChannel([
+      ...baseAnswers,
+      false, "改地理。再加一条禁忌",
+      true,
+      null,
+    ]);
+    await expect(createNovel({ id, channel, ...makeOptions(db) }))
+      .rejects.toBeInstanceOf((await import("../ui/aborted")).UserAbortedError);
+
+    const fallbackPrompt = channel.calls
+      .filter((call) => call.method === "askConfirm")
+      .at(-1)?.prompt;
+    expect(fallbackPrompt).toContain("2 条反馈未处理");
+    const lastView = channel.views.filter((view) => view.kind === "worldview").at(-1);
+    expect(lastView?.unaddressed?.map((item) => item.text)).toEqual(["改地理", "再加一条禁忌"]);
+    // 确认后仍然入库（兜底路径行为不变）
+    expect(new WorldviewStore(db).getWorldview(id)?.worldview.background.geography).toBe("九州大陆");
+  });
+
   test("步数用尽且兜底确认被拒：可读错误、库内零写入", async () => {
     const db = openDatabase(":memory:");
     testDatabases.push(db);

@@ -272,6 +272,34 @@ describe("renderView", () => {
     expect(text).toContain("反馈第 4 句 → 禁忌：新增「凡人不得知晓修炼者」");
     expect(text).toContain("未采纳的反馈");
     expect(text).toContain("第 5 句「辛苦了」——客套话，无需修改");
+    // spec §7：修订轮的本轮改动放在字段之前
+    expect(text.indexOf("本轮改动")).toBeLessThan(text.indexOf("地理位置"));
+  });
+
+  test("worldview：只标忽略、没有改动的修订轮仍用修订标题", () => {
+    const text = renderView({
+      kind: "worldview",
+      worldview: { background: { geography: "九州大陆" }, taboos: ["不可出现现代科技"] },
+      ignored: [{ index: 1, text: "辛苦了", reason: "客套话，无需修改" }],
+    });
+    expect(text).toContain("已核对你的反馈");
+    expect(text).not.toContain("世界观设定");
+    expect(text).toContain("未采纳的反馈");
+  });
+
+  test("worldview：兜底确认卡展示仍未处理的反馈", () => {
+    const text = renderView({
+      kind: "worldview",
+      worldview: { background: { geography: "九州大陆" }, taboos: ["不可出现现代科技"] },
+      unaddressed: [
+        { index: 1, text: "把背景改到东海群岛" },
+        { index: 2, text: "再加一条禁忌" },
+      ],
+    });
+    expect(text).toContain("仍未处理的反馈");
+    expect(text).toContain("第 1 句「把背景改到东海群岛」");
+    expect(text).toContain("第 2 句「再加一条禁忌」");
+    expect(text).not.toContain("未采纳的反馈");
   });
 
   test("conflict：三要素齐全", () => {

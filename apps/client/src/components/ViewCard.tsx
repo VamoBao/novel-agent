@@ -18,14 +18,21 @@ import type { View, WorldviewChange } from "@novel/shared";
 export function ViewCard({ view }: { view: View }) {
   switch (view.kind) {
     case "worldview": {
-      const revised = (view.changes?.length ?? 0) > 0;
+      const hasChanges = (view.changes?.length ?? 0) > 0;
+      const hasIgnored = (view.ignored?.length ?? 0) > 0;
+      // 只标忽略、没有改动的修订轮同样是修订轮：标题必须区别于首轮
+      const revised = hasChanges || hasIgnored;
       return (
         <section className="viewcard">
           <h3>
             {revised ? <Sparkles className="ic" aria-hidden /> : <Globe className="ic" aria-hidden />}
-            {revised ? "世界观 · 已按你的反馈修改" : "世界观设定"}
+            {hasChanges
+              ? "世界观 · 已按你的反馈修改"
+              : hasIgnored
+                ? "世界观 · 已核对你的反馈"
+                : "世界观设定"}
           </h3>
-          {revised ? (
+          {hasChanges ? (
             <div className="worldview-changes">
               <p className="part-name">本轮改动</p>
               {view.changes?.map((change, index) => (
@@ -56,6 +63,16 @@ export function ViewCard({ view }: { view: View }) {
               </li>
             ))}
           </ol>
+          {view.unaddressed?.length ? (
+            <div className="worldview-unaddressed-feedback">
+              <p className="part-name">仍未处理的反馈</p>
+              {view.unaddressed.map((item) => (
+                <p key={item.index} className="worldview-unaddressed">
+                  第 {item.index} 句「{item.text}」
+                </p>
+              ))}
+            </div>
+          ) : null}
           {view.ignored?.length ? (
             <>
               <p className="part-name">未采纳的反馈</p>

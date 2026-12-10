@@ -803,6 +803,25 @@ button.danger {
   font-size: var(--font-sm);
 }
 
+/* 兜底确认卡：模型没改完就耗尽步数时，未处理的反馈需要醒目可见 */
+.viewcard .worldview-unaddressed-feedback {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg-warning-subtle);
+  border: 1px solid var(--border-warning);
+  border-radius: var(--radius-sm);
+}
+
+.viewcard .worldview-unaddressed-feedback .part-name {
+  margin-top: 0;
+}
+
+.viewcard .worldview-unaddressed {
+  margin: 4px 0 0;
+  color: var(--fg-default);
+  font-size: var(--font-sm);
+}
+
 /* ===== 详情卡分区展示（伏笔 / 地点预览）：核心块 + 属性表 + 回收计划 ===== */
 
 /* 核心两块：表面行为 / 隐藏真相并排小面板（窄窗口自动换行堆叠） */

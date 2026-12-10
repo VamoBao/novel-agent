@@ -455,10 +455,13 @@ export function rebuildLoopState(messages: readonly ModelMessage[]): WorldviewLo
 
 /** 确认门视图：首轮不带改动；修订轮带本轮改动与未采纳项 */
 export function buildWorldviewView(state: WorldviewLoopState): WorldviewView {
+  const unaddressed =
+    state.feedback === undefined ? [] : unaddressedClauses(state.feedback, state.cited, state.ignored);
   return {
     kind: "worldview",
     worldview: state.draft!,
     ...(state.pendingChanges.length === 0 ? {} : { changes: [...state.pendingChanges] }),
+    ...(unaddressed.length === 0 ? {} : { unaddressed }),
     ...(state.ignored.size === 0
       ? {}
       : { ignored: [...state.ignored.values()].sort((a, b) => a.index - b.index) }),

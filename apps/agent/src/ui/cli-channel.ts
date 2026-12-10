@@ -237,17 +237,18 @@ const WORLDVIEW_FIELD_LABELS = {
 /** 世界观确认视图：编号禁忌、未设定项、修订轮的本轮改动与未采纳项 */
 function formatWorldview(view: WorldviewView): string {
   const wv = view.worldview;
-  const lines = [
-    view.changes?.length ? "📝 世界观 · 已按你的反馈修改：" : "📝 世界观设定：",
-    `  地理位置：${wv.background.geography}`,
-    `  架空属性：${wv.background.fantasyAttributes ?? "未设定"}`,
-    `  现实映射：${wv.background.realWorldMapping ?? "未设定"}`,
-    "  禁忌：",
-    ...wv.taboos.map((taboo, index) => `    ${index + 1}. ${taboo}`),
-  ];
-  if (view.changes?.length) {
+  const hasChanges = (view.changes?.length ?? 0) > 0;
+  const hasIgnored = (view.ignored?.length ?? 0) > 0;
+  // 只标忽略、没有改动的修订轮同样是修订轮：标题必须区别于首轮
+  const title = hasChanges
+    ? "📝 世界观 · 已按你的反馈修改："
+    : hasIgnored
+      ? "📝 世界观 · 已核对你的反馈："
+      : "📝 世界观设定：";
+  const lines = [title];
+  if (hasChanges) {
     lines.push("  本轮改动：");
-    for (const change of view.changes) {
+    for (const change of view.changes ?? []) {
       const source = change.sources?.length ? `反馈第 ${change.sources.join("、")} 句 → ` : "";
       const label = WORLDVIEW_FIELD_LABELS[change.field];
       switch (change.op) {
@@ -267,6 +268,19 @@ function formatWorldview(view: WorldviewView): string {
           lines.push(`    · ${source}${label}：新增「${change.after}」`);
           break;
       }
+    }
+  }
+  lines.push(
+    `  地理位置：${wv.background.geography}`,
+    `  架空属性：${wv.background.fantasyAttributes ?? "未设定"}`,
+    `  现实映射：${wv.background.realWorldMapping ?? "未设定"}`,
+    "  禁忌：",
+    ...wv.taboos.map((taboo, index) => `    ${index + 1}. ${taboo}`),
+  );
+  if (view.unaddressed?.length) {
+    lines.push("  仍未处理的反馈：");
+    for (const item of view.unaddressed) {
+      lines.push(`    · 第 ${item.index} 句「${item.text}」`);
     }
   }
   if (view.ignored?.length) {

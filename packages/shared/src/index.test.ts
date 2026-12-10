@@ -685,6 +685,14 @@ describe("worldviewViewSchema 的改动与未采纳可选字段", () => {
     expect(view.ignored?.[0]).toEqual({ index: 4, text: "辛苦了", reason: "客套话，无需修改" });
   });
 
+  test("兜底确认卡解析仍未处理的反馈", () => {
+    const view = worldviewViewSchema.parse({
+      ...baseView,
+      unaddressed: [{ index: 2, text: "再加一条禁忌" }],
+    });
+    expect(view.unaddressed).toEqual([{ index: 2, text: "再加一条禁忌" }]);
+  });
+
   test("非法字段名、操作名与短句序号被拒绝", () => {
     expect(() => worldviewViewSchema.parse({
       ...baseView, changes: [{ field: "history", op: "set", after: "x" }],
@@ -697,6 +705,9 @@ describe("worldviewViewSchema 的改动与未采纳可选字段", () => {
     })).toThrow();
     expect(() => worldviewViewSchema.parse({
       ...baseView, ignored: [{ index: 1, text: "x", reason: "" }],
+    })).toThrow();
+    expect(() => worldviewViewSchema.parse({
+      ...baseView, unaddressed: [{ index: 0, text: "x" }],
     })).toThrow();
   });
 });

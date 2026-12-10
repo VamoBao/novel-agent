@@ -66,6 +66,22 @@ test("确认卡展示编号禁忌、本轮改动与未采纳项，确认与调�
     result.feedbackAnswer=sent.at(-1)?.answer;
     result.feedbackCards=sent.filter((item)=>item.id===3).length;
 
+    // 第三轮：只标忽略、无改动的修订轮 —— 仍应使用修订标题
+    const ignoredOnlyView={kind:'worldview',worldview:{background:{geography:'九州大陆'},taboos:['不可出现现代科技']},
+      ignored:[{index:1,text:'辛苦了',reason:'客套话，无需修改'}]};
+    await act(async()=>message({type:'request',id:4,ask:{type:'confirm',prompt:'以上世界观是否确认？',default:true,view:ignoredOnlyView}}));
+    result.ignoredOnlyTitle=box.querySelector(".creation-input-card .viewcard h3")?.textContent??"";
+    result.ignoredOnlyTitleKeepsIgnored=box.textContent.includes('未采纳的反馈');
+    const ignoredConfirm=[...box.querySelectorAll('.creation-input-card button')].find((b)=>b.textContent.includes('确认并继续'));
+    if(ignoredConfirm) await act(async()=>ignoredConfirm.click());
+
+    // 兜底确认卡：未处理的反馈应可见
+    const fallbackView={kind:'worldview',worldview:{background:{geography:'九州大陆'},taboos:['不可出现现代科技']},
+      unaddressed:[{index:1,text:'把背景改到东海群岛'},{index:2,text:'再加一条禁忌'}]};
+    await act(async()=>message({type:'request',id:5,ask:{type:'confirm',prompt:'以上世界观是否确认？（仍有 2 条反馈未处理）',default:true,view:fallbackView}}));
+    result.showsUnaddressed=box.textContent.includes('仍未处理的反馈')&&box.textContent.includes('把背景改到东海群岛');
+
+
     await act(async()=>root.unmount());await dom.happyDOM.close();
     process.stdout.write(JSON.stringify(result));
   `;
@@ -91,4 +107,7 @@ test("确认卡展示编号禁忌、本轮改动与未采纳项，确认与调�
   expect(result.adjustAnswer).toBe(false);
   expect(result.feedbackAnswer).toBe("第一处修改\n第二处修改");
   expect(result.feedbackCards).toBe(1);
+  expect(result.ignoredOnlyTitle).toContain("已核对你的反馈");
+  expect(result.ignoredOnlyTitleKeepsIgnored).toBe(true);
+  expect(result.showsUnaddressed).toBe(true);
 });

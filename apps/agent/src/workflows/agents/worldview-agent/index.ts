@@ -41,7 +41,7 @@ const SYSTEM_PROMPT = `你是一名专业的小说世界观架构师。你的任
    - 把反馈按修改点拆开，一个修改点一条修改，调用 revise_worldview；每条修改的 sources 写它响应的短句序号，一个短句可以对应多条修改；
    - 只改反馈涉及的字段，其余字段不得重写；
    - 不采纳的短句写进 ignored 并给出原因；
-   - 禁忌按快照里的序号定位，expected 照抄该条当前原文；新增禁忌不得与现有条目重复；
+   - 禁忌按快照里的序号定位，expected 照抄该条当前原文；同一批修改按顺序生效，同一条禁忌先修改后删除时 expected 用修改后的文本，序号仍按批开始时的编号；新增禁忌不得与现有条目重复；
    - 反馈含义不清时先用 ask_user 问清再改；
    - 修改完成后不带参数调用 submit_worldview，请用户再次确认。
 
@@ -83,7 +83,7 @@ export async function collectWorldview(
 
   const submitWorldview = tool({
     description:
-      "整理完成后调用一次，参数携带完整世界观（两个可选字段不适用时填 null，不要省略）。工具会把草稿展示给用户确认；用户要求修改时返回反馈短句、草稿快照与序号。修改后请不带参数调用本工具，请用户再次确认当前草稿。",
+      "整理完成后调用一次，参数携带完整世界观（两个可选字段不适用时填 null，不要省略）。工具会把草稿展示给用户确认；用户要求修改时返回反馈短句、草稿快照与序号。修改后请不带参数调用本工具，请用户再次确认当前草稿。同批操作按顺序生效：同序号先改后删时 expected 用改后的文本，序号仍按批开始时的编号。",
     inputSchema: z.object({
       worldview: worldviewSubmissionSchema
         .optional()
@@ -214,12 +214,17 @@ export async function collectWorldview(
       "若尚无草稿，请携带完整世界观调用 submit_worldview；若作者刚给出修改反馈，请先用 revise_worldview 逐条修改，再不带参数调用 submit_worldview 请作者确认，不要只输出文本。",
   }, (loop) => { session = loop; });
 
-  // 步数用尽但草稿有效：由代码直接出确认卡，不再花模型调用
+  // 步数用尽但草稿有效：由代码直接出确认卡，不再花模型调用。
+  // 模型可能没改完：确认卡列出仍未处理的反馈，确认文案带数量，避免静默丢弃。
   if (acceptedWorldview === undefined && state.draft !== undefined) {
-    const confirmed = await channel.askConfirm("以上世界观是否确认？", {
-      default: true,
-      view: buildWorldviewView(state),
-    });
+    const unaddressed =
+      state.feedback === undefined ? [] : unaddressedClauses(state.feedback, state.cited, state.ignored);
+    const confirmed = await channel.askConfirm(
+      unaddressed.length === 0
+        ? "以上世界观是否确认？"
+        : `以上世界观是否确认？（仍有 ${unaddressed.length} 条反馈未处理，确认后这些反馈将不再生效）`,
+      { default: true, view: buildWorldviewView(state) },
+    );
     if (confirmed) {
       const worldview = worldviewSchema.parse(state.draft);
       acceptedWorldview = worldview;
