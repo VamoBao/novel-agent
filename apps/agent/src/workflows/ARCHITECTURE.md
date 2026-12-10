@@ -7,7 +7,7 @@
 
 ### Workflow 与 Agent 循环分层恢复（schema v26 已实施）
 
-根流程、业务子流程和 ReAct 循环各持有运行 ID，父节点按「当前阶段 + 调用位置」查回子节点。每个阶段定义可重复进入的输入、已接纳的结果和业务写入边界；确定性写入必须与阶段推进同事务（`runStageTx` 或 `runStage` 的 `commit`）。每次 ReAct 调用是一个 `react-loop` 子实例，消息与接纳凭据落在该行：提示词未变时续跑，变了换新上下文。阶段枚举、状态机与中断示例见[架构提案](../../../../docs/superpowers/specs/2026-11-26-workflow-recovery-design.md)，审核修复见[修复计划](../../../../docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)，执行状态见[模块进度](PROGRESS.md)。
+根流程、业务子流程和 ReAct 循环各持有运行 ID，父节点按「当前阶段 + 调用位置」查回子节点。每个阶段定义可重复进入的输入、已接纳的结果和业务写入边界；确定性写入必须与阶段推进同事务（`runStageTx` 或 `runStage` 的 `commit`）。每次 ReAct 调用是一个 `react-loop` 子实例，消息与接纳凭据落在该行：提示词未变时续跑，变了换新上下文。阶段枚举、状态机与中断示例见下文，执行状态见[模块进度](PROGRESS.md)；历史设计提案与审核修复记录见 Git 历史。
 
 ### 正文五阶段校审与修订版本
 
@@ -15,7 +15,7 @@
 
 协议 v7 更新章内进度。正文编辑经 `edit-document-revision` 提交暂存、恢复、放弃和提升请求；章卡按当前版本显示正文与待人工处理项，通过 `document-history` 查看或切回整版。
 
-`DocumentStore` 分配修订号并登记文件。首次生成直接展示初稿，重生成在完成时切换当前版本。每轮验收落一份完整稿并绑定达到修复上限的问题。作者暂存保留当前版，保存修订时同事务提交正文、章节点绑定和作者问题标记——提交时读基版**当前**作者状态，避免暂存后改过的状态被旧快照覆盖。样本存在时，仅对最终版独立评分。历史保存入口 `updateDocumentContent` 与作者修订提交共用同一事务语义（新建人工修订版 + 提升为当前 + 校审写锁），旧的原地覆盖路径已退役。[规格与事务边界](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
+`DocumentStore` 分配修订号并登记文件。首次生成直接展示初稿，重生成在完成时切换当前版本。每轮验收落一份完整稿并绑定达到修复上限的问题。作者暂存保留当前版，保存修订时同事务提交正文、章节点绑定和作者问题标记——提交时读基版**当前**作者状态，避免暂存后改过的状态被旧快照覆盖。样本存在时，仅对最终版独立评分。历史保存入口 `updateDocumentContent` 与作者修订提交共用同一事务语义（新建人工修订版 + 提升为当前 + 校审写锁），旧的原地覆盖路径已退役。
 
 校审每次保存完整正文时，同事务保存段落索引与问题检查点。修复或验收阶段读不到工作稿时恢复该检查点，回滚未结算补丁对应的业务尝试和结论。执行重试在发出模型请求前记账，用尽后结算为待人工处理。初审去重核对可编辑位置与原文证据的重叠区间，并保留两阶段的指导与验收条件。验收引文带段落归属，复验按实际补丁与引文判断，并独立追加历史记录。
 
@@ -35,7 +35,7 @@
 | shared/review.ts、protocol.ts 与 headless | 报告携带稿号、问题、短引与通过依据；内部偏移和补丁留在 agent。协议 v4 增加联合审校阶段和处理说明，应用与 agent 同步握手 |
 | client 的 chapter-writing 过程卡 | 联合审校期间只显示一次运行状态，返回后展开三项。每条证据展示当轮段号与短引；尝试序号、被退回候选、最终保存的稿号分别标识 |
 
-数据流为初稿 → 带段号的全文联合审校 → 问题证据与可写段 → 局部补丁 → 内存合并 → 整章复核 → 接纳或回退。仅最终选定正文进入现有文件/SQLite 保存路径，候选、引用和段号仅在本次会话使用。缓存断点位于稳定资料末尾，程序控制未修改区字面一致。[设计规格](../../../../docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md) · [任务与验收](../../../../docs/superpowers/plans/2026-11-26-chapter-review-repair.md)
+数据流为初稿 → 带段号的全文联合审校 → 问题证据与可写段 → 局部补丁 → 内存合并 → 整章复核 → 接纳或回退。仅最终选定正文进入现有文件/SQLite 保存路径，候选、引用和段号仅在本次会话使用。缓存断点位于稳定资料末尾，程序控制未修改区字面一致。设计规格与任务验收记录见 Git 历史。
 
 ### 现有文件布局
 
@@ -211,7 +211,7 @@ apps/agent/src/workflows/
 
 ## 分层运行实例与恢复（2026-11-26）
 
-按 `docs/superpowers/specs/2026-11-26-workflow-recovery-design.md` 实施，schema v26 起生效。
+按 2026-11-26 分层恢复设计实施（原文见 Git 历史），schema v26 起生效。
 
 - `state/workflow-instance-store.ts`：`workflow_instances` 一次逻辑调用一行，父子按 `parent_id` 组织。根四类（create / plan-chapters / regen-outline / polish-character），子七类（worldview / character / outline / chapter-plan / auto-characters / refine-recoveries / react-loop）。`kind` 决定阶段枚举与合法子类型；`status` 三态（pending / complete / failure）与 `reason` 两值由 DB CHECK 联合约束。`(parent_id, parent_stage, call_key)` 唯一保证同一调用位置只有一个子节点；`UNIQUE(id, novel_id)` + 复合自引用外键禁止跨小说挂接。执行权只在根（`owner_pid` / `owner_token`），后代写入校验根 token；死进程可接管，活进程拒绝第二执行者。同步业务写入可经 update commit 完成，`record` 记录各阶段产物、`readCheckpoint`/`writeCheckpoint` 承载跨阶段业务数据。
 - `agents/workflow-context.ts`：`WorkflowContext` 是节点运行原语。`runStage(stage, input, action, commit?)` 命中已提交结果直接复用并回退阶段指针；未命中则记录阶段入口（换阶段重置 messages）、执行、写阶段产物。提供 `commit` 时，副作用与阶段结果同事务原子提交（确定性入库与阶段推进一起成功或一起回滚）。`runChild` 按「父 ID + 父当前阶段 + 调用位置」查找或创建子实例：已 complete 返回其交付值（模型调用为零），pending 递归执行，failure 抛错交显式重试。`acceptedResult`/`acceptResult` 是终态接纳凭据——终态工具用户确认成功即落库，断电恢复不必重新确认。
@@ -232,7 +232,7 @@ apps/agent/src/workflows/
 5. 确认前重试刷新两清单，确认结果连同当次序号映射缓存；旧确认缓存回退原 planning-context 映射。确认后暂停期间原空章计划幕已有章时，`agents/chapter-agent/foreshadow-refinement.ts` 的受限细化 Agent 只选择这些伏笔在指定幕的真实回收章，确认与缓存后沿原步骤入库；原章规划和其他设定保持。
 6. `foreshadow-context.describeRecoveryStage` 同时考虑全部计划回收幕。后续幕尚未细化时，当前已知最晚回收章仍是阶段回收；计划幕缺失或跨版本时不猜最终章。写作与内容审核继续复用同源上下文。
 
-新增计划解析模块依赖 shared 和 state 类型，不进行模型调用；存储/迁移、查询与展示协议的主说明见本文件「伏笔多幕回收规划」及根架构索引。具体设计和验收矩阵见 docs/superpowers/specs/2026-10-16-foreshadow-recovery-plan-design.md。
+新增计划解析模块依赖 shared 和 state 类型，不进行模型调用；存储/迁移、查询与展示协议的主说明见本文件「伏笔多幕回收规划」及根架构索引。具体设计和验收矩阵见 Git 历史。
 
 ## 角色润色输出契约（2026-10-16）
 

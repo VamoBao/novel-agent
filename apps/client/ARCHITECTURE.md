@@ -113,7 +113,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 ### macOS 原生窗口移动边界（2026-11-11）
 
-- 客户端使用 Electron 默认标题栏，拖动由 Chromium / AppKit 处理，应用未实现移动回调或手动定位。macOS 27.2 的 `Window move completed without beginning` 已在最小窗口和真实客户端隔离运行中复现，当前作为未解决的环境兼容问题跟踪；未改变窗口实现。证据、验证限制与恢复步骤见 [排查记录](../../docs/macos-window-move.md) 和 [PROGRESS.md](../../PROGRESS.md) 已知 Bug。
+- 客户端使用 Electron 默认标题栏，拖动由 Chromium / AppKit 处理，应用未实现移动回调或手动定位。macOS 27.2 的 `Window move completed without beginning` 已在最小窗口和真实客户端隔离运行中复现，当前作为未解决的环境兼容问题跟踪；未改变窗口实现。证据、验证限制与恢复步骤见 [PROGRESS.md](../../PROGRESS.md) 已知 Bug（原排查记录已清理，原文见 Git 历史）。
 
 ### 新建小说卡片工作台（2026-11-09）
 
@@ -167,7 +167,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - CLI 和 headless 启动时从 `apps/agent/src/token-usage.ts` 注册 AI SDK `wrapGenerate` 中间件。已有 Agent 单例在启动时包装，独立写作和校审由模型工厂包装，回落共用 Agent 实例。每次 SDK 模型响应返回即取设备本地日期并独立入账，覆盖 ReAct 每步、正文初稿与补丁、校审和其他单次模型调用。
 - `state/token-usage-store.ts` 写入本地 SQLite 的全局 `llm_token_usage`，v26→27 在同一事务创建账本、日期索引并推进版本。表保留模型名、响应时间、日期、输入 Token、输出 Token、缓存命中 Token、缓存命中率和总 Token。已知的 0 与缺失值分开保存。
 - `query token-usage [year]` 在一个读事务内聚合今日、所选年按日及近七日按模型用量。Electron 复用查询子进程，通过 `usage:get` 和 shared `token-usage.ts` 契约向「设置 → Token 用量」提供数据。
-- `apps/client/src/components/token-usage/` 负责三块用量视图。热力图用可键盘操作的 HTML 日历格，七日环形图按需加载 ECharts，HTML 图例保留完整模型名和计数。打开、刷新、重新聚焦和本地零点触发重读。[设计与边界](../../docs/superpowers/specs/2026-11-30-token-usage-design.md)
+- `apps/client/src/components/token-usage/` 负责三块用量视图。热力图用可键盘操作的 HTML 日历格，七日环形图按需加载 ECharts，HTML 图例保留完整模型名和计数。打开、刷新、重新聚焦和本地零点触发重读。设计与边界见根 [DECISIONS.md](../../DECISIONS.md) 的 Token 用量记录。
 
 ## Agent 接入与运行约定
 

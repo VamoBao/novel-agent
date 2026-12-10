@@ -224,7 +224,7 @@ bun run dist
 - [DESIGN.md](DESIGN.md) —— 客户端设计语言与实现验收清单
 - [PROGRESS.md](PROGRESS.md) —— 进度与已知问题
 - [DECISIONS.md](DECISIONS.md) —— 重大决策记录
-- [docs/](docs/) —— 需求、提交与 Bug 修复指引；`docs/superpowers/specs/` 存放设计规格
+- [docs/](docs/) —— 需求、提交与 Bug 修复指引
 
 ---
 

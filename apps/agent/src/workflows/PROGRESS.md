@@ -2,23 +2,25 @@
 
 时间格式统一为 `YYYY-MM-DD`。模块建档于 2026-09-18，此前条目自根目录 `PROGRESS.md` 按模块视角回填（完整 AC 与端到端记录见根文档对应条目）。
 
+> 2026-12-10：早期设计规格与实现计划（原 `docs/superpowers/`）已清理。文中「见 Git 历史」的文档可在 Git 提交历史中检索。
+
 ## 进行中
 
 （当前无）
 
 ## 已完成
 
-- 2026-12-10 [feat] 世界观确认门与按反馈修订。`submit_worldview` 携带视图请作者确认（首次带整稿、可选字段必须显式给出，确认前 `worldviews` 零写入）；拒绝后返回按标点切分的反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验、整批成功或整批拒绝），再确认后由 `persist` 与阶段推进同事务入库。草稿由工具结果携带的快照重建（取版本号最大者），接纳凭据带格式标记，确认进行中的并行修改被拒，步数用尽时由代码兜底出确认卡。新增 `worldview-agent/revision.ts` 纯函数与三层用例（revision 24 项、create-novel 确认门 11 项含断点 A 与全链路 B、react-loop 断点 B~F、真实 SDK 并行守卫探针、客户端交互测试）；全量 1013 项、四工程 typecheck、lint 通过，Electron 目视与真实模型人工验收待补。[设计规格](../../../../docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md) · [实现计划](../../../../docs/superpowers/plans/2026-12-10-worldview-confirm-gate.md)
+- 2026-12-10 [feat] 世界观确认门与按反馈修订。`submit_worldview` 携带视图请作者确认（首次带整稿、可选字段必须显式给出，确认前 `worldviews` 零写入）；拒绝后返回按标点切分的反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验、整批成功或整批拒绝），再确认后由 `persist` 与阶段推进同事务入库。草稿由工具结果携带的快照重建（取版本号最大者），接纳凭据带格式标记，确认进行中的并行修改被拒，步数用尽时由代码兜底出确认卡。新增 `worldview-agent/revision.ts` 纯函数与三层用例（revision 24 项、create-novel 确认门 11 项含断点 A 与全链路 B、react-loop 断点 B~F、真实 SDK 并行守卫探针、客户端交互测试）；全量 1013 项、四工程 typecheck、lint 通过，Electron 目视与真实模型人工验收待补。设计规格与实现计划见 Git 历史。
 
 - 2026-12-08 [fix] 复验并修复 `bf6ec8e`…`d862415` 的剩余缺口。修复及验收阶段的工作稿缺失走同一完整版本检查点，回滚未落盘补丁的业务尝试和结论。放弃事务校验任务 ID 和进程占用，保留历史并阻止迟到写入。问题按原文及编辑位置合并，保留两阶段证据、指导和验收条件，复验按实际改动与段落引文独立记录。定位及执行失败按已持久化的领取次数结算。新任务和旧快照的每个邻章正文都受 4,000 字符限制，截取保留原段号。暂存提交继承基版最新状态，章卡同步修复详情乱序、兼容保存续存、原文定位及同任务清单更新。校审 schema 按阶段收窄问题类别（基础：文本/设定；逻辑：事实/逻辑矛盾/伏笔错误/伏笔未兑现），越界或结构化输出失败的条目按可解析条目收录并 notify 提示，证据无法核验的条目跳过，不再因单条越界中断整章校审。全量 926 项（85 文件）、类型检查、lint 和 Electron 构建通过，真实模型未参与。
 
-- 2026-12-07 [feat] 正文五阶段校审与修订版本。初稿先落盘，两次初审形成持久化问题队列，修复和验收各自运行，程序按冻结的重试上限推进。验收每轮完整建版，达到上限的问题随稿保存，文风独立评最终稿。验收中断能从剩余问题继续。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md) · [实现与验收](../../../../docs/superpowers/plans/2026-12-07-chapter-review-revisions.md)
+- 2026-12-07 [feat] 正文五阶段校审与修订版本。初稿先落盘，两次初审形成持久化问题队列，修复和验收各自运行，程序按冻结的重试上限推进。验收每轮完整建版，达到上限的问题随稿保存，文风独立评最终稿。验收中断能从剩余问题继续。设计规格与实现验收见 Git 历史。
 
 - 2026-12-01 [fix] 缺陷 5「润色复用旧根」修复（问题与方案见「流程审核登记」同名条目）：`runWorkflow` 新增 `reusePending`（默认 `true`），角色润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根（`agents/workflow-runner.ts`、`workflows/agents/character-polish-agent/index.ts`）。schema 升 28：`idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；27→28 迁移段 DROP 后按基线 DDL 重建，语义只放宽不收紧（`state/db.ts`）。回归用例四处：中断后以新表单再点润色得到新 runId 且旧根 seedForm 不变、`reusePending: false` 不接续 / 缺省仍接续、v27 升 28 后润色根可并存而 create 仍唯一。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过；移除 `reusePending: false` 后新用例即失败，确认可复现缺陷。
 
 - 2026-11-30 [feat] 新建小说连续采集类型、视角和受众并进行一次汇总确认。修改类型时刷新候选，修改其余项保留同组草稿的其他字段。新确认和三项写入同事务，旧版运行可继续恢复。核心冲突支持重填确认。集成测试覆盖确认前后中止、关闭连接后恢复草稿、提交故障回滚和修改后入库。
 
-- 2026-11-27 [fix] 分层恢复审核修复（14 项，问题与修法见 [`docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md`](../../../../docs/superpowers/plans/2026-11-27-workflow-recovery-fixes.md)）：对 2026-11-26 分层恢复实现逐文件审核后逐项修复，每项独立提交并带回归用例（`5beb448`…）。要点——**F3** 建树/建章/地点/绑定/伏笔改 `runStageTx`，业务写与阶段推进同事务（此前中断后续恢复永久失败）；**F1** 伏笔细化循环整体作为一个阶段，`restart` 重进 + 每轮必须收敛（此前会死循环、饿死事件循环）；**F4** 角色入库进 `character.persist` 阶段（此前入库失败后已确认角色永久丢失）；**F7** 每次 ReAct 调用一个 `react-loop` 子实例、提示词未变才续跑（此前消息从不被读取）；**F5/F6/F8** 快照写失败与工具内用户中止都立即打断请求、CLI 的 EOF 接统一取消、SIGTERM 不再同步退出（此前 EOF 后模型空转到步数上限、根锁不释放）；复审追修 `be35135`——CLI 的 SIGINT 结束挂起的读行、工具中止保留上一完整轮次并在恢复时裁掉旧断点里的取消轮次、Electron 主动关闭 stdin 释放根锁、世界观只在 ReAct 调用成功后接纳，正文初稿 / 联合审校 / 修订传递同一取消信号并在保存前检查取消（中断的重生成保留旧正文）；**F2** 润色每次点击新请求 + 种子表单持久化 + `polish-result` 带 `runId` 且协议升 v5（此前同小说第二次润色返回旧结果、重试入口必报错）；**F9/F10/F11/F12** 根阶段指针、续跑消息回归、失败摘要与 `llm error` 归类、世界观描述持久化；**E1/C1** 内存库路径与死代码清理。AC：typecheck / lint 通过；全量真实失败集相对修复前无新增（环境类失败从 163 降至 114，另有 61 项因 E1 转绿）；新增/改动的测试文件在本机全绿。审核期间发现的已知限制见「已知 Bug」。
+- 2026-11-27 [fix] 分层恢复审核修复（14 项，问题与修法见 Git 历史）：对 2026-11-26 分层恢复实现逐文件审核后逐项修复，每项独立提交并带回归用例（`5beb448`…）。要点——**F3** 建树/建章/地点/绑定/伏笔改 `runStageTx`，业务写与阶段推进同事务（此前中断后续恢复永久失败）；**F1** 伏笔细化循环整体作为一个阶段，`restart` 重进 + 每轮必须收敛（此前会死循环、饿死事件循环）；**F4** 角色入库进 `character.persist` 阶段（此前入库失败后已确认角色永久丢失）；**F7** 每次 ReAct 调用一个 `react-loop` 子实例、提示词未变才续跑（此前消息从不被读取）；**F5/F6/F8** 快照写失败与工具内用户中止都立即打断请求、CLI 的 EOF 接统一取消、SIGTERM 不再同步退出（此前 EOF 后模型空转到步数上限、根锁不释放）；复审追修 `be35135`——CLI 的 SIGINT 结束挂起的读行、工具中止保留上一完整轮次并在恢复时裁掉旧断点里的取消轮次、Electron 主动关闭 stdin 释放根锁、世界观只在 ReAct 调用成功后接纳，正文初稿 / 联合审校 / 修订传递同一取消信号并在保存前检查取消（中断的重生成保留旧正文）；**F2** 润色每次点击新请求 + 种子表单持久化 + `polish-result` 带 `runId` 且协议升 v5（此前同小说第二次润色返回旧结果、重试入口必报错）；**F9/F10/F11/F12** 根阶段指针、续跑消息回归、失败摘要与 `llm error` 归类、世界观描述持久化；**E1/C1** 内存库路径与死代码清理。AC：typecheck / lint 通过；全量真实失败集相对修复前无新增（环境类失败从 163 降至 114，另有 61 项因 E1 转绿）；新增/改动的测试文件在本机全绿。审核期间发现的已知限制见「已知 Bug」。
 
 
 ## 历史归档
@@ -48,10 +50,10 @@
 
 - 2026-10-12 历史滚动摘要：2026-10-12 [feat] 正文校验阶段结束即时回传单项结果；主任务清单、验证结果与全量测试环境限制见仓库根目录 `PROGRESS.md`。；小说创作条件入库与复用（完整实现与验收见对应提交。）
 
-- 2026-10-12 [feat] 章节正文重新生成——覆盖替换 + 弹框确认（跨模块需求，设计规格 `docs/superpowers/specs/2026-10-12-chapter-regen-design.md` + 实现计划 `docs/superpowers/plans/2026-10-12-chapter-regen.md`，4 任务逐一实现后清单归一；两项决策经用户确认：旧正文覆盖替换 / 弹框确认，决策见根 DECISIONS）：**本模块仅 write-chapter.ts 改动**——前置校验移除「已有正文」拒绝（getDocumentByChapter 有行即 isRegen 分流：notify「🔄 重新生成中（将覆盖现有正文）」、落库走 replaceChapterDocument 覆盖替换、事务提交后清理旧正文文件——路径相同跳过防误删、幂等容忍缺失；任一环节失败回滚删新文件旧正文零影响）；生成与校验流程与首次生成完全一致（同一会话、协议与 headless 零改动）。document-store replaceChapterDocument 与客户端重生成入口/弹框见根 PROGRESS 当日条目。AC：typecheck 3 工程 / lint / 361 用例全过（本模块净增 3 条重生成集成用例——覆盖替换成功 / 库故障回滚 / 校验抛错保旧；前置校验用例「已有正文拒绝」随行为翻转移除，既有用例全数保留）；真实端到端待用户复验
-- 2026-10-12 [feat] 章节正文生成校验-修订闭环（跨模块需求，设计规格 `docs/superpowers/specs/2026-10-12-chapter-review-loop-design.md` + 实现计划 `docs/superpowers/plans/2026-10-12-chapter-review-loop.md`，6 任务逐一实现后清单归一；三项决策经用户确认：3 轮上限仍未达标保底保存最后一版并警告 / 校验模型用 Agent 会话模型 deepseek / 修订式重写，决策见根 DECISIONS）：**本模块净增 chapter-review.ts 校验 subAgent（reviewChapter 三段独立单轮 generateObject——①内容约束（世界观/章节概述/本章伏笔同源 lines）②文风相似度（≥90 合格、无启用样本 skipped 段事件零发送）③前后自洽（仅正文、kind 代码补全）+ isReportPassing + formatRevisionBlock；reviewModel 与 onProgress 注入、异常直接抛错）与 write-chapter.ts 循环化改造（生成段包进 3 轮循环、修订轮 prompt 追加【上一版正文】+【整改报告】块、3 轮保底保存警告、Options 增 reviewModel/onProgress 注入）**；shared review schema 与 write-progress 协议、headless 接线与 Key 检查收窄（write-chapter 自此始终要求 DEEPSEEK_API_KEY）、客户端进度区块见根 PROGRESS 当日条目。AC：typecheck 3 工程 / lint / 355 用例全过（本模块净增 13：chapter-review 8 + write-chapter 集成 5，既有 334 全数保留——初稿 prompt 逐字节回归、伏笔/文风注入用例全保留）；真实 LLM / 写作模型端到端待用户复验
+- 2026-10-12 [feat] 章节正文重新生成——覆盖替换 + 弹框确认（跨模块需求，设计规格与实现计划见 Git 历史，4 任务逐一实现后清单归一；两项决策经用户确认：旧正文覆盖替换 / 弹框确认，决策见根 DECISIONS）：**本模块仅 write-chapter.ts 改动**——前置校验移除「已有正文」拒绝（getDocumentByChapter 有行即 isRegen 分流：notify「🔄 重新生成中（将覆盖现有正文）」、落库走 replaceChapterDocument 覆盖替换、事务提交后清理旧正文文件——路径相同跳过防误删、幂等容忍缺失；任一环节失败回滚删新文件旧正文零影响）；生成与校验流程与首次生成完全一致（同一会话、协议与 headless 零改动）。document-store replaceChapterDocument 与客户端重生成入口/弹框见根 PROGRESS 当日条目。AC：typecheck 3 工程 / lint / 361 用例全过（本模块净增 3 条重生成集成用例——覆盖替换成功 / 库故障回滚 / 校验抛错保旧；前置校验用例「已有正文拒绝」随行为翻转移除，既有用例全数保留）；真实端到端待用户复验
+- 2026-10-12 [feat] 章节正文生成校验-修订闭环（跨模块需求，设计规格与实现计划见 Git 历史，6 任务逐一实现后清单归一；三项决策经用户确认：3 轮上限仍未达标保底保存最后一版并警告 / 校验模型用 Agent 会话模型 deepseek / 修订式重写，决策见根 DECISIONS）：**本模块净增 chapter-review.ts 校验 subAgent（reviewChapter 三段独立单轮 generateObject——①内容约束（世界观/章节概述/本章伏笔同源 lines）②文风相似度（≥90 合格、无启用样本 skipped 段事件零发送）③前后自洽（仅正文、kind 代码补全）+ isReportPassing + formatRevisionBlock；reviewModel 与 onProgress 注入、异常直接抛错）与 write-chapter.ts 循环化改造（生成段包进 3 轮循环、修订轮 prompt 追加【上一版正文】+【整改报告】块、3 轮保底保存警告、Options 增 reviewModel/onProgress 注入）**；shared review schema 与 write-progress 协议、headless 接线与 Key 检查收窄（write-chapter 自此始终要求 DEEPSEEK_API_KEY）、客户端进度区块见根 PROGRESS 当日条目。AC：typecheck 3 工程 / lint / 355 用例全过（本模块净增 13：chapter-review 8 + write-chapter 集成 5，既有 334 全数保留——初稿 prompt 逐字节回归、伏笔/文风注入用例全保留）；真实 LLM / 写作模型端到端待用户复验
 
-- 2026-10-11 [feat] 章节正文生成伏笔上下文注入（复杂需求，设计规格 `docs/superpowers/specs/2026-10-11-foreshadow-prose-context-design.md` + 实现计划 `docs/superpowers/plans/2026-10-11-foreshadow-prose-context.md`，3 任务逐一实现后清单归一；两项决策经用户确认：登场伏笔仅注入卡片；回收伏笔登场章上下文=正文优先+概述兜底+预算护栏——「伏笔编辑对未写章滚动生效、剩余不一致收敛为已写正文」，是「设定与已生成内容一致性」系列讨论的第一块，决策见根 DECISIONS）：①新建 `foreshadow-context.ts` 纯函数模块（无 LLM 零 schema 迁移）——`buildChapterForeshadowContext` 把绑定到本章的伏笔分登场/回收两组（同章种收只归回收组标「登场于本章」，实现期修正计划中「同章种收仍进登场组」的规格覆盖错误），登场注入卡片全字段（表面行为/隐藏真相/注意度/埋线方式/创作目的/服务角色名——ID 解析名字未匹配兜底原 ID），回收组按登场章全局章序升序（`buildChapterOrder` 复用，更早埋设优先保正文预算）注入卡片 + 登场章上下文（`getOutlineNode` 按 ID 直查不过滤版本——归档旧版章照常解析名与正文；`getDocumentByChapter` + `readDocumentArtifact` 正文优先，FORESHADOW_PROSE_BUDGET=8000 字符预算内整条注入不截断，未生成/文件缺失/超预算降级该章概述）+ 多步回收的既往回收章概述（全局章序在当前章之前，防重复揭底），登场章节点不可解析仅注入卡片标注不计降级，无绑定伏笔返回空 lines；②write-chapter 集成——Options 增 foreshadowStore 注入（缺省默认 store），【本章伏笔】块插【下一章】块后【参考文风】段前（核心叙事上下文区，长样本文风仍留尾部），写作要求条件附加编号顺延（6=伏笔显隐与呼应要求、7=文风模仿、8=只输出正文；无附加条时「只输出正文文本」仍为第 6 条），生成前 notify「🔮 本章伏笔：登场 N 条、回收 M 条（X 条登场章正文缺失或超预算，以概述代替）」；无绑定伏笔零注入零通知（现状逐字节回归，不新增前置校验）。AC：typecheck 3 工程 / lint / 334 用例全过（净增 15：foreshadow-context 12 + write-chapter 集成 3，既有 319 全数保留）；真实 LLM / 写作模型端到端待用户复验——绑定伏笔的章生成正文，观察 notify 统计、正文对伏笔表面行为的带出与注意度服从、回收章对登场章细节的呼应
+- 2026-10-11 [feat] 章节正文生成伏笔上下文注入（复杂需求，设计规格与实现计划见 Git 历史，3 任务逐一实现后清单归一；两项决策经用户确认：登场伏笔仅注入卡片；回收伏笔登场章上下文=正文优先+概述兜底+预算护栏——「伏笔编辑对未写章滚动生效、剩余不一致收敛为已写正文」，是「设定与已生成内容一致性」系列讨论的第一块，决策见根 DECISIONS）：①新建 `foreshadow-context.ts` 纯函数模块（无 LLM 零 schema 迁移）——`buildChapterForeshadowContext` 把绑定到本章的伏笔分登场/回收两组（同章种收只归回收组标「登场于本章」，实现期修正计划中「同章种收仍进登场组」的规格覆盖错误），登场注入卡片全字段（表面行为/隐藏真相/注意度/埋线方式/创作目的/服务角色名——ID 解析名字未匹配兜底原 ID），回收组按登场章全局章序升序（`buildChapterOrder` 复用，更早埋设优先保正文预算）注入卡片 + 登场章上下文（`getOutlineNode` 按 ID 直查不过滤版本——归档旧版章照常解析名与正文；`getDocumentByChapter` + `readDocumentArtifact` 正文优先，FORESHADOW_PROSE_BUDGET=8000 字符预算内整条注入不截断，未生成/文件缺失/超预算降级该章概述）+ 多步回收的既往回收章概述（全局章序在当前章之前，防重复揭底），登场章节点不可解析仅注入卡片标注不计降级，无绑定伏笔返回空 lines；②write-chapter 集成——Options 增 foreshadowStore 注入（缺省默认 store），【本章伏笔】块插【下一章】块后【参考文风】段前（核心叙事上下文区，长样本文风仍留尾部），写作要求条件附加编号顺延（6=伏笔显隐与呼应要求、7=文风模仿、8=只输出正文；无附加条时「只输出正文文本」仍为第 6 条），生成前 notify「🔮 本章伏笔：登场 N 条、回收 M 条（X 条登场章正文缺失或超预算，以概述代替）」；无绑定伏笔零注入零通知（现状逐字节回归，不新增前置校验）。AC：typecheck 3 工程 / lint / 334 用例全过（净增 15：foreshadow-context 12 + write-chapter 集成 3，既有 319 全数保留）；真实 LLM / 写作模型端到端待用户复验——绑定伏笔的章生成正文，观察 notify 统计、正文对伏笔表面行为的带出与注意度服从、回收章对登场章细节的呼应
 
 - 2026-09-28 [feat] 正文文件夹改「小说名-<创作ID前8位>」去重（简单需求快速通道，用户直接决策，见根 DECISIONS）：buildChapterDocumentPath 入参增 novelId、顶层段统一为 `<小说名>-<id前8>`——同名小说天然分属不同文件夹，rename 迁移仅更新名段（ID 段稳定）；10→11 迁移路径构造同步（SQL 增选 novel_id）；新增 output/document-writer.test.ts 4 条（sanitize 清理/回退/截断、同名不同 ID 路径分叉、-N 冲突后缀、countWords）。AC：typecheck 3 工程 / lint / 208 用例全过；mock 写作端点 e2e 新路径断言 PASS（真实库数据迁移见根 PROGRESS 当日条目）
 - 2026-09-28 [feat] 正文存储改文件系统（writeChapter 落盘联动，用户明确指定需求自主直接执行，决策见根 DECISIONS）：正文内容出库入文件——`output/<小说名>/<部名>/<章名>.md`（sanitize 段清理、同名冲突 -N 后缀不覆盖），新增 `output/document-writer.ts`（build/write/read/move/remove/countWords 原语）；writeChapter 改为「写文件 → saveChapterDocument 登记元数据（file_path + 字数，content 不进库）→ 章节点绑定」，库失败回滚删除已写文件；小说 rename 经 updateFilePaths 联动迁移文件，delete 清理正文文件。SCHEMA_VERSION 10→11：documents 去 content 列增 file_path，迁移内联把存量行 content 按层级落文件（10→11 段守卫 version === 10，v10 以下库直接建 11 形态）。AC：typecheck 3 工程 / lint / 203 用例全过（新增 6：迁移 v10 落文件 1 + document-writer 经由工作流断言 + 同名冲突后缀 + 库失败回滚 + query 读取两态/删清/改名迁移 3）；真实库迁移实跑（v10 库 1 行 3094 字正文逐字落 `output/万流归序/第一部·弃子观流/第一章·取魂之夜.md`、content 列移除、file_path 回填）；mock 写作端点 e2e（临时 output 目录）——正文落盘层级与内容 PASS、元数据与绑定 PASS、query CLI 读文件拼 content
@@ -75,7 +77,7 @@
 
 ### 正文五阶段校审审核（2026-12-07）
 
-审核提交 `0dcd15b`，登记 3 项 P1、8 项 P2，第一轮修复提交为 `bf6ec8e`…`d862415`。当时全量 892 项测试（85 个文件）、类型检查及 lint 通过。12-08 对这批提交复验时补充了剩余缺口和回归场景，见本文件「已完成」。下列修复说明记录第一轮处理结果。真实模型未参与审核。[设计规格](../../../../docs/superpowers/specs/2026-12-07-chapter-review-revisions-design.md)
+审核提交 `0dcd15b`，登记 3 项 P1、8 项 P2，第一轮修复提交为 `bf6ec8e`…`d862415`。当时全量 892 项测试（85 个文件）、类型检查及 lint 通过。12-08 对这批提交复验时补充了剩余缺口和回归场景，见本文件「已完成」。下列修复说明记录第一轮处理结果。真实模型未参与审核。设计规格见 Git 历史。
 
 #### P1
 
@@ -118,7 +120,7 @@
 #### 缺陷（按影响排序）
 
 - [ ] 缺陷 1a：事后编辑世界观｜状态：确认门与按反馈修订已完成（2026-12-10），事后编辑入口未开始｜业务目的：世界观被下游全程引用之前，用户能看到并能否决，发现错误后能更正｜涉及模块：`state/worldview-store.ts`、`query.ts`、客户端 `ReadOnlyProfiles`
-  - 已完成（2026-12-10）：`submit_worldview` 携带视图请作者确认，确认前库内零写入；拒绝后返回反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验），再确认后入库。见[设计规格](../../../../docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md)。
+  - 已完成（2026-12-10）：`submit_worldview` 携带视图请作者确认，确认前库内零写入；拒绝后返回反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验），再确认后入库。设计规格见 Git 历史。
   - 现状：入库后仍没有修改途径——`saveWorldview` 的业务调用点只有新建流程的 `persist`，`query.ts` 没有世界观命令，客户端 `components/library/ReadOnlyProfiles.tsx` 只读。修改时角色与大纲可能已按旧值生成，下游失效规则与「优化 2」一并设计。
   - 建议方向：增加 `update-worldview` 查询命令与客户端编辑入口（store 已是 upsert）。
   - 完成判断条件：已入库小说可在客户端查看并修改世界观，修改后的值进入大纲重生成、章节规划与正文生成的上下文。
@@ -190,7 +192,7 @@
 #### 流程优化（可与上述缺陷合并推进）
 
 - [ ] 优化 1：确认门支持就地修改或结构化补丁｜状态：世界观已先行，大纲 / 章节规划未开始｜业务目的：小改动不需要模型整体重生成｜涉及模块：`ui/channel.ts`、shared `protocol.ts`、大纲与章节两个 Agent、客户端 `ViewCard`
-  - 现状（世界观已先行，2026-12-10）：世界观拒绝后的修改已是字段级批量操作，未涉及字段逐字不变，确认卡列出本轮改动与出处（[设计规格](../../../../docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md)）。大纲与章节规划仍是「确认 / 文本反馈」两种应答，任何修改意见都由模型重新生成整份产物（`save_outline`、`save_chapters` 均为全量入参）再整体确认。
+  - 现状（世界观已先行，2026-12-10）：世界观拒绝后的修改已是字段级批量操作，未涉及字段逐字不变，确认卡列出本轮改动与出处（设计规格见 Git 历史）。大纲与章节规划仍是「确认 / 文本反馈」两种应答，任何修改意见都由模型重新生成整份产物（`save_outline`、`save_chapters` 均为全量入参）再整体确认。
   - 建议方向：确认视图可就地编辑后回传，或给模型一个结构化 patch 工具（只改命中的部 / 幕 / 章 / 清单项）。与缺陷 2a、2b 同属「把确认门做成真正的评审」。
   - 完成判断条件：对大纲或章节规划的小改动不需要模型整体重生成，未改动部分逐字保持。
 - [ ] 优化 2：分层修订的失效规则｜状态：未开始｜业务目的：设定被修改后，界面能指出受影响的范围并给出下一步｜涉及模块：缺陷 1a / 1c 的编辑入口、缺陷 4a 的修订流、书库「小说信息」（`857abf1`）

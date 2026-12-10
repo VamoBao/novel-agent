@@ -1,3 +1,5 @@
+> 2026-12-10：早期设计规格与实现计划（原 `docs/superpowers/`）已清理。文中「见 Git 历史」的文档可在 Git 提交历史中检索。
+
 ## 2026-12-10 世界观确认门与按反馈修订：字段级修改、短句核对、不设独立 planner
 
 - **背景**：世界观 Agent 的 `submit_worldview` 一被调用就记录结果，`persist` 阶段直接入库，作者第一次看到完整世界观时它已经写入；入库后也没有任何修改途径。世界观（尤其禁忌）是大纲、章节规划、自动建角与正文写作的硬约束。需求为「入库前必须经作者确认，不满意能改」，对应 workflows 待办「缺陷 1a」的确认门部分。
@@ -60,7 +62,7 @@
 
 ## 2026-11-30 Token 用量采用 SQLite 逐响应账本
 
-在模型响应返回处即时保存独立事件，可以按响应时的本地自然日归档，也能覆盖正文修订、校审退回和后续取消。记录同时保存命中 Token 和缓存率，汇总时可按输入量计算加权比例，并保留未上报字段的状态。Electron 沿现有查询子进程读取，年度日历用原生 HTML 支持键盘定位，环形图按需加载 ECharts。[设计与验收口径](docs/superpowers/specs/2026-11-30-token-usage-design.md)
+在模型响应返回处即时保存独立事件，可以按响应时的本地自然日归档，也能覆盖正文修订、校审退回和后续取消。记录同时保存命中 Token 和缓存率，汇总时可按输入量计算加权比例，并保留未上报字段的状态。Electron 沿现有查询子进程读取，年度日历用原生 HTML 支持键盘定位，环形图按需加载 ECharts。设计与验收口径见 Git 历史。
 
 ## 2026-11-28 小说管理收敛为「选中后紧随的操作组」+ 书库整页，界面状态独立文件
 
@@ -69,17 +71,17 @@
 - **结论**：`NovelActions` 为管理动作唯一来源——顶栏紧随 `NovelSwitcher`、书库整页跟随选中行，两处同源同款；行内右键与「⋯」菜单退役，`LibraryManager` 弹层与 `NovelListPanel` 删除。全部小说的统一管理迁到独立整页 `LibraryPage`（顶栏「书库」入口），与浏览页共用 `selectedId`，满足「在该处统一管理所有书本创作」。
 - **界面状态独立文件**：上次选中的小说不是用户配置而是会话痕迹，选择 `userData/ui-state.json`（`electron/ui-state.ts`）而非塞进 `settings.json`——避免设置保存逻辑与界面痕迹互相牵连，也让「文件损坏 = 无记录」的降级不影响任何模型配置。记录命中列表才恢复，已删除则清空；恢复本身不写盘。
 - **风险取舍**：改名入口从内联输入改为弹窗，失去「就地编辑」的即时感，换来与其余四项一致的触发方式与统一的校验/取消语义。
-- **验证**：真实 React + IPC 替身用例覆盖五项操作、开关态、重命名弹窗、书库页选中联动与返回、启动恢复三态（命中 / 无记录 / 记录失效）与每次选中写回；`ui-state` 归一与文件往返单测；全量 typecheck / lint / 804 项测试通过。规格见 [docs/superpowers/specs/2026-11-28-novel-actions-and-library-page-design.md](docs/superpowers/specs/2026-11-28-novel-actions-and-library-page-design.md)。
+- **验证**：真实 React + IPC 替身用例覆盖五项操作、开关态、重命名弹窗、书库页选中联动与返回、启动恢复三态（命中 / 无记录 / 记录失效）与每次选中写回；`ui-state` 归一与文件往返单测；全量 typecheck / lint / 804 项测试通过。规格见 Git 历史。
 
 ## 2026-11-26 工作流升级时舍弃旧运行记录
 
-用户确认在分层恢复上线时直接删除三张旧运行表，保留已写入的业务数据。旧缓存缺少父运行和阶段，采用这项策略后无需从步骤键推断历史调用树。旧 run ID 在升级后失效，已建章、已入库角色和既有绑定均保留在升级时的状态。该决定已随 schema 26 实施完成：25→26 迁移在同一 immediate 事务内建新表并删除三张旧表，失败路径保留原库版本与旧表。实施与验收见[计划](docs/superpowers/plans/2026-11-26-workflow-recovery.md)与[模块进度](apps/agent/src/workflows/PROGRESS.md)。
+用户确认在分层恢复上线时直接删除三张旧运行表，保留已写入的业务数据。旧缓存缺少父运行和阶段，采用这项策略后无需从步骤键推断历史调用树。旧 run ID 在升级后失效，已建章、已入库角色和既有绑定均保留在升级时的状态。该决定已随 schema 26 实施完成：25→26 迁移在同一 immediate 事务内建新表并删除三张旧表，失败路径保留原库版本与旧表。实施与验收见[模块进度](apps/agent/src/workflows/PROGRESS.md)，计划原文见 Git 历史。
 
 ## 2026-11-26 正文联合审校、定点修订与宽松文风评分
 
 用户确认现有文风合格线继续生效，评分关注持续性偏差，允许场景变速和个别措辞变化。首版采用措辞、节奏与描写三维档位，取有依据的分数平均。内容与自洽硬错单独阻止通过。
 
-每稿一次联合审校可去除同稿重复输入。定点补丁使用真实段号和原文限制编辑范围，整章复核覆盖远端影响。复核识别到可能由修订引入的硬错时，保存候选稿的退回记录，并保留修前稿。四份虚构初稿的小规模对照全部得到预期通过判定，一份已知矛盾稿经实际模型定点修复并保存。真实章节的长期通过率与成本仍待观察。[设计与验收](docs/superpowers/specs/2026-11-26-chapter-review-repair-design.md)
+每稿一次联合审校可去除同稿重复输入。定点补丁使用真实段号和原文限制编辑范围，整章复核覆盖远端影响。复核识别到可能由修订引入的硬错时，保存候选稿的退回记录，并保留修前稿。四份虚构初稿的小规模对照全部得到预期通过判定，一份已知矛盾稿经实际模型定点修复并保存。真实章节的长期通过率与成本仍待观察。设计与验收记录见 Git 历史。
 
 ## 2026-11-20 electron-builder 打包接入：宏命名扁平 bin、win zip 降级、GPU 条件化（用户确认，打包分发第二步；图标按用户指示跳过）
 
@@ -146,7 +148,7 @@
 - **错误与回落**：非法 provider 值不静默换协议——Agent 侧由入口启动检查报错退出，写作侧在正文生成前抛可读错误；写作模型三字段（模型名 / Key / Base URL）仍须齐全才启用，不因新增默认 provider 而意外启用，任一未配置继续回落同一 Agent 实例。
 - **行为变更**：非 DeepSeek 接口类型不再有默认模型名（旧实现无条件回落到 `deepseek-flash`）——「自定义地址 + 未填模型名」的历史配置由「带错模型名发请求」改为启动即报错，属更早失败、更清晰的同向变更；DeepSeek 侧默认模型名与默认地址不变。
 - **弹窗语义（独立审查后修正）**：下拉框回显的是**生效**接口类型（`settings:get` 回传 `effectiveProviders`，经三级优先级解析，可能来自 `.env` / 继承环境变量），保存时未触碰下拉框则写回设置文件原值——否则任何一次保存（哪怕只改主题）都会把推断值固化进设置文件、遮蔽下层已配置的 provider。
-- **规格**：docs/superpowers/specs/2026-10-16-model-provider-selection-design.md。
+- **规格**：见 Git 历史。
 
 ## 2026-10-15 叙事视角作为第五项创作条件放创作流程（不放设置）
 
@@ -192,7 +194,7 @@
 - 新建 schema、store 编辑/确认和客户端共同禁止姓名迁移；历史枚举与历史记录保留读取、取消，既有已确认姓名记录保留原语义，不自动删改历史。
 - 正文人物属性与作者指导分开；创作目的、轨迹、结局方向在基准、本章计划、已结束历史各阶段都标明作者视角，不作为角色知情或结局已经发生的事实。
 - 迁移信息采用用户选定的完整历史范围：同大纲版本已确认、早于本章结束的全部记录，以及本章进行中/结束计划。历史包含角色/字段/旧值→目标/章节区间/诱因/过渡/序号/修订，未来、草案、取消不注入。历史计划区间结束不代表正文已兑现；不新增兑现状态表。
-- 写作与内容审校复用同源上下文，不新增 schema 版本或数据库列。方案见 docs/superpowers/plans/2026-10-14-character-context-completion.md。
+- 写作与内容审校复用同源上下文，不新增 schema 版本或数据库列。方案见 Git 历史。
 
 ## 2026-10-14 Agent 模型统一 OpenAI 兼容接口（2026-10-16 已被「模型 provider 显式选择」替代）
 
@@ -200,7 +202,7 @@
 - **备选**：沿用 DeepSeek 命名会误导配置含义；增加多 provider 选择器会为同一种接口引入额外分支。
 - **结论**：复用现有 @ai-sdk/openai-compatible，Agent 采用 agent-model.ts / AGENT_MODEL_* / agentModel 设置组，移除专用 provider 依赖。保留旧变量和旧设置组读取，模型名与地址默认值保持 DeepSeek 体验。
 - **兼容边界**：按来源优先级逐字段解析，同来源通用变量优先。新设置组存在时不从旧组恢复已清空字段。JSON 使用通用 json_object，由 SDK 校验结果，不强制端点支持严格 JSON Schema。独立写作模型仍可配置，审校固定走通用 Agent 模型。
-- **规格**：docs/superpowers/specs/2026-10-14-agent-openai-compatible-design.md。
+- **规格**：见 Git 历史。
 - **后续（2026-10-16）**：该方案未能覆盖 DeepSeek 的 JSON 输出要求与 Claude 原生协议，已由「模型 provider 显式选择并调用官方 SDK」替代——provider 由配置显式选择，JSON 指令由专用 provider 注入；本条的 `AGENT_MODEL_*` 字段命名、三级优先级与旧变量兼容约定继续有效。
 
 ## 2026-10-13 固定角色基准与角色迁移：基准不可覆盖、变化经迁移表达、阶段按目标章计算
@@ -236,11 +238,11 @@
 
 ## 2026-10-12 小说创作条件：绑定 novels、分阶段持久化、历史留空
 
-背景：类型、受众与核心冲突仅在内存 state，重生成无法复用原创作意图。用户确认任务包并指示开始（设计见 `docs/superpowers/specs/2026-10-12-novel-creation-params-design.md`）。
+背景：类型、受众与核心冲突仅在内存 state，重生成无法复用原创作意图。用户确认任务包并指示开始（设计见 Git 历史）。
 
 采用 novels 的 genre TEXT / audience JSON 数组 / core_conflict JSON 对象三列，复用小说生命周期与部分更新；相比独立 1:1 参数表减少当前无收益的模块，相比单个 JSON 列支持分阶段直接保存。15→16 补列与版本号同一 immediate 事务提交、锁内复查防并发重复迁移；小说更新仅修改 patch 明确字段，防跨进程改名覆盖创作条件。历史 NULL 不推断回填，空受众数组不同于未采集。新建逐阶段保存，详情查询暴露原生值，重生成读取各非 null 条件；会话整体恢复及编辑界面为后续需求。
 
-## 2026-10-12 章节正文重新生成：覆盖替换旧正文、弹框确认（两项决策经用户确认，设计规格 `docs/superpowers/specs/2026-10-12-chapter-regen-design.md`）
+## 2026-10-12 章节正文重新生成：覆盖替换旧正文、弹框确认（两项决策经用户确认，设计规格见 Git 历史）
 
 - **背景**：正文「一章一份」双层拒绝（write-chapter 前置校验 + document-store.saveChapterDocument）——用户对正文不满意时没有任何再生成手段，只能手工删库删文件。用户要求：添加重新生成按钮，流程与新生成完全一致（即完整的三段校验-修订闭环）。
 - **决策一：旧正文覆盖替换（用户选定）**：新正文通过校验后，`replaceChapterDocument` 单事务「删旧 documents 行 → 插新行 → 回写章节点」、提交后清理旧正文文件；失败（校验抛错 / 中止 / 库故障）新文件回滚、旧正文行与文件零影响。文件名经既有 `-N` 冲突后缀在 `章名.md`↔`章名-2.md` 间交替，不无限增长。否决「归档历史版本」（需 schema 迁移 + 旧文件保留 + 版本浏览 UI，范围 2~3 倍——归档为后续独立需求，覆盖即失已在客户端弹框明示）。
@@ -249,7 +251,7 @@
 - **结论**：DocumentStore.replaceChapterDocument（与 saveChapterDocument 共用校验与插入助手）+ write-chapter isRegen 分流 + 客户端章卡「🔄 重新生成」入口（有正文时与生成入口互斥显示）+ ChapterRegenDialog 警示弹框（PreviewPane 复用 startWriteChapter 发起同一会话）。AC：typecheck 3 工程 / lint / 361 用例全过（净增 6：document-store 3 + write-chapter 集成 3，前置校验用例「已有正文拒绝」随行为翻转移除）；SSR 冒烟 12 条 transient 实跑过；真实端到端待用户复验。
 
 
-## 2026-10-12 章节正文生成校验-修订闭环：3 轮上限保底保存、deepseek 校验、修订式重写（三项决策经用户确认，设计规格 `docs/superpowers/specs/2026-10-12-chapter-review-loop-design.md`）
+## 2026-10-12 章节正文生成校验-修订闭环：3 轮上限保底保存、deepseek 校验、修订式重写（三项决策经用户确认，设计规格见 Git 历史）
 
 - **背景**：write-chapter 是「单轮生成 → 落盘入库」直通链路，正文质量无事后把关——设定违背、伏笔未体现、文风不像、章内自相矛盾全靠人眼。用户提出：保存前新增校验 subagent（独立 LLM 调用、上下文不继承生成对话），三段校验（内容约束 / 文风相似度 ≥90 分合格 / 前后自洽）汇总为结构化整改报告，未达标按报告重新生成直至验收通过（校验也是 loop），客户端展示全流程进度。
 - **决策一：循环 3 轮上限，仍未达标保存最后一版并警告（三选项中用户选定）**：最坏成本 3 生成 + 9 校验可控；产物优先——保底落盘（notify 附文风分与问题计数，建议人工复核或重新发起），校验是质量闸门而非硬门槛。否决「不达标即失败零残留」（产物优先）；否决「不设上限直到达标」（校验器持续挑刺时无限烧钱）。
@@ -259,7 +261,7 @@
 - **结论**：`reviewChapter` / `isReportPassing` / `formatRevisionBlock` + write-chapter 3 轮循环（初稿 prompt 与现状逐字节一致，修订块置于写作要求前、末条要求替换为修订指令）+ headless onProgress 接线 + 客户端章卡进度区块（步骤条 + 报告摘要与可折叠问题列表）。AC：typecheck 3 工程 / lint / 355 用例全过（净增 21：shared 7 + chapter-review 8 + write-chapter 集成 5 + protocol 1）；SSR 冒烟 11 条 transient 实跑过；真实 LLM / 写作模型端到端待用户复验。
 
 
-## 2026-10-11 章节正文生成伏笔上下文注入：登场仅卡片、回收登场章正文优先+概述兜底+预算护栏（两项决策经用户确认，设计规格 `docs/superpowers/specs/2026-10-11-foreshadow-prose-context-design.md`）
+## 2026-10-11 章节正文生成伏笔上下文注入：登场仅卡片、回收登场章正文优先+概述兜底+预算护栏（两项决策经用户确认，设计规格见 Git 历史）
 
 - **背景**：「设定与已生成内容一致性」讨论确认——write-chapter 写作上下文不含伏笔，伏笔只经「章节概述」间接传导：①注意度/埋线方式等结构化约束不进写作面；②用户编辑伏笔后，未写章节的正文会顺着冻结的旧概述跑偏（伏笔设定更新对「未来」不生效）；③回收章看不到登场章的实际呈现，回收易空泛或与登场细节矛盾。用户确认「伏笔进正文生成面」为必做：登场伏笔仅读取伏笔内容；回收伏笔还需读取登场章内容——读概述还是正文经讨论定夺。
 - **决策一：回收伏笔的登场章上下文 = 正文优先 + 概述兜底 + 预算护栏（三选项中用户选定）**：
@@ -273,7 +275,7 @@
 
 
 
-## 2026-10-10 参考文风：内容存数据库而非文件、每本小说独立、启用开关制（三项选型经用户确认，设计规格 `docs/superpowers/specs/2026-10-10-style-references-design.md`）
+## 2026-10-10 参考文风：内容存数据库而非文件、每本小说独立、启用开关制（三项选型经用户确认，设计规格见 Git 历史）
 
 - **背景**：用户提出新增「参考文风」模块——结构界面维护一份或多份文本，生成正文时写作模型参考其文风；需新增数据库表，文本内容存库还是存文件由建议定夺。
 - **决策一：内容直接进库（TEXT 列），不落文件、无 file_path**：`documents`「正文存文件、库留路径」的三个动机对文风均不成立——①正文是人类阅读产物（`<小说>/<部>/<章>.md` 层级目录供文件系统翻阅），文风是喂 LLM 的素材、经 UI 粘贴录入，无目录组织诉求；②正文体量随章节线性增长，文风小而恒定（每本通常 1~3 份、表单软上限 2 万字符）；③正文列表查询可懒加载（列表读元数据、按需读文件），文风每次生成正文都全量注入 prompt，无懒加载优化空间。而存文件需背负 documents 真实背过的全套生命周期复杂度（rename 联动迁移 updateFilePaths、deleteNovel 逐文件清理、文件缺失读取兜底）——存库后全部消解：备份即单个 novel.db、删除一条级联 SQL、改名零联动。「文档 ID 链接」的适用场景（大体量 + 人类可读产物 + 文件系统直接编辑）一条不占。
@@ -281,7 +283,7 @@
 - **决策三：启用开关制（enabled 默认 1），生成正文只注入启用条目**：并存多份风格时切换试用不必反复删建；一个 boolean 列的成本换真实灵活性。注入点在 prompt 尾部（【下一章】块后、写作要求前）——长样本不推远核心上下文且紧邻风格指令；写作要求附「模仿叙事语言/句式节奏/描写风格，不抄袭具体情节与专有名词」防样本情节渗入正文；无启用文风零注入零通知（行为与无此功能逐字节一致，文风为可选增强不设前置校验）。
 - **结论**：SCHEMA_VERSION 15（纯新增 style_references 表，CREATE IF NOT EXISTS 幂等）；StyleReferenceStore CRUD + query CLI 三命令（add-style / update-style / delete-style，无 LLM 会话——文风维护是纯文本操作）+ novelDetail.styleReferences 契约；结构树「🖋️ 文风」组（大纲之后）+ StyleEditForm（新建/编辑共用，编辑态附删除 confirm）；编辑面软上限 2 万字符为 UI 校验、schema 不设 max（历史数据与大样本合法输入不被拒）。AC：typecheck 3 工程 / lint / 319 用例全过（净增 12）；真实库副本迁移 13→15 实跑无损（八表行数逐一一致），真实库未动；真实 LLM 端到端待用户复验。
 
-## 2026-10-09 伏笔回收规划：幕→章两级自动绑定 + 手动编辑，全局章序支撑顺序不变量（两途径方案由用户提出并指示执行，设计规格 `docs/superpowers/specs/2026-10-09-foreshadow-recovery-planning-design.md`）
+## 2026-10-09 伏笔回收规划：幕→章两级自动绑定 + 手动编辑，全局章序支撑顺序不变量（两途径方案由用户提出并指示执行，设计规格见 Git 历史）
 
 - **背景**：伏笔「登场」链路闭环（大纲挂幕→章节规划绑定→手动编辑修正），但「回收」（recoverChapterIds）无任何写入来源——回收状态流转、章卡回收徽标空转。用户给出两途径方案并指示执行：①手动编辑回收章（须在登场章之后）；②大纲/章节规划时同步规划回收，顺序为幕→章（大纲挂回收幕→该幕章节规划时绑具体回收章）。
 - **决策一：全局章节序 = 部 sort → 幕 sort → 章 sort 深度优先组合（用户指出的方向）**：outlines.sort 仅同父级内唯一（幕内章序），跨幕比较须组合部/幕序。agent 侧 `buildChapterOrder`（intake 校验）与客户端 `chapter-order.ts`（表单过滤）各实现一份约 15 行纯函数——shared 保持纯 zod 层不放运行时函数，两份实现各自贴合输入类型。
@@ -290,7 +292,7 @@
 - **决策四：编辑面回收章语义从「保留现值」改为「随编辑覆盖/清空」**：2026-10-07 伏笔编辑落地时回收章不入 patch（回收流未建，防误清）；本需求编辑面开放回收章多选，未勾选=清空全部回收章（与 characterIds 空选清空对齐），回收幕不受编辑影响（由大纲链写入，手动编辑回收幕另起需求）。
 - **结论**：SCHEMA_VERSION 14（foreshadows 增 recover_act_node_id）；回收状态仍手动维护（绑定回收章后不自动流转 recoveryStatus——「全部回收点已写完」无判定依据）。AC：typecheck / lint / 302 用例全过（净增 13）；真实库副本迁移无损；真实 LLM 端到端待用户复验。
 
-## 2026-10-09 大纲与章节规划地点自动入库：确定性入库 + schema 演进（三项选型经用户确认，设计规格 `docs/superpowers/specs/2026-10-09-location-auto-intake-design.md`）
+## 2026-10-09 大纲与章节规划地点自动入库：确定性入库 + schema 演进（三项选型经用户确认，设计规格见 Git 历史）
 
 - **背景**：locations 表自 2026-09-23 数据层先行落地后无任何读写方（query CLI 不读、客户端不展示、创作流不写）。需求对齐角色/伏笔的「清单连带确认 → 确认后自动执行」模式接入地点采集。关键张力：现有 locationSchema 是地图坐标导向（x/y/layer 必填），而大纲/规划能提炼的地点信息本质是「名字+一句话定位」。
 - **决策一：接入范围 = 大纲（新建+重生成）+ 单幕章节规划三处，正文生成不接**：「生成章节内容」经确认解读为章节规划——有确认门，地点清单可随大纲/规划连带确认后再入库，模式与角色/伏笔完全对齐；正文生成会话是写作模型单轮、无确认门，地点无法连带确认就静默入库，破坏「写库前透明可拦截」的确认门体系。
@@ -302,21 +304,21 @@
 - **执行语义补充（设计定稿）**：地点入库块置于角色自动入库**之前**——毫秒级同步代码先行完成即「与角色同批次」（用户诉求「和角色同步进行」），不做 Promise.all 并发（两路 notify 在协议流/终端交错，并发收益为零）；重生成时地点**只增不改**——兜底 diff 对全库地点名，旧版入库地点保留不动。
 - **结论**：shared schema 演进 + newLocationSchema + 视图/查询契约；12→13 locations 表重建迁移（放宽 NOT NULL 按官方重建流程，守卫 7~12 含表缺失兜底）；location-intake.ts 确定性入库模块；两 Agent list_locations 工具与清单入参；三编排接入；客户端最小展示。AC：typecheck 3 工程 / lint / 289 用例全过（净增 21）；真实库副本迁移 12→13 无损；真实 LLM 端到端待用户复验。
 
-## 2026-10-07 结构树伏笔组与预览编辑：patch 编辑语义与按幕分组（两项范围决策经用户确认，SDD 计划 `docs/superpowers/plans/2026-10-07-foreshadow-tree-edit.md`）
+## 2026-10-07 结构树伏笔组与预览编辑：patch 编辑语义与按幕分组（两项范围决策经用户确认，SDD 计划见 Git 历史）
 
 - **背景**：伏笔已入库并可在章卡按章查看，但结构树无伏笔入口——无法按幕总览、无法点击单条查看与修改；`ForeshadowStore.updateForeshadow` 的 patch 能力（含服务角色同小说校验）闲置。本需求补齐结构树伏笔组 + 右栏预览编辑；两项关键取舍落盘。
 - **决策一：编辑走「完整卡转 patch」而非全量覆盖——可选空=null 清空、回收章不入 patch 保留现值**：`updateForeshadow` 的 patch 语义是 undefined=不动 / null=清空 / 值=覆盖，与角色编辑的全量覆盖（updateCharacter 整卡替换）天然不同——若表单可选项空值映射为 undefined，用户「清空埋线方式」会被静默忽略（不动旧值）；映射为 null 才真实清空。`recoverChapterIds` 不入 patch：回收章绑定属写作期回收流（多步回收、状态流转），编辑面暂不暴露，保留现值避免表单无意清掉回收记录。登场章（appearChapterId）与服务角色（characterIds）纳入编辑——绑定修正正是伏笔编辑的主要用途（错绑唯一的人工修正手段）。
 - **决策二：结构树伏笔按埋设幕两级分组，幕分组行不触发选中、stale 归档旧幕归「未绑幕」组**：按幕分组（actNodeId）对齐数据的天然归属（大纲阶段挂幕入库），幕顺序对齐当前大纲树——导航上下文清晰；幕分组行仅作收起控制不触发选中，避免伏笔组内点击跳转到大纲预览的语义混乱。actNodeId 为 null **或不在当前版本 act 列表**（归档旧幕）的伏笔统一归「未绑幕」组——归档旧幕的伏笔若静默不可见，库中有数据树上看不到（用户无从知晓）；归组可见 + 预览兜底显示原 ID，历史数据可追溯。
 - **结论**：shared `foreshadowEntry` 增 `actNodeId: string | null`；query CLI `update-foreshadow <novelId> <foreshadowId> <伏笔JSON>`（`toForeshadowPatch` 转换，返回更新后条目）；Electron `library:updateForeshadow` IPC 链；StructureTreePanel 伏笔组（两级收起）+ ForeshadowPreview 只读卡 + ForeshadowEditForm（全字段含登场章下拉与服务角色多选）。AC：typecheck 3 工程 / lint / 268 用例全过（净增 3）；GUI（树分组、预览、编辑流）待用户人工验收。
 
-## 2026-10-07 章节预览伏笔展示：登场 + 回收两组都展示、幕卡不动（范围决策经用户确认，设计规格 `docs/superpowers/specs/2026-10-07-chapter-foreshadow-preview-design.md`）
+## 2026-10-07 章节预览伏笔展示：登场 + 回收两组都展示、幕卡不动（范围决策经用户确认，设计规格见 Git 历史）
 
 - **背景**：伏笔已随大纲与章节规划确定性入库（登场章经 `appearChapterId` 绑定），但 `novelDetail` 查询契约不含伏笔、客户端零展示——用户预览章节时无从看到「本章埋了什么、回收了什么」，正文写作与核对无从对齐。两项范围决策经用户确认，无新架构取舍，仅落盘范围界定。
 - **决策一：「本章涉及」= 登场 + 回收都展示，而非只展示登场**：登场（`appearChapterId` 命中本章）与回收（`recoverChapterIds` 含本章）分别带「登场 / 回收」徽标，同一伏笔可两组各显示一条；回收数据当前无写入来源（回收流转 UI 为后续需求），过滤分支零成本预留，回收流落地后立即生效。
 - **决策二：幕卡不动，仅章卡展示**：幕下未绑登场章的伏笔不在本次范围——章卡才是写作期核对伏笔的落点；伏笔增删 / 编辑 / 回收流转管理 UI 亦不做。
 - **结论**：shared `novelDetail.foreshadows`（`foreshadowSchema.extend({ id })`）+ query CLI `buildNovelDetail` 读 ForeshadowStore 全量行（按入库顺序）+ 客户端 `toChapterForeshadows` 过滤解析（服务角色 ID → 名字，未匹配兜底原 ID）与章卡「伏笔」区块渲染（`[登场/回收] 表面行为 ⇢ 隐藏真相（注意度 N，服务：名字…）`，无则不渲染）。AC：typecheck 3 工程 / lint / 265 用例全过（净增 3）；GUI 观感待用户人工验收。
 
-## 2026-10-06 大纲与章节规划伏笔接入：act 列精确圈定回传 + 确定性入库（任务包经用户确认，SDD 计划 `docs/superpowers/plans/2026-10-06-foreshadow-intake.md`）
+## 2026-10-06 大纲与章节规划伏笔接入：act 列精确圈定回传 + 确定性入库（任务包经用户确认，SDD 计划见 Git 历史）
 
 - **背景**：foreshadows 表自 2026-09-24 起已有完整 CRUD（数据层先行，采集为后续需求）。创作流伏笔采集缺口：大纲与章节规划时模型安排的伏笔只存在于大纲 / 概述文本里，库中无行——写作期正文无从按伏笔表面行为落笔，回收状态流转无从启动。需求：大纲 Agent `save_outline` 与章节 Agent `save_chapters` 附「未创建伏笔清单」随确认门连带确认，确认入库后自动入库；章节规划另把本幕未绑伏笔回传 LLM 绑定登场章。四项关键取舍一并落盘。
 - **决策一：foreshadows 增 `act_node_id` 列按幕精确圈定回传，而非全书伏笔全量回传**：
@@ -328,7 +330,7 @@
 - **决策四：伏笔入库走确定性代码（`foreshadow-intake.ts`），而非 LLM Agent（与角色链路的差异论证）**：角色自动创建需要「依据世界观与大纲为每个新角色扩写 13 字段完整角色卡」——生成任务必须 LLM（ReAct + save_character 逐卡入库，守卫拒绝后模型自行修正重试）；伏笔清单本身已是结构化数据（表面行为 / 隐藏真相 / 注意度都由大纲或章节 Agent 产出且在确认门过目过），入库只需「幕名 / 章名 → 节点 ID、角色名 → 角色 ID」的查表映射——确定性代码零 LLM 调用、零漂移、零 token 成本，错误处理收敛为「跳过 + notify」而非「重试循环」。挂幕而非挂章（大纲阶段章尚不存在），登场章由章节规划阶段的绑定指令补齐——两阶段各取当时已存在的最小锚点。
 - **结论**：SCHEMA_VERSION 12 + `listUnboundByAct` + shared 伏笔清单三变体与绑定 schema + `workflows/foreshadow-intake.ts`（resolveCharacterIds / plantOutlineForeshadows / plantChapterForeshadows）+ 两 Agent 结构化入参（save_outline 附 newForeshadows 挂幕；save_chapters 附 newForeshadows 登场章 + foreshadowBindings 序号绑定）+ 两编排确认入库后（角色入库之后）确定性入库 + CLI / 客户端确认视图伏笔与绑定区块渲染。AC：typecheck 3 工程 / lint / 262 用例全过（净增 19）；真实库副本 11→12 迁移实跑数据无损；真实 LLM 端到端待用户复验（大纲确认门观察伏笔清单展示与确认后入库、章节规划观察未绑伏笔回传与绑定生效）。
 
-## 2026-10-06 章节规划新增角色梳理与自动入库（任务包经用户确认，SDD 计划 `docs/superpowers/plans/2026-10-06-chapter-plan-new-characters.md`）
+## 2026-10-06 章节规划新增角色梳理与自动入库（任务包经用户确认，SDD 计划见 Git 历史）
 
 - **背景**：单幕章节规划（`planActChapters`）时模型同样会引入角色库中没有的新角色（本幕登场的反派、配角等），此前只存在于章节概述文本里——写正文时没有角色卡可依；且章节 Agent 上下文不读角色库，概述无法点名已有角色、易虚构重复。需求：`save_chapters` 附新增角色清单随规划进确认门，确认后自动填充角色卡入库（复用上一需求的 `autoCreateCharacters` / `filterNewCharacters`），概述尽量点名出场角色。三个关键取舍一并落盘。
 - **决策一：新增角色清单取顶层 newCharacters（名字 + 一句话定位、定位注明登场章，如「第3章登场·血宗打手」），而非按章归属（每章嵌自己的新角色子清单）**：
@@ -345,7 +347,7 @@
   - **注入可替换**：`PlanActChaptersOptions` 增 `worldviewStore` / `characterStore`（缺省默认 SQLite store，测试替换），`planChapters` 增第三参 `{ novelId, characterStore }`
 - **结论**：shared `chapterPlanViewSchema` 可选 `newCharacters` + 章节 Agent `list_characters` 工具与 `saveChaptersInputSchema` 结构化入参（产物 `ChapterPlanSubmission = plan + newCharacters`）+ planActChapters 世界观前置校验与确认入库后兜底 diff 自动创建 + `autoCreateCharacters` extraContext + CLI renderView / 客户端 ViewCard 清单渲染。AC：typecheck 3 工程 / lint / 243 用例全过（净增 10）；真实 LLM 端到端待用户复验（客户端幕卡「规划本幕章节」走确认门，观察清单展示、概述点名角色、确认后自动入库）。
 
-## 2026-10-06 大纲新增角色结构化输出与自动入库（任务包经用户确认，SDD 计划 `docs/superpowers/plans/2026-10-06-outline-new-characters.md`）
+## 2026-10-06 大纲新增角色结构化输出与自动入库（任务包经用户确认，SDD 计划见 Git 历史）
 
 - **背景**：大纲生成时模型会引入角色库中不存在的新角色（反派、配角等），此前只存在于大纲文本里——写作期按幕规划章节、写正文时这些角色没有角色卡（内核 / 背景 / 创作目的等结构化设定），世界观约束与人物弧光无从落地。需求：大纲 Agent 生成大纲时把「新增角色」结构化输出，用户确认大纲后自动填充角色卡入库。三个关键机制各有取舍，一并落盘。
 - **决策一：角色自动创建走 ReAct 循环 + save_character 终态工具（方案 A），而非编排层 for 循环 generateObject / 单次 generateObject 数组生成**：
@@ -618,7 +620,7 @@
 
 ## 2026-09-21 客户端三栏浏览 UI：书库读数走 agent 一次性查询 CLI
 
-- **背景**：客户端从「单次创作会话」升级为三栏浏览主界面（左栏小说列表 / 中栏世界观·角色·大纲结构树 / 右栏预览），需要读 SQLite 库；Electron 主进程是 Node 运行时，无法直接用 agent 侧 `bun:sqlite` store 层。设计规格 `docs/superpowers/specs/2026-09-21-client-browse-ui-design.md`（布局形态 / 创作共存方式 / 读数架构三项关键决策经用户选择确认）。
+- **背景**：客户端从「单次创作会话」升级为三栏浏览主界面（左栏小说列表 / 中栏世界观·角色·大纲结构树 / 右栏预览），需要读 SQLite 库；Electron 主进程是 Node 运行时，无法直接用 agent 侧 `bun:sqlite` store 层。设计规格见 Git 历史（布局形态 / 创作共存方式 / 读数架构三项关键决策经用户选择确认）。
 - **备选方案**（读数架构，用户选定方案 1）：
   1. **agent 侧一次性查询 CLI**（选定）：main spawn `bun run apps/agent/src/query.ts list|get`，stdout 单行 JSON，shared query schema 双端复验
   2. Electron 主进程直读 SQLite（node:sqlite / better-sqlite3）：免子进程，但绕过 store 层双向 zod 校验，且引入原生依赖 / 实验性 API 兼容负担
@@ -633,7 +635,7 @@
 
 ## 2026-09-19 Monorepo 改造 + Electron 客户端：agent 独立 Bun 进程 + UiChannel 交互抽象 + stdio JSON 协议
 
-- **背景**：为 agent 添加 Electron 桌面客户端并将仓库升级为 monorepo。设计规格见 `docs/superpowers/specs/2026-09-19-monorepo-electron-client-design.md`（经头脑风暴与用户逐节审查）。
+- **背景**：为 agent 添加 Electron 桌面客户端并将仓库升级为 monorepo。设计规格见 Git 历史（经头脑风暴与用户逐节审查）。
 - **备选方案**（运行形态）：
   1. **agent 独立 Bun 进程**（选定）：Electron 只做 UI 壳，main spawn `bun run headless.ts`，stdio JSON 行协议通信
   2. agent 嵌入 Electron 主进程（Node 运行时）：须剥离 `bun:sqlite` / `Bun.randomUUIDv7` / `bun:test` 全部 Bun 专属依赖，交互层全重做，丧失 Bun 优势
