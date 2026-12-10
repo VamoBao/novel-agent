@@ -154,7 +154,7 @@ export const revisionSchema = z.object({
         field: z.enum(WORLDVIEW_FIELDS),
         op: z.enum(REVISION_OPS),
         at: z.number().int().positive().optional().describe("禁忌序号，从 1 起"),
-        expected: z.string().min(1).optional().describe("该条禁忌的当前原文，必须与快照一致"),
+        expected: z.string().min(1).optional().describe("该条禁忌在批内的当前原文；同批先改后删时用改后的文本，序号仍按批开始编号"),
         value: z.string().min(1).optional().describe("新内容"),
       }),
     )

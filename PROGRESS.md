@@ -12,7 +12,7 @@
 
 ## 已完成
 
-- 2026-12-10 [feat] 世界观确认门与按反馈修订（复杂需求，[设计规格](docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md) / [实现计划](docs/superpowers/plans/2026-12-10-worldview-confirm-gate.md)，决策见 DECISIONS）。世界观入库前必经作者确认：`submit_worldview` 首次携带整稿、可选字段必须显式给出，确认即写带格式标记的接纳凭据，写库仍在 `persist` 阶段与阶段推进同事务；拒绝时按标点切分反馈短句，模型经 `revise_worldview` 按字段批量修订（整批成功或整批拒绝，禁忌按序号加原文定位），提交前核对每个短句被处理或标为无需修改，确认卡逐处列出响应的短句、字段与新旧值及未采纳项；入库后不再重复展示。草稿由工具结果携带的快照重建（取版本号最大者），确认进行中的并行修改与重复提交被拒，步数用尽时由代码兜底出确认卡。任务 1~7 完成；全量 1007 项（90 文件）、四工程 typecheck、lint 通过；Electron 浅暗与宽窄目视检查未在本机执行，真实模型人工验收待进行。遗留：`runReactAgent` 未设 `toolCallConcurrency`，角色 Agent 的写字段与终态工具存在同类并发窗口（已登记后续建议）。
+- 2026-12-10 [feat] 世界观确认门与按反馈修订（复杂需求，[设计规格](docs/superpowers/specs/2026-12-10-worldview-confirm-gate-design.md) / [实现计划](docs/superpowers/plans/2026-12-10-worldview-confirm-gate.md)，决策见 DECISIONS）。世界观入库前必经作者确认：`submit_worldview` 首次携带整稿、可选字段必须显式给出，确认即写带格式标记的接纳凭据，写库仍在 `persist` 阶段与阶段推进同事务；拒绝时按标点切分反馈短句，模型经 `revise_worldview` 按字段批量修订（整批成功或整批拒绝，禁忌按序号加原文定位），提交前核对每个短句被处理或标为无需修改，确认卡逐处列出响应的短句、字段与新旧值及未采纳项；入库后不再重复展示。草稿由工具结果携带的快照重建（取版本号最大者），确认进行中的并行修改与重复提交被拒，步数用尽时由代码兜底出确认卡。任务 1~7 完成；全量 1013 项（90 文件）、四工程 typecheck、lint 通过；Electron 浅暗与宽窄目视检查未在本机执行，真实模型人工验收待进行。遗留：`runReactAgent` 未设 `toolCallConcurrency`，角色 Agent 的写字段与终态工具存在同类并发窗口（已登记后续建议）。
 
 - 2026-12-09 [docs] 架构文档分层：根 ARCHITECTURE.md 改为架构文档索引（模块文档目录、系统边界、依赖方向、跨模块不变式、维护约定），新增 apps/agent、apps/client、packages/shared 三份模块架构，workflows 模块文档补回链；AGENTS.md 的目录、恢复与伏笔细节改为只指引根索引，feature-check-guide 与 README 的架构入口同步改指索引。同步删除 workflows/PROGRESS.md 的更早模块待办与重复登记，修正「角色润色未接入运行持久化」「未来写作工作流」等失真表述。
 

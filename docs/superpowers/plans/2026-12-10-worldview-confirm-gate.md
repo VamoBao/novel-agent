@@ -125,9 +125,9 @@
 ## 验证记录（2026-12-10）
 
 - 任务 1~6 全部实现：shared 世界观视图新增可选的本轮改动与未采纳项；`worldview-agent/revision.ts` 覆盖短句切分、批量修改、覆盖核对、消息重建与确认视图；`index.ts` 接入确认门、批量修订、并发守卫、带格式标记的接纳凭据与步数兜底；CLI 与客户端确认卡渲染更新；`create-novel.ts` 去掉入库后的重复展示。
-- 用例：`revision.test.ts` 22 项；`create-novel.test.ts` 新增确认门 10 项（返回表全行、漏引短句、禁忌定位与删最后一条、步数兜底、断点 A 与全链路断点 B）；`react-loop.test.ts` 断点 B~F（替身按步回报 `onStepEnd`，工具结果携带真实返回值）；`react-persist-failure.test.ts` 新增真实 SDK 并行提交守卫探针；客户端 `WorldviewConfirm.interaction.test.tsx`。
+- 用例：`revision.test.ts` 24 项；`create-novel.test.ts` 新增确认门 11 项（返回表全行、漏引短句、禁忌定位与删最后一条、步数兜底、断点 A 与全链路断点 B）；`react-loop.test.ts` 断点 B~F（替身按步回报 `onStepEnd`，工具结果携带真实返回值）；`react-persist-failure.test.ts` 新增真实 SDK 并行提交守卫探针；客户端 `WorldviewConfirm.interaction.test.tsx`。
 - 覆盖范围：断点 A、B 沿 `createNovel` 全链路验证；C~F 在世界观阶段夹具（真实运行实例、真实消息形状、真实 SQLite）上验证。
-- 全量 `bun run test` 1007 项（90 文件）通过；四工程 `bun run typecheck`、`bun run lint` 通过。
+- 全量 `bun run test` 1013 项（90 文件）通过；四工程 `bun run typecheck`、`bun run lint` 通过。
 - 复核修正（2026-12-10）：按代码复核补齐 5 项——兜底确认卡展示「仍未处理的反馈」并让确认文案带数量（视图新增 `unaddressed`，客户端与 CLI 渲染）；修订标题兼顾只有 ignored 的轮次（「已核对你的反馈」）；prompt、工具描述与规格补「同批先改后删时 expected 用改后文本」；CLI 的「本轮改动」移到字段之前；`toolCallConcurrency` 登记为 workflows 优化 9。
 - 未验证：Electron 隔离数据目录下的浅暗主题与宽窄窗口目视检查未在本机执行；真实模型的短句引用与原文回填遵守程度需要人工验收。
 - 人工验收步骤：在 Electron 中新建小说并完成首轮世界观确认；拒绝后一次写三处修改，核对确认卡上的三处改动与出处；把某条禁忌的序号说错、或尝试删除最后一条，观察退回与提示；继续到角色阶段，确认流程不中断。
