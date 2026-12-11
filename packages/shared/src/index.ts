@@ -1,3 +1,4 @@
+export * from "./identity";
 export { worldviewSchema, type Worldview } from "./worldview";
 export {
   workflowKindSchema,

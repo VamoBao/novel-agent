@@ -61,14 +61,14 @@ export async function refineForeshadowRecoveries(
         })) };
       });
       const errors = validateChapterForeshadowPlan({
-        ...submission.plan, newForeshadows: refined, newLocations: submission.newLocations,
+        ...submission.plan, newCharacters: submission.newCharacters, newForeshadows: refined, newLocations: submission.newLocations,
         foreshadowBindings: [], foreshadowRecoverBindings: [],
       }, input, { unboundForeshadows: [], recoverableForeshadows: [] });
       if (errors.length > 0) return { ok: false as const, error: errors.join("；") };
       const confirmed = await channel.askConfirm("后续幕已有章节，以上伏笔回收细化是否确认？", {
         default: true,
         view: { kind: "chapter-plan", actName: input.actName, actSummary: input.actSummary,
-          keyPlotPoints: [...input.keyPlotPoints], plan: submission.plan, newForeshadows: refined,
+          keyPlotPoints: [...input.keyPlotPoints], plan: submission.plan, directory: submission.directory, newCharacters: submission.newCharacters, newForeshadows: refined,
           newLocations: submission.newLocations, foreshadowBindings: submission.foreshadowBindings,
           foreshadowRecoverBindings: submission.foreshadowRecoverBindings },
       });

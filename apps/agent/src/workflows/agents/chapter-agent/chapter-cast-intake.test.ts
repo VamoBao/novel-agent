@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "../../../state/db";
 import { NovelStore } from "../../../state/novel-store";
-import { CharacterStore, type StoredCharacter } from "../../../state/character-store";
+import { CharacterStore } from "../../../state/character-store";
 import { OutlineStore } from "../../../state/outline-store";
+import { WorkflowInstanceStore } from "../../../state/workflow-instance-store";
+import { resolver, confirmIdentities, directory, identityError } from "../../identity";
 import { FakeChannel } from "../../../ui/fake-channel";
 
 const { bindChapterCasts } = await import("./chapter-cast-intake");
@@ -22,10 +24,6 @@ function makeCharacter(name: string) {
     creationPurpose: "登场角色绑定测试用角色",
     endingDirection: "结局未定",
   };
-}
-
-function cast(name: string, role = `${name}定位`) {
-  return { name, role };
 }
 
 /** 建库 + 1 部 1 幕 + 指定章名的章节点（返回 store 与章节点列表） */
@@ -45,94 +43,73 @@ function setupWithChapters(dbPath: string, chapterNames: string[]) {
   return { db, outlineStore, chapterNodes };
 }
 
-describe("bindChapterCasts", () => {
-  test("按序对齐解析名字→ID 单事务回填；跨章同名各自绑定；返回统计", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "novel-intake-cast-"));
-    tempDir = dir;
-    const { db, outlineStore, chapterNodes } = setupWithChapters(join(dir, "t.db"), [
-      "第一章·雨夜",
-      "第二章·来客",
-    ]);
-    const characterStore = new CharacterStore(db);
-    const chen = characterStore.addCharacter(NOVEL, makeCharacter("陈默"));
-    const zhou = characterStore.addCharacter(NOVEL, makeCharacter("老周"));
-    const characters: StoredCharacter[] = [chen, zhou];
-    const channel = new FakeChannel([]);
-
-    const result = bindChapterCasts({
-      novelId: NOVEL,
-      chapters: [
-        { name: "第一章·雨夜", summary: "概述", characters: [cast("陈默", "本章主视角"), cast("老周")] },
-        { name: "第二章·来客", summary: "概述", characters: [cast("陈默")] },
-      ],
-      chapterNodes,
-      characters,
-      channel,
-      outlineStore,
-    });
-    expect(result).toEqual({ boundChapters: 2, totalBindings: 3, skipped: [] });
-    expect(channel.notifies).toHaveLength(0);
-    expect(outlineStore.getOutlineNode(chapterNodes[0]!.id)?.node.characterIds).toEqual([chen.id, zhou.id]);
-    expect(outlineStore.getOutlineNode(chapterNodes[1]!.id)?.node.characterIds).toEqual([chen.id]);
+describe("角色身份与登场绑定", () => {
+  test("归并重审同章作用，所有伏笔复用身份，跨章作用独立", async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "cast-"));
+    const path = join(tempDir, "cast.db");
+    const { db, outlineStore, chapterNodes } = setupWithChapters(path, ["来信", "真相"]);
+    const store = new CharacterStore(db);
+    const lin = store.addCharacter(NOVEL, makeCharacter("林衡"));
+    const root = new WorkflowInstanceStore(db).createRoot({ kind: "plan-chapters", novelId: NOVEL, targetId: chapterNodes[0]!.node.parentId });
+    const alias = { kind: "new" as const, tempId: "N2" };
+    const existing = { kind: "existing" as const, characterId: lin.id };
+    const shen = { kind: "new" as const, tempId: "N1" };
+    const proposal = {
+      newCharacters: [{ tempId: "N1", name: "沈砚", description: "送信人" }, { tempId: "N2", name: "林掌门", description: "掌门" }],
+      plan: { chapters: [
+        { name: "来信", summary: "蒙面", characters: [{ characterRef: alias, role: "蒙面" }, { characterRef: existing, role: "试探" }, { characterRef: shen, role: "送信" }] },
+        { name: "真相", summary: "揭晓", characters: [{ characterRef: shen, role: "承认伪造" }] },
+      ] },
+      newForeshadows: [{ characterRefs: [shen, alias, existing] }],
+    };
+    const rows = directory(store, NOVEL);
+    expect(identityError(proposal, rows)).toBeUndefined();
+    expect(identityError(proposal, [])).toContain("未知角色");
+    expect(identityError({ ...proposal, newCharacters: [] }, rows)).toContain("未知角色");
+    const channel = new FakeChannel([false, "归并「林掌门」", "1. 林衡 · 配角", "蒙面试探", true]);
+    await confirmIdentities(channel, proposal, rows, () => ({ kind: "chapter-plan", actName: "幕", actSummary: "梗概", keyPlotPoints: ["信"], plan: proposal.plan }));
+    expect(proposal.newForeshadows[0]?.characterRefs).toEqual([shen, existing]);
+    expect(proposal.newCharacters).toHaveLength(1);
+    db.exec("CREATE TRIGGER reject_mapping BEFORE INSERT ON planned_characters BEGIN SELECT RAISE(ABORT,'中断'); END");
+    const commit = () => store.commitPlanned(NOVEL, root.id, "N1", makeCharacter("沈砚"), () => {});
+    expect(commit).toThrow("中断");
+    expect(store.listCharacters(NOVEL)).toHaveLength(1);
+    db.exec("DROP TRIGGER reject_mapping");
+    const saved = commit();
+    expect(commit().id).toBe(saved.id);
+    const second = new WorkflowInstanceStore(db).createRoot({ kind: "regen-outline", novelId: NOVEL });
+    expect(store.planned(NOVEL, second.id, "N1")).toBeNull();
+    expect(() => store.commitPlanned(NOVEL, second.id, "N1", makeCharacter("沈砚"), () => {})).toThrow("已有角色");
+    const another = store.commitPlanned(NOVEL, second.id, "N1", makeCharacter("沈安"), () => {});
+    expect(another.id).not.toBe(saved.id);
+    const resolve = resolver(store, NOVEL, root.id);
+    const actNodeId = chapterNodes[0]!.node.parentId!;
+    bindChapterCasts({ novelId: NOVEL, actNodeId, chapters: proposal.plan.chapters, resolve, outlineStore,
+      chapterNodes: chapterNodes.map(c => ({ id: c.id, name: c.node.name })) });
     db.close();
+    const reopened = OutlineStore.open(path);
+    expect(reopened.getOutlineNode(chapterNodes[0]!.id)?.node.cast).toEqual([
+      { characterId: lin.id, name: "林衡", role: "蒙面试探" }, { characterId: saved.id, name: "沈砚", role: "送信" },
+    ]);
+    expect(reopened.getOutlineNode(chapterNodes[1]!.id)?.node.cast?.[0]?.role).toBe("承认伪造");
+    reopened.close();
   });
 
-  test("未匹配名逐条剔除并警告；整章全未匹配保持 null 不绑；章内同名去重", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "novel-intake-cast-skip-"));
-    tempDir = tempDir || dir;
-    const { db, outlineStore, chapterNodes } = setupWithChapters(join(dir, "t.db"), [
-      "第一章·雨夜",
-      "第二章·来客",
-    ]);
-    const characterStore = new CharacterStore(db);
-    const chen = characterStore.addCharacter(NOVEL, makeCharacter("陈默"));
-    const channel = new FakeChannel([]);
-
-    const result = bindChapterCasts({
-      novelId: NOVEL,
-      chapters: [
-        { name: "第一章·雨夜", summary: "概述", characters: [cast("陈默"), cast("陈默", "重复"), cast("路人们")] },
-        { name: "第二章·来客", summary: "概述", characters: [cast("无名氏A"), cast("无名氏B")] },
-      ],
-      chapterNodes,
-      characters: characterStore.listCharacters(NOVEL),
-      channel,
-      outlineStore,
-    });
-    expect(result.boundChapters).toBe(1);
-    expect(result.totalBindings).toBe(1);
-    expect(result.skipped).toEqual(["路人们", "无名氏A", "无名氏B"]);
-    expect(outlineStore.getOutlineNode(chapterNodes[0]!.id)?.node.characterIds).toEqual([chen.id]);
-    // 整章全未匹配：不传条目，保持未绑定（null），schema 空数组被拒的语义由此保证
-    expect(outlineStore.getOutlineNode(chapterNodes[1]!.id)?.node.characterIds).toBeNull();
-    expect(channel.notifies.some((n) => n.includes("「路人们」未在角色库中匹配"))).toBe(true);
-    expect(channel.notifies.some((n) => n.includes("「无名氏A」未在角色库中匹配"))).toBe(true);
-    db.close();
-  });
-
-  test("章节点数少于规划章数：警告并按最小长度对齐绑定", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "novel-intake-cast-align-"));
-    tempDir = tempDir || dir;
-    const { db, outlineStore, chapterNodes } = setupWithChapters(join(dir, "t.db"), ["第一章·雨夜"]);
-    const characterStore = new CharacterStore(db);
-    const chen = characterStore.addCharacter(NOVEL, makeCharacter("陈默"));
-    const channel = new FakeChannel([]);
-
-    const result = bindChapterCasts({
-      novelId: NOVEL,
-      chapters: [
-        { name: "第一章·雨夜", summary: "概述", characters: [cast("陈默")] },
-        { name: "第二章·来客", summary: "概述", characters: [cast("陈默")] },
-      ],
-      // 只传 1 个章节点（防御性对齐场景）
-      chapterNodes: [chapterNodes[0]!],
-      characters: characterStore.listCharacters(NOVEL),
-      channel,
-      outlineStore,
-    });
-    expect(result.boundChapters).toBe(1);
-    expect(channel.notifies.some((n) => n.includes("章节点数（1）少于规划章数（2）"))).toBe(true);
-    expect(outlineStore.getOutlineNode(chapterNodes[0]!.id)?.node.characterIds).toEqual([chen.id]);
+  test("中间章缺失、错书、空作用和重复均回滚全批", () => {
+    const { db, outlineStore, chapterNodes } = setupWithChapters(":memory:", ["甲", "乙", "丙"]);
+    const store = new CharacterStore(db);
+    const characterId = store.addCharacter(NOVEL, makeCharacter("林衡")).id;
+    new NovelStore(db).createNovel({ id: "other" });
+    const other = store.addCharacter("other", makeCharacter("林衡")).id;
+    const entries = chapterNodes.map(c => ({ chapterId: c.id, characters: [{ characterId, role: "试探" }] }));
+    const actId = chapterNodes[0]!.node.parentId!;
+    for (const characters of [[], [{ characterId: other, role: "试探" }], [{ characterId, role: "　" }], [...entries[0]!.characters, ...entries[0]!.characters]]) {
+      expect(() => outlineStore.setChapterCharacters(NOVEL, actId, [entries[0]!, { ...entries[1]!, characters }])).toThrow();
+      expect(db.query("SELECT * FROM chapter_characters").all()).toEqual([]);
+    }
+    db.query("DELETE FROM outlines WHERE id=?").run(entries[1]!.chapterId);
+    expect(() => outlineStore.setChapterCharacters(NOVEL, actId, entries)).toThrow("章不存在");
+    expect(db.query("SELECT * FROM chapter_characters").all()).toEqual([]);
     db.close();
   });
 });

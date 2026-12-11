@@ -28,7 +28,8 @@ export function staleCastMigrations(
   node: OutlineNodeEntry,
   detail: NovelDetail,
 ): StaleCastMigration[] {
-  if (node.type !== "chapter" || node.characterIds === null) return [];
+  const ids = node.cast?.map(c => c.characterId) ?? node.characterIds;
+  if (node.type !== "chapter" || ids === null) return [];
   const document = detail.documents.find((entry) => entry.chapterId === node.id);
   if (!document) return [];
   const chapterOrder = globalChapterOrder(detail).get(node.id);
@@ -37,7 +38,7 @@ export function staleCastMigrations(
   const nameById = new Map(detail.characters.map((c) => [c.id, c.basicInfo.name]));
   const orderByChapter = globalChapterOrder(detail);
   const stale: StaleCastMigration[] = [];
-  for (const id of node.characterIds) {
+  for (const id of ids) {
     const name = nameById.get(id);
     if (name === undefined) continue;
     for (const migration of detail.migrations) {

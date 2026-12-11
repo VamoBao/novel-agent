@@ -60,7 +60,7 @@ describe("renderView", () => {
       kind: "outline",
       detail: "confirm",
       outline,
-      newCharacters: [{ name: "萧无咎", role: "反派·血宗宗主" }],
+      newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" }],
     });
     expect(withNew).toContain("本次大纲新增角色");
     expect(withNew).toContain("萧无咎——反派·血宗宗主");
@@ -80,14 +80,14 @@ describe("renderView", () => {
           {
             name: "第一章·雨夜",
             summary: "雨夜的剧情概述",
-            characters: [{ name: "林恒", role: "本章主视角" }],
+            characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }],
           },
           {
             name: "第二章·来客",
             summary: "来客的剧情概述",
             characters: [
-              { name: "林恒", role: "遭伏击的组织者" },
-              { name: "萧无咎", role: "血宗宗主·本章首次登场的主要反派" },
+              { characterRef: { kind: "new", tempId: "林恒" }, role: "遭伏击的组织者" },
+              { characterRef: { kind: "new", tempId: "萧无咎" }, role: "血宗宗主·本章首次登场的主要反派" },
             ],
           },
         ],
@@ -97,9 +97,9 @@ describe("renderView", () => {
     expect(text).toContain("本幕梗概：第1幕梗概");
     expect(text).toContain("1) 第1幕情节点");
     expect(text).toContain("拟分 2 章：");
-    expect(text).toContain("第1章 第一章·雨夜：雨夜的剧情概述（登场：林恒）");
+    expect(text).toContain("第1章 第一章·雨夜：雨夜的剧情概述（登场：林恒（拟新增） · 本章主视角）");
     expect(text).toContain(
-      "第2章 第二章·来客：来客的剧情概述（登场：林恒、萧无咎）",
+      "第2章 第二章·来客：来客的剧情概述（登场：林恒（拟新增） · 遭伏击的组织者、萧无咎（拟新增） · 血宗宗主·本章首次登场的主要反派）",
     );
   });
 
@@ -114,11 +114,11 @@ describe("renderView", () => {
           {
             name: "第一章·雨夜",
             summary: "雨夜夺脉",
-            characters: [{ name: "萧无咎", role: "血宗宗主·本章首次登场" }],
+            characters: [{ characterRef: { kind: "new", tempId: "萧无咎" }, role: "血宗宗主·本章首次登场" }],
           },
         ],
       },
-      newCharacters: [{ name: "萧无咎", role: "第1章登场·血宗宗主" }],
+      newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "第1章登场·血宗宗主" }],
     } as const;
     const withNew = renderView(view as never);
     expect(withNew).toContain("本次规划新增角色");
@@ -130,7 +130,7 @@ describe("renderView", () => {
   test("outline confirm：携带 newForeshadows 时渲染伏笔区块，缺失不渲染", () => {
     const withFs = renderView({
       kind: "outline", detail: "confirm", outline,
-      newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterNames: ["林恒"], actName: "第一幕", recoverActNames: ["第三幕"] }],
+      newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterRefs: [{ kind: "new", tempId: "林恒" }], actName: "第一幕", recoverActNames: ["第三幕"] }],
     } as never);
     expect(withFs).toContain("本次大纲伏笔");
     expect(withFs).toContain("[第一幕] 送信伏笔");
@@ -153,10 +153,10 @@ describe("renderView", () => {
       kind: "chapter-plan", actName: "第2幕", actSummary: "梗概", keyPlotPoints: ["情节点"],
       plan: {
         chapters: [
-          { name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] },
+          { name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] },
         ],
       },
-      newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterNames: ["林恒"], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第三幕", chapterNames: [] }] }],
+      newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第三幕", chapterNames: [] }] }],
       foreshadowBindings: [{ index: 1, chapterName: "第一章·雨夜" }],
     };
     const rendered = renderView(view as never);
@@ -170,7 +170,7 @@ describe("renderView", () => {
   test("outline confirm：伏笔单回收幕计划行内显示，缺失伏笔清单不显示", () => {
     const withRecover = renderView({
       kind: "outline", detail: "confirm", outline,
-      newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterNames: ["林恒"], actName: "第一幕", recoverActNames: ["第三幕"] }],
+      newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterRefs: [{ kind: "new", tempId: "林恒" }], actName: "第一幕", recoverActNames: ["第三幕"] }],
     } as never);
     expect(withRecover).toContain("回收幕：第三幕");
     const withoutRecover = renderView({
@@ -183,7 +183,7 @@ describe("renderView", () => {
     const text = renderView({
       kind: "outline", detail: "confirm", outline,
       newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 8,
-        characterNames: ["林恒"], actName: "第一幕", recoverActNames: ["第三幕", "终局幕"] }],
+        characterRefs: [{ kind: "new", tempId: "林恒" }], actName: "第一幕", recoverActNames: ["第三幕", "终局幕"] }],
     } as never);
     expect(text).toContain("回收幕：第三幕、终局幕");
   });
@@ -191,9 +191,9 @@ describe("renderView", () => {
   test("chapter-plan：新增伏笔展示多幕具体回收章与待细化计划", () => {
     const text = renderView({
       kind: "chapter-plan", actName: "第一幕", actSummary: "梗概", keyPlotPoints: [],
-      plan: { chapters: [{ name: "起行章", summary: "概述", characters: [{ name: "林恒", role: "主角" }] }] },
+      plan: { chapters: [{ name: "起行章", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "主角" }] }] },
       newForeshadows: [{ surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 8,
-        characterNames: ["林恒"], chapterName: "起行章", recoveryPlan: [
+        characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "起行章", recoveryPlan: [
           { actName: "第三幕", chapterNames: ["解铃章", "证词章"] },
           { actName: "终局幕", chapterNames: [] },
         ] }],
@@ -210,7 +210,7 @@ describe("renderView", () => {
       kind: "chapter-plan", actName: "第2幕", actSummary: "梗概", keyPlotPoints: ["情节点"],
       plan: {
         chapters: [
-          { name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] },
+          { name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] },
         ],
       },
       foreshadowRecoverBindings: [{ index: 1, chapterName: "第二章·来客" }],
@@ -227,7 +227,7 @@ describe("renderView", () => {
       kind: "chapter-plan", actName: "第2幕", actSummary: "梗概", keyPlotPoints: ["情节点"],
       plan: {
         chapters: [
-          { name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] },
+          { name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] },
         ],
       },
       newLocations: [{ name: "青云城", description: "第2章主战场·东部边境要塞" }],

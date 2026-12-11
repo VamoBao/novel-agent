@@ -165,7 +165,7 @@ afterEach(() => {
 });
 
 /** 建临时库：小说 + 世界观 + 角色 + 一部一幕两章，返回各 store 与节点 ID */
-async function setupDb(options: { withWorldview?: boolean } = {}) {
+async function setupDb(options: { withWorldview?: boolean; unbound?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "novel-write-"));
   const db = openDatabase(join(dir, "test.db"));
   const outputDir = join(dir, "output");
@@ -180,7 +180,7 @@ async function setupDb(options: { withWorldview?: boolean } = {}) {
   if (options.withWorldview !== false) {
     worldviewStore.saveWorldview(NOVEL_ID, worldviewFixture);
   }
-  characterStore.addCharacter(NOVEL_ID, characterFixture);
+  const lead = characterStore.addCharacter(NOVEL_ID, characterFixture);
   const [, act] = outlineStore.saveOutlineTree(NOVEL_ID, [
     {
       name: "第一部",
@@ -193,6 +193,9 @@ async function setupDb(options: { withWorldview?: boolean } = {}) {
     { name: "第二章", summary: "宗门来人追查" },
     { name: "第三章", summary: "碎片来历初现" },
   ]);
+  if (!options.unbound) outlineStore.setChapterCharacters(NOVEL_ID, act!.id, chapters.map((c, i) => ({
+    chapterId: c.id, characters: [{ characterId: lead.id, role: "本章任务" + i }],
+  })));
   return {
     db,
     novelStore,
@@ -248,11 +251,13 @@ describe("writeChapter", () => {
     expect(prompt).toContain("九州大陆，灵脉断绝");
     expect(prompt).toContain("林恒");
     expect(prompt).toContain("市集风波");
+    expect(prompt).toContain("本章任务0");
+    expect(prompt).not.toContain("本章任务1");
     expect(prompt).toContain("下一章");
     expect(prompt).toContain("宗门来人追查");
     expect(prompt).toContain("2000~3000 字");
     // 未采集叙事视角（历史小说形态）：prompt 无该行（现状回归）
-    expect(prompt).not.toContain("叙事视角");
+    expect(prompt).not.toContain("叙事视角：");
 
     // 库内只登记元数据：file_path 相对路径 + 字数；章节点 documentId 回写 + 状态 completed
     const chapter = ctx.outlineStore.getOutlineNode(ctx.chapterNodeId)!;
@@ -269,8 +274,8 @@ describe("writeChapter", () => {
     expect(channel.notifies.some((n) => n.includes("版已保存"))).toBeTrue();
   });
 
-  test("登场角色按章绑定过滤：绑定章 prompt 只含绑定角色，未绑定章回退全库并通知", async () => {
-    const ctx = await setupDb();
+  test("登场角色按章绑定过滤：绑定章 prompt 只含绑定角色，未绑定章零模型调用", async () => {
+    const ctx = await setupDb({ unbound: true });
     cleanupAll.push(ctx.cleanup);
     // 追加第二角色并把第一章绑定到主角一人（模拟章节规划确认后的回填绑定）
     ctx.characterStore.addCharacter(NOVEL_ID, {
@@ -279,8 +284,8 @@ describe("writeChapter", () => {
       core: { desire: "垄断灵脉", fear: "基业倾覆", narrativeRole: "反派" },
     });
     const lin = ctx.characterStore.listCharacters(NOVEL_ID)[0]!;
-    ctx.outlineStore.setChapterCharacters(NOVEL_ID, [
-      { chapterId: ctx.chapterNodeId, characterIds: [lin.id] },
+    ctx.outlineStore.setChapterCharacters(NOVEL_ID, ctx.actNodeId, [
+      { chapterId: ctx.chapterNodeId, characters: [{ characterId: lin.id, role: "蒙面试探" }] },
     ]);
 
     // 绑定章：只注入本章阵容（林恒），另一角色不进 prompt，无回退通知
@@ -293,26 +298,17 @@ describe("writeChapter", () => {
     expect(boundPrompt).not.toContain("萧无咎");
     expect(boundChannel.notifies.some((n) => n.includes("🎭 本章未绑定登场角色"))).toBeFalse();
 
-    // 未绑定的第二章（旧数据形态）：回退全库注入（含萧无咎）并 notify 兜底
+    expect(writingMessage(0)).toContain("蒙面试探");
     generateTextCalls = [];
-    const legacyChannel = new FakeChannel([]);
-    await writeChapter({
-      channel: legacyChannel,
-      novelId: NOVEL_ID,
-      model: DUMMY_MODEL,
-      ...ctx,
+    await expect(writeChapter({
+      channel: new FakeChannel([]), novelId: NOVEL_ID, model: DUMMY_MODEL, ...ctx,
       chapterNodeId: ctx.secondChapterNodeId,
-    });
-    const legacyPrompt = writingMessage(0);
-    expect(legacyPrompt).toContain("林恒");
-    expect(legacyPrompt).toContain("萧无咎");
-    expect(
-      legacyChannel.notifies.some((n) => n.includes("🎭 本章未绑定登场角色（旧数据），已回退注入全库角色参考")),
-    ).toBeTrue();
+    })).rejects.toThrow("登场名单");
+    expect(generateTextCalls).toHaveLength(0);
   });
 
   test("角色迁移计划注入 prompt 且与校验 ① 同源；通知统计角色变化计划", async () => {
-    const ctx = await setupDb();
+    const ctx = await setupDb({ unbound: true });
     cleanupAll.push(ctx.cleanup);
     const character = ctx.characterStore.listCharacters(NOVEL_ID)[0]!;
     const draft = ctx.migrationStore.addMigration(NOVEL_ID, character.id, {
@@ -334,8 +330,8 @@ describe("writeChapter", () => {
       trigger: "失去信任", transitionGuidance: "放弃合作",
     });
     ctx.migrationStore.confirmMigration(NOVEL_ID, secondMigration.id);
-    ctx.outlineStore.setChapterCharacters(NOVEL_ID, [
-      { chapterId: ctx.chapterNodeId, characterIds: [character.id, secondCharacter.id] },
+    ctx.outlineStore.setChapterCharacters(NOVEL_ID, ctx.actNodeId, [
+      { chapterId: ctx.chapterNodeId, characters: [character, secondCharacter].map(c => ({ characterId: c.id, role: "交涉" })) },
     ]);
 
     const channel = new FakeChannel([]);
@@ -552,6 +548,9 @@ describe("writeChapter", () => {
     const [fourth] = ctx.outlineStore.saveChapters(NOVEL_ID, extraAct.id, [
       { name: "第四章", summary: "第四章概述" },
     ]);
+    ctx.outlineStore.setChapterCharacters(NOVEL_ID, extraAct.id, [{
+      chapterId: fourth!.id, characters: [{ characterId: ctx.characterStore.listCharacters(NOVEL_ID)[0]!.id, role: "寻找线索" }],
+    }]);
     const thirdChapter = ctx.outlineStore.getOutlineNode(ctx.thirdChapterNodeId)!;
     const prose = "第三章的结尾：碎片映出旧日影像。";
     const relative = "eeeeeeee-4444-7444-8555-666677778888/第一部/第三章.md";

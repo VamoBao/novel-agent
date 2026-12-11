@@ -7,7 +7,7 @@ import { ForeshadowStore } from "../state/foreshadow-store";
 import { FakeChannel } from "../ui/fake-channel";
 import { plantChapterForeshadows, plantOutlineForeshadows } from "./foreshadow-intake";
 
-const item = { surfaceAction: "铜铃无风自响", hiddenTruth: "失踪者藏在铃内", attentionLevel: 9, characterNames: ["林恒"] };
+const item = { surfaceAction: "铜铃无风自响", hiddenTruth: "失踪者藏在铃内", attentionLevel: 9, characterRefs: [{ kind: "new" as const, tempId: "N1" }] };
 function setup() {
   const db = openDatabase(":memory:");
   new NovelStore(db).createNovel({ id: "novel" });
@@ -31,7 +31,7 @@ function setup() {
   const nodes = outlineStore.listOutlineNodes("novel");
   const chapterNodes = first.map(n => ({ id: n.id, name: n.node.name }));
   const options = {
-    novelId: "novel", actNodeId: acts[0]!.id, characters: [character],
+    novelId: "novel", actNodeId: acts[0]!.id, resolve: () => character.id,
     chapterNodes, allChapterNodes: nodes.map(n => ({ id: n.id, ...n.node })), allOutlineNodes: nodes,
     unbound: [], recoverable: [], bindings: [], recoverBindings: [], channel, foreshadowStore: store,
   };
@@ -43,7 +43,7 @@ test("大纲伏笔保存同幕及后续多个回收幕", () => {
   const w = setup();
   try {
     plantOutlineForeshadows({ novelId: "novel", newForeshadows: [{ ...item, actName: "初遇", recoverActNames: ["初遇", "追查", "归来"] }],
-      characters: [w.character], actNodes: w.acts.map(n => ({ id: n.id, name: n.node.name })), channel: w.channel, foreshadowStore: w.store });
+      resolve: () => w.character.id, actNodes: w.acts.map(n => ({ id: n.id, name: n.node.name })), channel: w.channel, foreshadowStore: w.store });
     expect(w.store.listForeshadows("novel")[0]).toMatchObject({ recoverActNodeIds: w.acts.map(n => n.id) });
   } finally { w.db.close(); }
 });
@@ -77,7 +77,7 @@ test("旧确认缓存的单幕字段与无数组快照仍可继续绑定", () =>
   try {
     const legacy = { ...item, actName: "初遇", recoverActName: "追查" };
     plantOutlineForeshadows({ novelId: "novel", newForeshadows: [legacy] as never,
-      characters: [w.character], actNodes: w.acts.map(n => ({ id: n.id, name: n.node.name })), channel: w.channel, foreshadowStore: w.store });
+      resolve: () => w.character.id, actNodes: w.acts.map(n => ({ id: n.id, name: n.node.name })), channel: w.channel, foreshadowStore: w.store });
     const target = w.store.listForeshadows("novel")[0]!;
     const snapshot = JSON.parse(JSON.stringify(target));
     delete snapshot.recoverActNodeIds;

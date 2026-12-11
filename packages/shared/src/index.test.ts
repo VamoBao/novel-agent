@@ -273,7 +273,7 @@ describe("chapterPlanSchema", () => {
   const chapter = (name: string) => ({
     name,
     summary: `${name}的剧情概述`,
-    characters: [{ name: "林恒", role: "本章主视角" }],
+    characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }],
   });
 
   test("多章规划通过，章名与概述均保留", () => {
@@ -282,7 +282,7 @@ describe("chapterPlanSchema", () => {
     });
     expect(plan.chapters).toHaveLength(5);
     expect(plan.chapters[0]?.summary).toBe("第1章的剧情概述");
-    expect(plan.chapters[0]?.characters).toEqual([{ name: "林恒", role: "本章主视角" }]);
+    expect(plan.chapters[0]?.characters).toEqual([{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }]);
   });
 
   test("零章与超过 12 章被拒绝（数量防漂移上下限）", () => {
@@ -308,10 +308,10 @@ describe("chapterPlanSchema", () => {
     expect(() => chapterPlanSchema.parse({ chapters: [{ name: "第一章", summary: "概述" }] })).toThrow();
     expect(() => chapterPlanSchema.parse({ chapters: [{ ...valid, characters: [] }] })).toThrow();
     expect(() =>
-      chapterPlanSchema.parse({ chapters: [{ ...valid, characters: [{ name: "", role: "主角" }] }] }),
+      chapterPlanSchema.parse({ chapters: [{ ...valid, characters: [{ characterRef: { kind: "new", tempId: "" }, role: "主角" }] }] }),
     ).toThrow();
     expect(() =>
-      chapterPlanSchema.parse({ chapters: [{ ...valid, characters: [{ name: "林恒", role: "" }] }] }),
+      chapterPlanSchema.parse({ chapters: [{ ...valid, characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "" }] }] }),
     ).toThrow();
   });
 
@@ -320,10 +320,10 @@ describe("chapterPlanSchema", () => {
     expect(() =>
       chapterPlanSchema.parse({
         chapters: [
-          { ...valid, characters: [{ name: "林恒", role: "主视角" }, { name: "林恒", role: "重复" }] },
+          { ...valid, characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "主视角" }, { characterRef: { kind: "new", tempId: "林恒" }, role: "重复" }] },
         ],
       }),
-    ).toThrow("同一章的登场角色清单内名字不得重复");
+    ).toThrow("同一章的登场角色清单内身份不得重复");
     expect(() =>
       chapterPlanSchema.parse({ chapters: [valid, chapter("第二章")] }),
     ).not.toThrow();
@@ -402,8 +402,8 @@ describe("outlineNodeSchema", () => {
       keyPlotPoints: null,
       characterIds: ["c1"],
     });
-    expect(patch).toEqual({ summary: "修订后的梗概", keyPlotPoints: null, characterIds: ["c1"] });
-    expect(outlineNodePatchSchema.parse({ characterIds: null })).toEqual({ characterIds: null });
+    expect(patch).toEqual({ summary: "修订后的梗概", keyPlotPoints: null });
+    expect(outlineNodePatchSchema.parse({ characterIds: null })).toEqual({});
   });
 });
 
@@ -432,15 +432,15 @@ describe("newLocationSchema", () => {
 
 describe("newCharacterSchema", () => {
   test("完整新增角色项通过校验", () => {
-    const c = newCharacterSchema.parse({ name: "萧无咎", role: "反派·血宗宗主" });
+    const c = newCharacterSchema.parse({ tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" });
     expect(c.name).toBe("萧无咎");
-    expect(c.role).toBe("反派·血宗宗主");
+    expect(c.description).toBe("反派·血宗宗主");
   });
 
   test("缺名字 / 名字空串 / 定位空串被拒绝", () => {
     expect(() => newCharacterSchema.parse({ role: "反派" })).toThrow();
-    expect(() => newCharacterSchema.parse({ name: "", role: "反派" })).toThrow();
-    expect(() => newCharacterSchema.parse({ name: "萧无咎", role: "" })).toThrow();
+    expect(() => newCharacterSchema.parse({ tempId: "", name: "", description: "反派" })).toThrow();
+    expect(() => newCharacterSchema.parse({ tempId: "萧无咎", name: "萧无咎", description: "" })).toThrow();
   });
 });
 
@@ -458,7 +458,7 @@ describe("outlineViewSchema 的 newCharacters 可选字段", () => {
       kind: "outline",
       detail: "confirm",
       outline: baseOutline,
-      newCharacters: [{ name: "萧无咎", role: "反派·血宗宗主" }],
+      newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" }],
     });
     expect(view.newCharacters).toHaveLength(1);
   });
@@ -475,13 +475,13 @@ describe("chapterPlanViewSchema 的 newCharacters 可选字段", () => {
     actName: "第2幕",
     actSummary: "本幕梗概",
     keyPlotPoints: ["情节点A"],
-    plan: { chapters: [{ name: "第一章·雨夜", summary: "雨夜夺脉", characters: [{ name: "林恒", role: "本章主视角" }] }] },
+    plan: { chapters: [{ name: "第一章·雨夜", summary: "雨夜夺脉", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] }] },
   };
 
   test("携带 newCharacters 的确认视图通过校验", () => {
     const view = chapterPlanViewSchema.parse({
       ...baseView,
-      newCharacters: [{ name: "萧无咎", role: "第1章登场·血宗宗主" }],
+      newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "第1章登场·血宗宗主" }],
     });
     expect(view.newCharacters).toHaveLength(1);
   });
@@ -497,7 +497,7 @@ describe("newForeshadowSchema 及变体", () => {
     surfaceAction: "老周把主角派去北境送信",
     hiddenTruth: "暗示老周已经投敌，借刀除掉主角",
     attentionLevel: 4,
-    characterNames: ["林恒", "萧无咎"],
+    characterRefs: [{ kind: "new", tempId: "林恒" }, { kind: "new", tempId: "萧无咎" }],
   };
 
   test("基础项通过；大纲变体带 actName、章节变体带 chapterName 各自通过", () => {
@@ -510,7 +510,7 @@ describe("newForeshadowSchema 及变体", () => {
     expect(() => newForeshadowSchema.parse({ ...base, attentionLevel: 0 })).toThrow();
     expect(() => newForeshadowSchema.parse({ ...base, attentionLevel: 11 })).toThrow();
     expect(() => newForeshadowSchema.parse({ ...base, attentionLevel: 4.5 })).toThrow();
-    expect(() => newForeshadowSchema.parse({ ...base, characterNames: [] })).toThrow();
+    expect(() => newForeshadowSchema.parse({ ...base, characterRefs: [] })).toThrow();
     expect(() => newForeshadowSchema.parse({ ...base, hiddenTruth: "" })).toThrow();
   });
 
@@ -543,7 +543,7 @@ describe("newForeshadowSchema 及变体", () => {
       actName: "第1幕",
       actSummary: "梗概",
       keyPlotPoints: ["情节点"],
-      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] }] },
+      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] }] },
       foreshadowRecoverBindings: [
         { index: 1, chapterName: "第二章·来客" },
         { index: 1, chapterName: "第三章·破晓" },
@@ -555,7 +555,7 @@ describe("newForeshadowSchema 及变体", () => {
       actName: "第1幕",
       actSummary: "梗概",
       keyPlotPoints: ["情节点"],
-      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] }] },
+      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] }] },
     }).foreshadowRecoverBindings).toBeUndefined();
   });
 
@@ -589,7 +589,7 @@ describe("两确认视图的地点可选字段", () => {
       actName: "第1幕",
       actSummary: "梗概",
       keyPlotPoints: ["情节点"],
-      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] }] },
+      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] }] },
     };
     expect(chapterPlanViewSchema.parse({ ...base, newLocations: [loc] }).newLocations).toHaveLength(1);
     expect(chapterPlanViewSchema.parse(base).newLocations).toBeUndefined();
@@ -630,7 +630,7 @@ describe("两确认视图的伏笔可选字段", () => {
     surfaceAction: "老周把主角派去北境送信",
     hiddenTruth: "暗示老周已投敌",
     attentionLevel: 4,
-    characterNames: ["林恒"],
+    characterRefs: [{ kind: "new", tempId: "林恒" }],
   };
 
   test("outline 视图携带 newForeshadows 通过；缺失仍通过", () => {
@@ -644,7 +644,7 @@ describe("两确认视图的伏笔可选字段", () => {
       actName: "第1幕",
       actSummary: "梗概",
       keyPlotPoints: ["情节点"],
-      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ name: "林恒", role: "本章主视角" }] }] },
+      plan: { chapters: [{ name: "第一章·雨夜", summary: "概述", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }] }] },
     };
     const view = chapterPlanViewSchema.parse({
       ...base,

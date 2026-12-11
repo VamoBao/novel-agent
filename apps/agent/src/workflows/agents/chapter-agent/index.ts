@@ -1,3 +1,4 @@
+import { confirmIdentities, directory, identityError, identityPrompt } from "../../identity";
 import { tool } from "ai";
 import { z } from "zod";
 import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
@@ -6,9 +7,9 @@ import type { UiChannel } from "../../../ui/channel";
 import { getDefaultCharacterStore, type CharacterStore } from "../../../state/character-store";
 import { getDefaultLocationStore, type LocationStore } from "../../../state/location-store";
 import type { StoredForeshadow } from "../../../state/foreshadow-store";
-import { collectChapterCharacters, filterNewCharacters } from "../auto-character-agent";
+
 import {
-  chapterPlanSchema,
+  chapterPlanSchema, newCharacterSchema,
   newLocationSchema,
   chapterNewForeshadowSchema,
   foreshadowBindingSchema,
@@ -30,15 +31,12 @@ const SYSTEM_PROMPT = `你是一名资深小说编辑。你的任务：把给定
 
 角色梳理要求：
 1. 每章在 characters 中列出本章全部登场角色——角色库已有角色与新角色都要列：确认后各章登场角色的 ID 会绑定到章节点，正文生成时按绑定注入角色资料，遗漏即该角色资料缺席本章写作；
-2. name 为角色名（库内已有角色必须用其真实名字），role 为该角色在本章的定位/作用一句话；不在角色库中的新角色，role 须给设定级一句话定位（如「血宗宗主·本章首次登场的主要反派」）——确认后将以此定位为依据自动创建角色卡；
-3. 同一章的登场角色名字不得重复，每章至少 1 名登场角色；
-4. 可用 list_characters 工具查询角色库现状，库内已有角色不得当新角色。确认时不在角色库中的登场角色会汇总展示为「本次规划新增角色」：确认后自动填充角色卡并入库；
-5. 章节概述尽量点名出场角色，与 characters 清单保持一致。
+2. 每项只填 {characterRef,role}，role 是该人物在本章的具体行动或叙事作用。每章至少一人，同章不得重复。每项新增声明须至少登场一次。
 
 伏笔梳理要求：
 1. 必须先完整安排「本幕未绑登场章的伏笔」清单，每项在 foreshadowBindings 中输出一次绑定（index = 原清单序号，chapterName = 本次规划中的真实登场章名），不得遗漏或另造替代伏笔；
 2. 必须完整安排「本幕待回收伏笔」清单，每项在 foreshadowRecoverBindings 中至少输出一条回收绑定（index = 原清单序号，chapterName = 本次规划中的真实回收章名）；同一伏笔可在不同章、多幕逐步回收，按清单标记的「阶段回收」仅推进线索/局部揭示并保留核心真相，最后计划回收幕才完整揭露核心真相；具体回收章必须严格晚于登场章。同幕后种收必须使用不同章；后幕先规划时，如已知埋设幕更早，可先绑跨幕回收，登场章留待埋设幕规划；
-3. 完成本幕既有伏笔任务后再发现新伏笔，列入 newForeshadows（surfaceAction / hiddenTruth / attentionLevel 1-10 / characterNames / chapterName），每条必须附非空 recoveryPlan: [{ actName, chapterNames }]。回收幕只允许本幕或后幕且不能重复：本幕章名必须来自本次规划且严格晚于登场章；已规划的后幕必须填写其已有真实章名；尚未规划的后幕 chapterNames 必须为空数组，等待该幕规划细化，不得虚构未来章名或引用前幕。请参照完整全书大纲及已规划章节安排回收；
+3. 完成本幕既有伏笔任务后再发现新伏笔，列入 newForeshadows（surfaceAction / hiddenTruth / attentionLevel 1-10 / characterRefs / chapterName），每条必须附非空 recoveryPlan: [{ actName, chapterNames }]。回收幕只允许本幕或后幕且不能重复：本幕章名必须来自本次规划且严格晚于登场章；已规划的后幕必须填写其已有真实章名；尚未规划的后幕 chapterNames 必须为空数组，等待该幕规划细化，不得虚构未来章名或引用前幕。请参照完整全书大纲及已规划章节安排回收；
 4. attentionLevel 沿用 1 最易发现、10 最难发现；越难发现可越晚回收，按故事节奏安排，不按分数机械指定跨度；
 5. 章节概述尽量体现伏笔的表面行为，让正文写作有据可依；章节概述也尽量体现回收伏笔的真相揭晓；
 6. 各清单内 surfaceAction / 登场绑定序号不得重复，回收绑定内同序号同章的组合不得重复；确认后新伏笔自动入库、登场与回收绑定自动生效。
@@ -88,8 +86,9 @@ export interface PlanChaptersAgentOptions {
   unboundForeshadows?: readonly StoredForeshadow[];
 }
 
-/** save_chapters 的结构化入参：章节规划（含逐章登场角色清单——新增角色与逐章绑定由编排层据此派生）+ 新伏笔清单（项内表面行为不得重复）与伏笔绑定指令（序号不得重复）+ 新增地点清单（项内名字不得重复） */
-export const saveChaptersInputSchema = chapterPlanSchema.extend({
+/** save_chapters 的结构化入参：章节规划（含逐章登场角色清单——显式声明新角色）+ 新伏笔清单（项内表面行为不得重复）与伏笔绑定指令（序号不得重复）+ 新增地点清单（项内名字不得重复） */
+export const saveChaptersInputSchema = chapterPlanSchema.safeExtend({
+  newCharacters: z.array(newCharacterSchema),
   newForeshadows: z
     .array(chapterNewForeshadowSchema)
     .refine((list) => new Set(list.map((f) => f.surfaceAction)).size === list.length, "伏笔清单内表面行为不得重复"),
@@ -215,8 +214,11 @@ export function validateChapterForeshadowPlan(
 }
 
 /** 章节 Agent 的最终产物：确认通过的规划本体（含逐章登场角色清单）与随规划连带确认的新伏笔清单、既有伏笔登场/回收绑定指令与新增地点清单。
- *  新增角色清单不再由模型单独输出——由编排层经 collectChapterCharacters + filterNewCharacters 从逐章清单对角色库派生（单一事实源）。 */
+ *  新增声明随引用一并确认。 */
 export interface ChapterPlanSubmission {
+  identityVersion: 1;
+  newCharacters: NewCharacterOutline[];
+  directory?: ReturnType<typeof directory>;
   plan: ChapterPlan;
   newForeshadows: ChapterNewForeshadow[];
   foreshadowBindings: ForeshadowBinding[];
@@ -245,13 +247,10 @@ export async function planChapters(
   /** 角色库查询工具：返回库内全部角色名与叙事定位，供模型点名登场清单与区分新增角色 */
   const listCharacters = tool({
     description:
-      "查询角色库中已有的全部角色（名字与叙事定位）。梳理各章登场角色清单时必须先调用此工具：库内已有角色用真实名字列入各章 characters，不得当新角色对待。",
+      "查询角色库中已有的全部角色（名字与叙事定位）。梳理各章登场角色清单时必须先调用此工具：库内已有角色按 ID 列入各章 characters，不得当新角色对待。",
     inputSchema: z.object({}),
     execute: async () => {
-      const rows = characterStore.listCharacters(novelId);
-      return {
-        characters: rows.map((r) => ({ name: r.character.basicInfo.name, narrativeRole: r.character.core.narrativeRole })),
-      };
+      return { characters: directory(characterStore, novelId) };
     },
   });
 
@@ -277,29 +276,17 @@ export async function planChapters(
       if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请按错误提示修订章节规划和相关引用后重新提交" };
       const errors = validateChapterForeshadowPlan(parsed.data, input, options);
       if (errors.length > 0) return { ok: false as const, error: errors.join("；"), note: "请补齐既有伏笔任务并修订非法引用后重新提交，不要请求用户确认无效方案" };
-      const { newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations, ...plan } = parsed.data;
-      // 「本次规划新增角色」由逐章登场清单对角色库派生（单一事实源）——确认门所见 = 入库所得
-      const newCharacters: NewCharacterOutline[] = filterNewCharacters(
-        collectChapterCharacters(plan),
-        characterStore.listCharacters(novelId).map((r) => r.character),
-      );
-      const confirmed = await channel.askConfirm("以上章节规划是否确认？", {
-        default: true,
-        view: {
-          kind: "chapter-plan",
-          actName: input.actName,
-          actSummary: input.actSummary,
-          keyPlotPoints: [...input.keyPlotPoints],
-          plan,
-          newCharacters,
-          newForeshadows,
-          foreshadowBindings,
-          foreshadowRecoverBindings,
-          newLocations,
-        },
-      });
+      const { newCharacters, newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations, ...plan } = parsed.data;
+      const proposal = { plan, newCharacters, newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations };
+      const rows = directory(characterStore, novelId);
+      const error = identityError(proposal, rows);
+      if (error) return { ok: false as const, error, note: "请修正角色引用后重新提交" };
+      const confirmed = await confirmIdentities(channel, proposal, rows, () => ({
+        kind: "chapter-plan", actName: input.actName, actSummary: input.actSummary,
+        keyPlotPoints: [...input.keyPlotPoints], ...structuredClone(proposal), directory: rows,
+      }));
       if (confirmed) {
-        saved = { plan, newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations };
+        saved = { ...proposal, directory: rows, identityVersion: 1 };
         // 接纳凭据立即落库：确认后断电也能直接建章，不重复确认
         session?.acceptResult(saved);
         return { ok: true as const };
@@ -308,7 +295,8 @@ export async function planChapters(
       return {
         ok: false as const,
         feedback,
-        note: "用户要求调整，请根据反馈修改章节规划后重新调用 save_chapters",
+        revisedProposal: proposal,
+        note: "请以 revisedProposal 为基础，保留作者已归并的角色引用。用户要求调整，请根据反馈修改章节规划后重新调用 save_chapters",
       };
     },
   });
@@ -329,6 +317,8 @@ export async function planChapters(
   const result = await runLoop({
     system: SYSTEM_PROMPT,
     prompt: [
+      identityPrompt,
+      "本书角色目录：" + JSON.stringify(directory(characterStore, novelId)),
       `小说：《${input.novelTitle}》——${input.logline}`,
       ...(input.theme ? [`主题：${input.theme}`] : []),
       ...(input.narrativePov

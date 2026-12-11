@@ -202,20 +202,17 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     .listStyleReferences(novelId)
     .filter((stored) => stored.styleReference.enabled);
 
-  // 登场角色状态与迁移阶段（章节规划确认时绑定到章节点 character_ids）：基准卡 +
+  // 登场角色状态与迁移阶段（章节规划确认时写入 chapter_characters）：基准卡 +
   // 已结束迁移组成该章角色参考；进行中 / 结束章的变化作为独立计划块传入（不让目标新值
-  // 提前覆盖既有特征）。未绑定（null，旧数据）或绑定角色均已不在库时回退全库注入并 notify
+  // 提前覆盖既有特征）。无完整登场名单时在模型调用前拒绝生成。
   const characterContext = buildCharacterStateContext({
     novelId,
     chapterNodeId,
     characterStore,
     migrationStore,
     outlineStore,
-    castIds: chapter.node.characterIds,
+    cast: chapter.node.cast ?? [],
   });
-  if (characterContext.fallbackToLibrary) {
-    channel.notify("🎭 本章未绑定登场角色（旧数据），已回退注入全库角色参考");
-  }
 
   // 本章伏笔（可选增强，不阻塞生成）：绑定到本章的伏笔——登场注入卡片、回收注入卡片
   // + 登场章上下文（正文优先、概述兜底、预算护栏，详见 foreshadow-context.ts）；
@@ -307,7 +304,7 @@ export async function writeChapter(options: WriteChapterOptions): Promise<WriteC
     "【世界观】",
     JSON.stringify(storedWorldview.worldview),
     "",
-    ...(characterContext.lines.length > 0 ? characterContext.lines : ["【登场角色参考】", "（暂无入库角色）"]),
+    ...characterContext.lines,
     "",
     ...outlineLines,
     "",

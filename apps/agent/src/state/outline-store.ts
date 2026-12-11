@@ -1,3 +1,4 @@
+import { castSchema } from "@novel/shared";
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import {
   outlineNodePatchSchema,
@@ -27,9 +28,6 @@ export interface OutlineNodeInput {
   summary?: string | null;
   /** 关键情节点（JSON 文本列存储）；仅幕节点可携带，缺省 null */
   keyPlotPoints?: ReadonlyArray<string> | null;
-  /** 登场角色 ID 绑定（JSON 文本列存储）；仅章节点可携带，缺省 null——
-   * 章节规划确认后由编排层经 setChapterCharacters 回填 */
-  characterIds?: ReadonlyArray<string> | null;
   sort: number;
   /** 缺省 1，首次生成的节点即第一版 */
   version?: number;
@@ -59,7 +57,7 @@ export interface ChapterInput {
   summary: string;
 }
 
-/** outlines 表行结构（列名蛇形，is_current_version 存 0/1，key_plot_points 与 character_ids 存 JSON 文本） */
+/** outlines 表行结构（列名蛇形，is_current_version 存 0/1，cast_json 由登场关联表按序聚合） */
 interface OutlineRow {
   id: string;
   novel_id: string;
@@ -68,7 +66,7 @@ interface OutlineRow {
   name: string;
   summary: string | null;
   key_plot_points: string | null;
-  character_ids: string | null;
+  cast_json: string;
   sort: number;
   version: number;
   is_current_version: number;
@@ -79,15 +77,18 @@ interface OutlineRow {
 }
 
 const COLUMNS = `
-  id, novel_id, parent_id, type, name, summary, key_plot_points, character_ids, sort, version,
-  is_current_version, status, document_id, created_at, updated_at
+  id, novel_id, parent_id, type, name, summary, key_plot_points, sort, version,
+  is_current_version, status, document_id, created_at, updated_at,
+  (SELECT json_group_array(json_object('characterId', cc.character_id, 'name', c.name, 'role', cc.role) ORDER BY cc.sort)
+    FROM chapter_characters cc LEFT JOIN characters c ON c.id=cc.character_id AND c.novel_id=outlines.novel_id
+    WHERE cc.chapter_id=outlines.id) AS cast_json
 `;
 
 const INSERT_SQL = `
   INSERT INTO outlines (
-    id, novel_id, parent_id, type, name, summary, key_plot_points, character_ids, sort, version,
+    id, novel_id, parent_id, type, name, summary, key_plot_points, sort, version,
     is_current_version, status, document_id, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 `;
 
 const GET_SQL = `
@@ -107,7 +108,7 @@ const LIST_CURRENT_SQL = `
 
 const UPDATE_SQL = `
   UPDATE outlines
-  SET name = ?, summary = ?, key_plot_points = ?, character_ids = ?, sort = ?, is_current_version = ?,
+  SET name = ?, summary = ?, key_plot_points = ?, sort = ?, is_current_version = ?,
       status = ?, document_id = ?, updated_at = ?
   WHERE id = ?;
 `;
@@ -124,19 +125,8 @@ function parseKeyPlotPoints(raw: string | null, nodeId: string): string[] | null
   }
 }
 
-/** character_ids 列（JSON 文本）还原为数组；损坏数据抛可读错误（同 key_plot_points 兜底） */
-function parseCharacterIds(raw: string | null, nodeId: string): string[] | null {
-  if (raw === null) {
-    return null;
-  }
-  try {
-    return JSON.parse(raw) as string[];
-  } catch (cause) {
-    throw new Error(`大纲节点登场角色绑定列损坏（非合法 JSON）：${nodeId}`, { cause });
-  }
-}
-
 function rowToStored(row: OutlineRow): StoredOutlineNode {
+  const cast = castSchema.parse(JSON.parse(row.cast_json));
   return {
     id: row.id,
     novelId: row.novel_id,
@@ -149,7 +139,8 @@ function rowToStored(row: OutlineRow): StoredOutlineNode {
       name: row.name,
       summary: row.summary,
       keyPlotPoints: parseKeyPlotPoints(row.key_plot_points, row.id),
-      characterIds: parseCharacterIds(row.character_ids, row.id),
+      cast,
+      characterIds: cast.length ? cast.map(c => c.characterId) : null,
       sort: row.sort,
       version: row.version,
       isCurrentVersion: row.is_current_version === 1,
@@ -162,7 +153,7 @@ function rowToStored(row: OutlineRow): StoredOutlineNode {
 /**
  * 大纲树持久化：按创作 ID 绑定存储部/幕/章节点，梗概（summary）、
  * 关键情节点（key_plot_points，仅幕节点）与登场角色 ID 绑定
- * （character_ids，仅章节点，JSON 文本列）随节点入库。
+ * 由 chapter_characters 独立维护。
  * 同一节点可有多个版本行并存；当前版本切换由调用方先降级旧版本再提升新版本，
  * 唯一索引保证同父级下各当前版本 sort 不重复。
  */
@@ -182,7 +173,7 @@ export class OutlineStore {
       name: input.name,
       summary: input.summary ?? null,
       keyPlotPoints: input.keyPlotPoints ?? null,
-      characterIds: input.characterIds ?? null,
+      characterIds: null,
       sort: input.sort,
       version: input.version ?? 1,
       isCurrentVersion: input.isCurrentVersion ?? true,
@@ -199,7 +190,6 @@ export class OutlineStore {
       node.name,
       node.summary,
       node.keyPlotPoints === null ? null : JSON.stringify(node.keyPlotPoints),
-      node.characterIds === null ? null : JSON.stringify(node.characterIds),
       node.sort,
       node.version,
       node.isCurrentVersion ? 1 : 0,
@@ -244,10 +234,7 @@ export class OutlineStore {
         validated.keyPlotPoints === undefined
           ? current.node.keyPlotPoints
           : validated.keyPlotPoints,
-      characterIds:
-        validated.characterIds === undefined
-          ? current.node.characterIds
-          : validated.characterIds,
+      characterIds: current.node.characterIds,
       sort: validated.sort ?? current.node.sort,
       version: current.node.version,
       isCurrentVersion: validated.isCurrentVersion ?? current.node.isCurrentVersion,
@@ -261,7 +248,6 @@ export class OutlineStore {
         next.name,
         next.summary,
         next.keyPlotPoints === null ? null : JSON.stringify(next.keyPlotPoints),
-        next.characterIds === null ? null : JSON.stringify(next.characterIds),
         next.sort,
         next.isCurrentVersion ? 1 : 0,
         next.status,
@@ -356,7 +342,7 @@ export class OutlineStore {
 
   /**
    * 幕下批量创建章（chapter）节点（事务原子）：parentId 为指定幕节点，
-   * sort 从 1 递增，全部 version=1 / 当前版本 / planned，章节概述随节点入列
+   * sort 从 1 递增，继承幕版本 / 当前版本 / planned，章节概述随节点入列
    * （章节点不携带关键情节点，schema 强约束）。父节点须存在、为幕且属于本小说；
    * 任一章失败整体回滚；同一幕重复保存被唯一索引拒绝（多版本流为后续需求）。
    */
@@ -381,6 +367,7 @@ export class OutlineStore {
             summary: chapter.summary,
             sort: index + 1,
             parentId: actNodeId,
+            version: actNode.node.version,
           }),
         );
       });
@@ -389,37 +376,31 @@ export class OutlineStore {
     return saveChaptersTx(chapters);
   }
 
-  /**
-   * 批量回填章节点登场角色 ID 绑定（事务原子）：章节规划确认入库、新增角色自动建卡
-   * 之后由编排层调用——按规划登场名单解析出的角色 ID 回填到各章节点，绑定前
-   * 全部角色已入库、ID 必然存在。仅章节点可绑定（schema 强约束，空数组拒绝——
-   * 解析后为空的章不传条目、保持 null 未绑定语义）；任一条失败整体回滚。
-   */
-  setChapterCharacters(
-    novelId: string,
-    entries: ReadonlyArray<{ chapterId: string; characterIds: ReadonlyArray<string> }>,
-  ): StoredOutlineNode[] {
-    if (entries.length === 0) {
-      throw new Error("登场角色绑定列表为空，拒绝回填");
-    }
-    for (const entry of entries) {
-      const stored = this.getOutlineNode(entry.chapterId);
-      if (!stored || stored.novelId !== novelId) {
-        throw new Error(`登场角色绑定的章节点不存在或不属于该小说：${entry.chapterId}`);
+  /** 只接受当前幕内的完整计划。任何错误都回滚本批登场行。 */
+  setChapterCharacters(novelId: string, actId: string, entries: {
+    chapterId: string; characters: { characterId: string; role: string }[];
+  }[]) {
+    return this.db.transaction(() => {
+      const act = this.getOutlineNode(actId);
+      if (!act || act.novelId !== novelId || act.node.type !== "act" || !act.node.isCurrentVersion) {
+        throw new Error("目标幕不存在、跨书或已归档：" + actId);
       }
-      if (stored.node.type !== "chapter") {
-        throw new Error(
-          `登场角色只能绑定到章节点（类型为 ${stored.node.type}）：${entry.chapterId}`,
-        );
-      }
-    }
-    const bindTx = this.db.transaction(
-      (list: ReadonlyArray<{ chapterId: string; characterIds: ReadonlyArray<string> }>) =>
-        list.map((entry) =>
-          this.updateOutlineNode(entry.chapterId, { characterIds: [...entry.characterIds] }),
-        ),
-    );
-    return bindTx(entries);
+      if (!entries.length) throw new Error("登场名单为空");
+      const insert = this.db.query("INSERT INTO chapter_characters(chapter_id,character_id,role,sort) VALUES (?,?,?,?)");
+      const member = this.db.query("SELECT 1 FROM characters WHERE novel_id=? AND id=?");
+      return entries.map(({ chapterId, characters }) => {
+        const chapter = this.getOutlineNode(chapterId);
+        if (!chapter || chapter.novelId !== novelId || chapter.node.type !== "chapter" ||
+            chapter.node.parentId !== actId || chapter.node.version !== act.node.version || !chapter.node.isCurrentVersion || !characters.length) {
+          throw new Error("章不存在、归属错误、已归档或登场名单为空：" + chapterId);
+        }
+        characters.forEach(({ characterId, role }, index) => {
+          if (!role.trim() || !member.get(novelId, characterId)) throw new Error("登场作用为空或角色不属于本书：" + chapter.node.name);
+          insert.run(chapterId, characterId, role.trim(), index + 1);
+        });
+        return this.getOutlineNodeOrThrow(chapterId);
+      });
+    }).immediate();
   }
 
   close(): void {

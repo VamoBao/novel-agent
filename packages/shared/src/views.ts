@@ -1,3 +1,4 @@
+import { directorySchema } from "./identity";
 import { z } from "zod";
 import { characterSchema } from "./character";
 import { chapterPlanSchema } from "./chapter";
@@ -35,6 +36,7 @@ export const outlineViewSchema = z.object({
   detail: z.enum(["confirm", "full"]),
   outline: outlineSchema,
   /** 确认门携带的「新增角色清单」（名字+一句话定位）；full 展示与旧消息不带 */
+  directory: directorySchema.optional(),
   newCharacters: z.array(newCharacterSchema).optional(),
   /** 确认门携带的伏笔清单；旧消息不带 */
   newForeshadows: z.array(outlineNewForeshadowSchema).optional(),
@@ -85,7 +87,8 @@ export const chapterPlanViewSchema = z.object({
   actSummary: z.string().describe("幕梗概"),
   keyPlotPoints: z.array(z.string()).describe("幕关键情节点"),
   plan: chapterPlanSchema.describe("推荐的本幕章节规划（含逐章登场角色清单）"),
-  /** 确认门携带的「新增角色清单」（名字+一句话定位）——由逐章登场清单对角色库派生（未在库中的名字）；旧消息不带 */
+  /** 确认门携带的「新增角色清单」（名字+一句话定位）；旧消息不带 */
+  directory: directorySchema.optional(),
   newCharacters: z.array(newCharacterSchema).optional(),
   /** 确认门携带的伏笔清单；旧消息不带 */
   newForeshadows: z.array(chapterNewForeshadowSchema).optional(),

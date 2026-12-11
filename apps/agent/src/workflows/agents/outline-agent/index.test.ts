@@ -51,7 +51,7 @@ describe("outlineSchemaFor", () => {
 });
 
 describe("saveOutlineInputSchemaFor", () => {
-  const submission = { ...fourActTwoPartOutline, newCharacters: [{ name: "萧无咎", role: "反派·血宗宗主" }] };
+  const submission = { ...fourActTwoPartOutline, newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" }] };
 
   test("大纲 + 新增角色清单均合规时通过", () => {
     const parsed = saveOutlineInputSchemaFor(4, 2).parse({ ...submission, newForeshadows: [], newLocations: [] });
@@ -63,7 +63,7 @@ describe("saveOutlineInputSchemaFor", () => {
   test("newCharacters 缺失或项内字段空串被拒绝", () => {
     expect(() => saveOutlineInputSchemaFor(4, 2).parse(fourActTwoPartOutline)).toThrow();
     expect(() => saveOutlineInputSchemaFor(4, 2).parse({ ...fourActTwoPartOutline, newCharacters: [{ name: "萧无咎" }], newForeshadows: [], newLocations: [] })).toThrow();
-    expect(() => saveOutlineInputSchemaFor(4, 2).parse({ ...fourActTwoPartOutline, newCharacters: [{ name: "", role: "反派" }], newForeshadows: [], newLocations: [] })).toThrow();
+    expect(() => saveOutlineInputSchemaFor(4, 2).parse({ ...fourActTwoPartOutline, newCharacters: [{ tempId: "", name: "", description: "反派" }], newForeshadows: [], newLocations: [] })).toThrow();
   });
 
   test("清单内名字重复被拒绝", () => {
@@ -71,8 +71,8 @@ describe("saveOutlineInputSchemaFor", () => {
       saveOutlineInputSchemaFor(4, 2).parse({
         ...fourActTwoPartOutline,
         newCharacters: [
-          { name: "萧无咎", role: "反派·血宗宗主" },
-          { name: "萧无咎", role: "同一人重复列出" },
+          { tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" },
+          { tempId: "萧无咎", name: "萧无咎", description: "同一人重复列出" },
         ],
         newForeshadows: [], newLocations: [],
       }),
@@ -84,7 +84,7 @@ describe("saveOutlineInputSchemaFor", () => {
     expect(() => saveOutlineInputSchemaFor(4, 1).parse({ ...submission, newForeshadows: [], newLocations: [] })).toThrow("1 部");
   });
 
-  const outlineFs = { surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterNames: ["林恒"], actName: "第一幕", recoverActNames: ["第二幕"] };
+  const outlineFs = { surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterRefs: [{ kind: "new", tempId: "林恒" }], actName: "第一幕", recoverActNames: ["第二幕"] };
 
   test("newForeshadows 缺省省略不合法（必填数组）、空数组合法、完整条目通过", () => {
     expect(() => saveOutlineInputSchemaFor(4, 2).parse(submission)).toThrow(); // submission 不含伏笔字段
@@ -134,7 +134,7 @@ describe("saveOutlineInputSchemaFor", () => {
       expect(() => saveOutlineInputSchemaFor(4, 2).parse({ ...base, newForeshadows: [item] })).toThrow();
     }
     const legacy = { surfaceAction: outlineFs.surfaceAction, hiddenTruth: outlineFs.hiddenTruth,
-      attentionLevel: 4, characterNames: ["林恒"], actName: "第一幕" };
+      attentionLevel: 4, characterRefs: [{ kind: "new", tempId: "林恒" }], actName: "第一幕" };
     expect(() => saveOutlineInputSchemaFor(4, 2).parse({ ...base,
       newForeshadows: [{ ...legacy, recoverActName: "第二幕" }],
     })).toThrow();

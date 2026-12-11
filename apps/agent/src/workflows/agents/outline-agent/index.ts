@@ -1,3 +1,4 @@
+import { confirmIdentities, directory, identityError, identityPrompt } from "../../identity";
 import { tool } from "ai";
 import { z } from "zod";
 import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
@@ -36,13 +37,13 @@ const SYSTEM_PROMPT = `你是一名资深小说编辑与故事结构师。你的
 
 角色梳理要求：
 1. 大纲中的角色应尽量沿用角色库已有角色（可用 list_characters 工具查询角色库现状）；
-2. 登场角色不在角色库中时，必须将其列入 save_outline 的 newCharacters：name 为角色名，role 为该角色在大纲中的一句话定位（如「反派·血宗宗主」）；清单内名字不得重复，角色库已有角色不得列入；
+2. 登场角色不在角色库中时，必须将其列入 save_outline 的 newCharacters：name 为角色名，description 为该角色在大纲中的一句话定位（如「反派·血宗宗主」）；清单内名字不得重复，角色库已有角色不得列入；
 3. newCharacters 会在确认时随大纲一并展示给用户：用户确认后这些角色将自动填充角色卡并入库。
 
 伏笔梳理要求：
 1. 某幕的剧情安排中若有伏笔（表面事件背后隐藏着指向后续剧情的真相），将其列入 save_outline 的 newForeshadows：
    - surfaceAction 表面行为（读者可见的表现）、hiddenTruth 隐藏的真相（真正指向的剧情）、attentionLevel 读者注意度 1-10（1 最易发现，10 最难发现）；
-   - characterNames 服务角色名（可引用角色库或 newCharacters 清单中的名字，必须真实存在）；
+   - characterRefs 服务角色引用（使用已有 ID 或已声明的临时编号）；
    - actName 埋设幕名（必须是本大纲中真实的幕名）；
 2. 每条伏笔必须提供非空 recoverActNames（回收幕名数组），列出至少一个真实回收幕，可在同幕或后续多幕分阶段回收，不得指定埋设之前的幕、重复幕或虚构幕；同幕种收须在后续章节规划时安排不同章节，具体回收章严格晚于登场章；
 3. 注意度沿用 1 最易发现、10 最难发现；越难发现的伏笔可跨更长时间后再回收，以故事节奏与真相推进为依据，不按分数机械指定幕数；
@@ -119,6 +120,7 @@ export function saveOutlineInputSchemaFor(actCount: number, partCount: number) {
 
 /** 大纲 Agent 的最终产物：确认通过的大纲本体 + 随大纲连带确认的新增角色清单、伏笔清单与新增地点清单 */
 export interface OutlineSubmission {
+  identityVersion: 1;
   outline: Outline;
   newCharacters: NewCharacterOutline[];
   newForeshadows: OutlineNewForeshadow[];
@@ -175,10 +177,7 @@ export async function createOutline(
       "查询角色库中已有的全部角色（名字与叙事定位）。梳理 newCharacters 时必须先调用此工具：清单中只能列角色库中没有的角色，库内已有角色不得列入。",
     inputSchema: z.object({}),
     execute: async () => {
-      const rows = characterStore.listCharacters(novelId);
-      return {
-        characters: rows.map((r) => ({ name: r.character.basicInfo.name, narrativeRole: r.character.core.narrativeRole })),
-      };
+      return { characters: directory(characterStore, novelId) };
     },
   });
 
@@ -203,12 +202,15 @@ export async function createOutline(
       const parsed = saveOutlineInputSchemaFor(actCount, partCount).safeParse(input);
       if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请按错误提示修订大纲和相关引用后重新提交" };
       const { newCharacters, newForeshadows, newLocations, ...outline } = parsed.data;
-      const confirmed = await channel.askConfirm("以上大纲是否确认？", {
-        default: true,
-        view: { kind: "outline", detail: "confirm", outline, newCharacters, newForeshadows, newLocations },
-      });
+      const proposal = { outline, newCharacters, newForeshadows, newLocations };
+      const rows = directory(characterStore, novelId);
+      const error = identityError(proposal, rows);
+      if (error) return { ok: false as const, error, note: "请修正角色引用后重新提交" };
+      const confirmed = await confirmIdentities(channel, proposal, rows, () => ({
+        kind: "outline", detail: "confirm", ...structuredClone(proposal), directory: rows,
+      }));
       if (confirmed) {
-        saved = { outline, newCharacters, newForeshadows, newLocations };
+        saved = { ...proposal, identityVersion: 1 };
         // 接纳凭据立即落库：确认后断电也能直接进入建树，不重复确认
         session?.acceptResult(saved);
         return { ok: true as const };
@@ -217,7 +219,8 @@ export async function createOutline(
       return {
         ok: false as const,
         feedback,
-        note: "用户要求调整，请根据反馈修改大纲后重新调用 save_outline",
+        revisedProposal: proposal,
+        note: "请以 revisedProposal 为基础，保留作者已归并的角色引用。用户要求调整，请根据反馈修改大纲后重新调用 save_outline",
       };
     },
   });
@@ -226,6 +229,8 @@ export async function createOutline(
     activity: { channel, name: "大纲 Agent", input: `根据已确认的世界观、角色与创作条件生成 ${partCount} 部、${actCount} 幕大纲。` },
     system: SYSTEM_PROMPT,
     prompt: [
+      identityPrompt,
+      "本书角色目录：" + JSON.stringify(directory(characterStore, novelId)),
       `创作参数如下（JSON）：\n${JSON.stringify(params, null, 2)}`,
       ...(params.genre != null &&
       params.narrativePov != null &&

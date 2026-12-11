@@ -4,6 +4,10 @@
 
 本文件覆盖 `apps/client`：Electron 主进程 / preload / React 渲染层的进程边界、页面工作台、与 agent 的 stdio 接入及打包分发。Agent 侧运行时见 [Agent 架构](../agent/ARCHITECTURE.md)。
 
+## 角色归并与章卡
+
+`ViewCard` 用确认视图的目录和声明显示已有、拟新增、逐章作用和伏笔用途。作者选否后，可提交修改意见或指定要归并的声明与已有角色。同章重复时先输入合并作用，再复核全案。CLI 与 Electron 共用这套问答。`OutlineNodeCard` 按 `cast` 的顺序列出姓名和作用，缺名单时保留旧正文阅读与编辑并禁用新生成。迁移陈旧性按同一名单的 ID 判断。
+
 ## 进程与目录
 
 ```text

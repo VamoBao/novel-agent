@@ -327,7 +327,7 @@ function numberedParagraphs(text: string, paragraphs: ReviewParagraph[]) {
 }
 
 async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewStore, run: ReviewRun, issue: StoredIssue,
-  document: Document, work: string) {
+  document: Document, work: string, references: ReviewReference[]) {
   const initial = options.store.getDocument(run.initialId);
   if (!initial) throw new Error("初稿版本缺失");
   let done = false;
@@ -373,7 +373,7 @@ async function repairIssue(options: RevisionReviewOptions, queue: ChapterReviewS
     model: options.model, ...(options.signal ? { abortSignal: options.signal } : {}),
     continuationMax: 0,
     system: "你负责修一个小说问题。先判断问题在当前稿是否成立；若不成立，引用原文说明理由。确实存在又无法安全定位时提交 unresolved，说明缺失的证据。修改只使用授权目标。缺失或原锚点已变时可申请按当前原句重新定位。保留无关文句。",
-    prompt: JSON.stringify({ issue, ...(initialText !== null && initialText !== work ? { initial: initialText } : {}),
+    prompt: JSON.stringify({ issue, references: references.filter(r => ["characters", "novel", "chapter"].includes(r.field)), ...(initialText !== null && initialText !== work ? { initial: initialText } : {}),
       paragraphs: numberedParagraphs(work, paragraphs), authorized: previewEdits(work, issue, paragraphs) }),
     isDone: () => done,
     tools: {
@@ -774,7 +774,7 @@ export async function runRevisionReview(options: RevisionReviewOptions): Promise
               queue.saveRun(run);
               queue.saveIssue(reserved);
             });
-            await repairIssue(options, queue, run, reserved, document, work);
+            await repairIssue(options, queue, run, reserved, document, work, references);
           }
           update({ stage: "verify" });
           break;

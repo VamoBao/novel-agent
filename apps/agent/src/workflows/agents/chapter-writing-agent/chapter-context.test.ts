@@ -130,7 +130,7 @@ function contextFor(f: Fixture, chapterIndex: number) {
     characterStore: f.characterStore,
     migrationStore: f.migrationStore,
     outlineStore: f.outlineStore,
-    castIds: [f.character.id],
+    cast: [{ characterId: f.character.id, role: "出场" }],
   });
 }
 
@@ -211,7 +211,7 @@ describe("buildCharacterStateContext 阶段解析", () => {
     f.migrationStore.updateMigration(NOVEL_ID, second.id, { trigger: "第二段诱因", transitionGuidance: "第二段过渡" });
     const text = contextFor(f, 5).lines.join("\n");
     for (const expected of ["旧值「热情」→ 目标「谨慎」", "旧值「谨慎」→ 目标「沉稳」", "序号 1 · 修订 v3", "序号 2 · 修订 v3", "诱因：第一段诱因", "过渡描述：第一段过渡", "诱因：第二段诱因", "过渡描述：第二段过渡"]) expect(text).toContain(expected);
-    expect(contextFor(f, 5).lines[1]).toContain("性格：沉稳");
+    expect(contextFor(f, 5).lines[3]).toContain("性格：沉稳");
   });
   test("同章两个角色同字段迁移的计划各自标明角色，目标不会混在匿名清单", async () => {
     const f = await fixture();
@@ -226,7 +226,7 @@ describe("buildCharacterStateContext 阶段解析", () => {
     const context = buildCharacterStateContext({
       novelId: NOVEL_ID, chapterNodeId: f.chapters[2]!.id,
       characterStore: f.characterStore, migrationStore: f.migrationStore,
-      outlineStore: f.outlineStore, castIds: [f.character.id, second.id],
+      outlineStore: f.outlineStore, cast: [f.character, second].map(c => ({ characterId: c.id, role: "出场" })),
     });
     const planLines = context.lines.join("\n").split("\n").filter((line) => line.includes("→ 目标"));
     expect(planLines).toHaveLength(2);
@@ -241,29 +241,29 @@ describe("buildCharacterStateContext 阶段解析", () => {
 
     // 第 1 章：未开始，沿用基准（无计划块，也不泄露目标值）
     const first = contextFor(f, 0);
-    expect(first.lines[1]).toContain("性格：热情");
+    expect(first.lines[3]).toContain("性格：热情");
     expect(first.planCount).toBe(0);
     expect(first.completedCount).toBe(0);
     expect(first.lines.join("\n")).not.toContain("谨慎");
 
     // 第 2~4 章：进行中，参考仍是旧值，计划块给出旧值→目标与诱因/过渡
     const second = contextFor(f, 1);
-    expect(second.lines[1]).toContain("性格：热情");
+    expect(second.lines[3]).toContain("性格：热情");
     expect(second.planCount).toBe(1);
     expect(second.lines.join("\n")).toContain("进行中，第 2 章起至第 5 章");
     expect(second.lines.join("\n")).toContain("旧值「热情」→ 目标「谨慎」");
     expect(second.lines.join("\n")).toContain("诱因：经历背叛");
     expect(second.lines.join("\n")).toContain("过渡描述：逐渐收敛外放");
-    expect(contextFor(f, 3).lines[1]).toContain("性格：热情");
+    expect(contextFor(f, 3).lines[3]).toContain("性格：热情");
 
     // 第 5 章：结束章，参考仍为旧值 + 「本章完成变化」
     const fifth = contextFor(f, 4);
-    expect(fifth.lines[1]).toContain("性格：热情");
+    expect(fifth.lines[3]).toContain("性格：热情");
     expect(fifth.lines.join("\n")).toContain("本章完成变化");
 
     // 第 6 章：计划已结束，参考沿用新值并给出说明
     const sixth = contextFor(f, 5);
-    expect(sixth.lines[1]).toContain("性格：谨慎");
+    expect(sixth.lines[3]).toContain("性格：谨慎");
     expect(sixth.completedCount).toBe(1);
     expect(sixth.planCount).toBe(0);
     expect(sixth.lines.join("\n")).toContain("已结束迁移");
@@ -289,9 +289,9 @@ describe("buildCharacterStateContext 阶段解析", () => {
     const f = await fixture();
     plantConfirmed(f, { migrateField: "personality", newValue: "谨慎", startIndex: 3, endIndex: 4 });
     // 先「生成」第 6 章（已结束），再解析第 2 章（未开始）
-    expect(contextFor(f, 5).lines[1]).toContain("性格：谨慎");
+    expect(contextFor(f, 5).lines[3]).toContain("性格：谨慎");
     const second = contextFor(f, 1);
-    expect(second.lines[1]).toContain("性格：热情");
+    expect(second.lines[3]).toContain("性格：热情");
     expect(second.planCount).toBe(0);
     expect(second.lines.join("\n")).not.toContain("谨慎");
   });
@@ -316,32 +316,28 @@ describe("buildCharacterStateContext 阶段解析", () => {
       characterStore: f.characterStore,
       migrationStore: f.migrationStore,
       outlineStore: f.outlineStore,
-      castIds: [f.character.id],
+      cast: [{ characterId: f.character.id, role: "出场" }],
     });
-    expect(context.lines[1]).toContain("性格：热情");
+    expect(context.lines[3]).toContain("性格：热情");
     expect(context.planCount).toBe(0);
     expect(context.completedCount).toBe(0);
   });
 
-  test("登场角色按章节点绑定收窄；未绑定回退全库并置标志", async () => {
+  test("登场角色按章节点绑定收窄；未绑定拒绝生成", async () => {
     const f = await fixture();
     const other = f.characterStore.addCharacter(NOVEL_ID, makeCharacter("柳三"));
     const narrowed = contextFor(f, 0);
     expect(narrowed.characterCount).toBe(1);
-    expect(narrowed.fallbackToLibrary).toBe(false);
     expect(narrowed.lines.join("\n")).not.toContain("柳三");
 
-    const fallback = buildCharacterStateContext({
+    expect(() => buildCharacterStateContext({
       novelId: NOVEL_ID,
       chapterNodeId: f.chapters[0]!.id,
       characterStore: f.characterStore,
       migrationStore: f.migrationStore,
       outlineStore: f.outlineStore,
-      castIds: null,
-    });
-    expect(fallback.characterCount).toBe(2);
-    expect(fallback.fallbackToLibrary).toBe(true);
-    expect(fallback.lines.join("\n")).toContain("柳三");
+      cast: [],
+    })).toThrow("登场名单");
     expect(other.id.length).toBeGreaterThan(0);
   });
 

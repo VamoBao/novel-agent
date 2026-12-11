@@ -1,3 +1,4 @@
+import { characterLabel, characterUses } from "@novel/shared";
 import {
   BookOpen,
   ChevronRight,
@@ -162,7 +163,7 @@ export function ViewCard({ view }: { view: View }) {
               </p>
               {view.newCharacters.map((c) => (
                 <p key={c.name} className="act">
-                  · {c.name}——{c.role}
+                  · {c.name}——{c.description}{characterUses(view, c.tempId)}
                 </p>
               ))}
             </>
@@ -175,7 +176,7 @@ export function ViewCard({ view }: { view: View }) {
               </p>
               {view.newForeshadows.map((f) => (
                 <p key={`${f.actName}-${f.surfaceAction}`} className="act">
-                  · [{f.actName}] {f.surfaceAction} ⇢ {f.hiddenTruth}（注意度 {f.attentionLevel}，服务：{f.characterNames.join("、")}，回收幕：{f.recoverActNames.join("、")}）
+                  · [{f.actName}] {f.surfaceAction} ⇢ {f.hiddenTruth}（注意度 {f.attentionLevel}，服务：{f.characterRefs.map(r => characterLabel(view, r)).join("、")}，回收幕：{f.recoverActNames.join("、")}）
                 </p>
               ))}
             </>
@@ -217,7 +218,7 @@ export function ViewCard({ view }: { view: View }) {
             <div key={index} className="act chapter-plan-item">
               <h4><span>第{index + 1}章</span> {chapter.name}</h4>
               <p className="chapter-plan-summary">{chapter.summary}</p>
-              <p className="plot">登场：{chapter.characters.map((c) => c.name).join("、")}</p>
+              <p className="plot">登场：{chapter.characters.map((c) => characterLabel(view, c.characterRef) + " · " + c.role).join("、")}</p>
             </div>
           ))}
           {view.newCharacters && view.newCharacters.length > 0 ? (
@@ -228,7 +229,7 @@ export function ViewCard({ view }: { view: View }) {
               </p>
               {view.newCharacters.map((c) => (
                 <p key={c.name} className="act">
-                  · {c.name}——{c.role}
+                  · {c.name}——{c.description}{characterUses(view, c.tempId)}
                 </p>
               ))}
             </>
@@ -242,7 +243,7 @@ export function ViewCard({ view }: { view: View }) {
               {view.newForeshadows.map((f) => (
                 <div key={`${f.chapterName}-${f.surfaceAction}`} className="act">
                   <p>
-                    · [{f.chapterName}] {f.surfaceAction} ⇢ {f.hiddenTruth}（注意度 {f.attentionLevel}，服务：{f.characterNames.join("、")}）
+                    · [{f.chapterName}] {f.surfaceAction} ⇢ {f.hiddenTruth}（注意度 {f.attentionLevel}，服务：{f.characterRefs.map(r => characterLabel(view, r)).join("、")}）
                   </p>
                   {f.recoveryPlan.map((recovery) => (
                     <p key={recovery.actName} className="plot">

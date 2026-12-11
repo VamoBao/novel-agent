@@ -1,7 +1,7 @@
 import type { StoredOutlineNode } from "../state/outline-store";
 import { buildActOrder, canResumeForeshadowBindings, resolveChapterRecoveryPlan, type CachedChapterForeshadow, type CachedOutlineForeshadow } from "./foreshadow-plan";
 import type { UiChannel } from "../ui/channel";
-import type { StoredCharacter } from "../state/character-store";
+import type { CharacterRef } from "@novel/shared";
 import {
   getDefaultForeshadowStore,
   type ForeshadowStore,
@@ -28,23 +28,10 @@ export interface PlantChapterResult {
   recoverBound: number;
 }
 
-/** 服务角色名 → ID（trim 全等；重复名幂等；未解析名单返回供警告） */
-export function resolveCharacterIds(
-  names: readonly string[],
-  characters: readonly { id: string; name: string }[],
-): { ids: string[]; unresolved: string[] } {
-  const byName = new Map(characters.map((c) => [c.name.trim(), c.id]));
-  const ids: string[] = [];
-  const unresolved: string[] = [];
-  for (const name of names) {
-    const id = byName.get(name.trim());
-    if (id === undefined) {
-      unresolved.push(name);
-    } else if (!ids.includes(id)) {
-      ids.push(id);
-    }
-  }
-  return { ids, unresolved };
+export function resolveCharacterIds(refs: CharacterRef[], resolve: (ref: CharacterRef) => string) {
+  const ids = refs.map(resolve);
+  if (!ids.length || new Set(ids).size !== ids.length) throw new Error("伏笔服务角色缺失或重复");
+  return ids;
 }
 
 /**
@@ -54,13 +41,12 @@ export function resolveCharacterIds(
 export function plantOutlineForeshadows(options: {
   novelId: string;
   newForeshadows: CachedOutlineForeshadow[];
-  characters: readonly StoredCharacter[];
+  resolve: (ref: CharacterRef) => string;
   actNodes: readonly { id: string; name: string }[];
   channel: UiChannel;
   foreshadowStore?: ForeshadowStore;
 }): PlantOutlineResult {
   const store = options.foreshadowStore ?? getDefaultForeshadowStore();
-  const characters = options.characters.map((c) => ({ id: c.id, name: c.character.basicInfo.name }));
   let created = 0;
   let skipped = 0;
   for (const item of options.newForeshadows) {
@@ -70,15 +56,7 @@ export function plantOutlineForeshadows(options: {
       skipped += 1;
       continue;
     }
-    const { ids, unresolved } = resolveCharacterIds(item.characterNames, characters);
-    if (ids.length === 0) {
-      options.channel.notify(`⚠️ 伏笔跳过（服务角色全部无法解析：${unresolved.join("、")}）：${item.surfaceAction}`);
-      skipped += 1;
-      continue;
-    }
-    if (unresolved.length > 0) {
-      options.channel.notify(`⚠️ 伏笔「${item.surfaceAction}」的未解析服务角色已剔除：${unresolved.join("、")}`);
-    }
+    const ids = resolveCharacterIds(item.characterRefs, options.resolve);
     const isLegacy = item.recoverActNames === undefined;
     const recoverNames = item.recoverActNames ?? (item.recoverActName ? [item.recoverActName] : []);
     const recoverActs = recoverNames.map(name => {
@@ -132,7 +110,7 @@ export function plantChapterForeshadows(options: {
   recoverBindings: ForeshadowBinding[];
   /** 本幕「待回收」回传清单（回收幕=本幕且回收章为空，与 recoverBindings 序号对应） */
   recoverable: readonly StoredForeshadow[];
-  characters: readonly StoredCharacter[];
+  resolve: (ref: CharacterRef) => string;
   chapterNodes: readonly { id: string; name: string }[];
   allChapterNodes: readonly ChapterOrderNode[];
   /** 当前大纲完整节点：用于新增伏笔跨幕规划解析；旧确认产物无计划时可省略。 */
@@ -142,7 +120,6 @@ export function plantChapterForeshadows(options: {
   foreshadowStore?: ForeshadowStore;
 }): PlantChapterResult {
   const store = options.foreshadowStore ?? getDefaultForeshadowStore();
-  const characters = options.characters.map((c) => ({ id: c.id, name: c.character.basicInfo.name }));
   const chapterOrder = buildChapterOrder(options.allChapterNodes);
   const actOrder = buildActOrder(options.allChapterNodes);
   // 清单序号固定指向确认时的 ID，不能重新查询未绑清单后按下标匹配。
@@ -263,15 +240,7 @@ export function plantChapterForeshadows(options: {
       skipped += 1;
       continue;
     }
-    const { ids, unresolved } = resolveCharacterIds(item.characterNames, characters);
-    if (ids.length === 0) {
-      options.channel.notify(`⚠️ 新伏笔跳过（服务角色全部无法解析：${unresolved.join("、")}）：${item.surfaceAction}`);
-      skipped += 1;
-      continue;
-    }
-    if (unresolved.length > 0) {
-      options.channel.notify(`⚠️ 伏笔「${item.surfaceAction}」的未解析服务角色已剔除：${unresolved.join("、")}`);
-    }
+    const ids = resolveCharacterIds(item.characterRefs, options.resolve);
     let recovery: { actIds: string[]; chapterIds: string[] };
     try {
       recovery = resolveChapterRecoveryPlan(item, options.novelId, options.actNodeId, chapter.id, options.allOutlineNodes ?? []);

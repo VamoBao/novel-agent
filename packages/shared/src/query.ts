@@ -1,3 +1,4 @@
+import { castSchema } from "./identity";
 import { chapterIssueSchema, chapterReviewSummarySchema, documentRevisionHistoryEntrySchema } from "./chapter-review";
 import { z } from "zod";
 import { characterSchema } from "./character";
@@ -65,6 +66,7 @@ export const outlineNodeEntrySchema = z.object({
     .min(1)
     .nullable()
     .describe("关键情节点，仅幕节点携带；历史数据为 null"),
+  cast: castSchema.optional(),
   characterIds: z
     .array(z.string().min(1))
     .min(1)

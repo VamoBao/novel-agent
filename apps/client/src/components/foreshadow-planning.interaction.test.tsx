@@ -25,10 +25,10 @@ test.each(["outline", "chapter", "preview", "legacy-preview"] as const)(
       dom.document.body.append(container);
       const root = createRoot(container);
       const base = { surfaceAction: '铜铃停响', hiddenTruth: '铜铃记录了叛徒的暗号',
-        attentionLevel: 8, characterNames: ['小林'] };
+        attentionLevel: 8, characterRefs: [{kind:'new',tempId:'小林'}] };
       const outline = { title: '渡河', logline: '渡河寻人', parts: [{ name: '上部', summary: '寻人',
         acts: [{name: '埋设幕', summary: '铜铃', keyPlotPoints: ['铜铃停响']}] }] };
-      const plan = { chapters: [{ name: '起行章', summary: '踏上旅途', characters: [{ name: '小林', role: '主角' }] }] };
+      const plan = { chapters: [{ name: '起行章', summary: '踏上旅途', characters: [{ characterRef:{kind:'new',tempId:'小林'}, role: '主角' }] }] };
       if (scenario === 'outline' || scenario === 'chapter') {
         await act(async () => root.render(createElement(CreationFlow, {onFinished: () => {}, onClose: () => {}})));
         const view = scenario === 'outline'

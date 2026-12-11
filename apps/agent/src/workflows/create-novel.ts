@@ -1,3 +1,4 @@
+import { checkProposal, resolver } from "./identity";
 import { generateObject } from "ai";
 import { model } from "../providers/agent-model";
 import type { UiChannel } from "../ui/channel";
@@ -21,7 +22,7 @@ import { currentAbortSignal } from "../agents/cancellation";
 import { confirmReplacementName, createCharacter } from "./agents/character-agent";
 import { LOOP_CALL_KEY } from "./agents/loop-runner";
 import { createOutline } from "./agents/outline-agent";
-import { autoCreateCharacters, filterNewCharacters } from "./agents/auto-character-agent";
+import { autoCreateCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
 import { filterNewLocations, plantNewLocations } from "./location-intake";
 import { SessionCancellation } from "../agents/cancellation";
@@ -454,6 +455,7 @@ async function finishOutlineStage(
 
       // 首次建树、novels 回填与「记录节点 ID」同一事务：先核对当前树为空，再一次提交——
       // 任一步失败整棵树回滚，恢复不会撞上「已有大纲」
+      checkProposal(proposal, characterStore, id);
       const treeNodes = child.runStageTx("save_tree", {}, () => {
         if (outlineStore.listOutlineNodes(id, { currentOnly: true }).length > 0) {
           throw new Error("大纲版本已变更，无法将新建任务写入已有大纲");
@@ -472,7 +474,10 @@ async function finishOutlineStage(
       );
 
       const assertCurrentTree = (): void => {
-        if (treeNodes.some((n) => !outlineStore.getOutlineNode(n.id)?.node.isCurrentVersion)) {
+        if (!treeNodes.length || treeNodes.some((n) => {
+          const row = outlineStore.getOutlineNode(n.id);
+          return row?.novelId !== id || row.node.type !== n.type || !row.node.isCurrentVersion;
+        })) {
           throw new Error("大纲版本已变更，无法继续旧版本的新建任务");
         }
       };
@@ -481,6 +486,7 @@ async function finishOutlineStage(
       // 大纲新增地点确定性入库（置于角色自动入库之前）。
       // 一组确定性写与阶段推进同事务：中途失败整组回滚，恢复后重新入库不产生半批
       child.runStageTx("locations", {}, () => {
+        assertCurrentTree();
         const existingLocations = locationStore.listLocations(id).map((l) => l.location);
         const pendingLocations = filterNewLocations(proposal.newLocations, existingLocations);
         if (pendingLocations.length > 0) {
@@ -495,7 +501,7 @@ async function finishOutlineStage(
 
       await child.runStage("auto_characters", {}, async () => {
         const existingCharacters = characterStore.listCharacters(id).map((c) => c.character);
-        const pendingNew = filterNewCharacters(proposal.newCharacters, existingCharacters);
+        const pendingNew = proposal.newCharacters.filter(c => !characterStore.planned(id, context.id, c.tempId));
         if (pendingNew.length > 0) {
           channel.notify(`\n✨ 大纲引入了 ${pendingNew.length} 个新角色，正在自动填充角色卡并入库…`);
           await autoCreateCharacters({
@@ -503,6 +509,7 @@ async function finishOutlineStage(
             worldview,
             outline: proposal.outline,
             newCharacters: pendingNew,
+            rootId: context.id, guard: assertCurrentTree,
             existingCharacters,
             channel,
             characterStore,
@@ -517,6 +524,7 @@ async function finishOutlineStage(
       assertCurrentTree();
       // 整组伏笔入库与阶段推进同事务：中途失败整组回滚，恢复后不重复入库
       child.runStageTx("foreshadows", {}, () => {
+        assertCurrentTree();
         if (proposal.newForeshadows.length > 0) {
           channel.notify(`\n✨ 大纲安排了 ${proposal.newForeshadows.length} 处伏笔，正在入库…`);
           const actNodes = treeNodes
@@ -525,13 +533,13 @@ async function finishOutlineStage(
           const { created, skipped } = plantOutlineForeshadows({
             novelId: id,
             newForeshadows: proposal.newForeshadows,
-            characters: characterStore.listCharacters(id),
+            resolve: resolver(characterStore, id, context.id),
             actNodes,
             channel,
             foreshadowStore,
           });
           channel.notify(
-            `✨ 本次大纲伏笔已入库 ${created} 处${skipped > 0 ? `（${skipped} 处因幕名/角色名未匹配跳过）` : ""}`,
+            `✨ 本次大纲伏笔已入库 ${created} 处${skipped > 0 ? `（${skipped} 处因幕名未匹配跳过）` : ""}`,
           );
         }
         return proposal.newForeshadows.length;

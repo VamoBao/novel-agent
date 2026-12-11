@@ -1,10 +1,10 @@
+import { z } from "zod";
 import { tool } from "ai";
 import { ReactTerminalError } from "../../../agents/workflow-context";
 import { runLoop } from "../loop-runner";
 import type { UiChannel } from "../../../ui/channel";
 import {
   characterSchema,
-  type ChapterPlan,
   type Character,
   type NewCharacterOutline,
   type Outline,
@@ -23,18 +23,20 @@ const SYSTEM_PROMPT = `你是一名专业的小说角色策划。你的任务：
 3. 可选字段（性别 / 外貌 / 性格 / 角色目的 / 轨迹 / 关系）在大纲与世界观有依据时一并填充，无依据留空；关系引用其他角色时使用其真实名字；
 4. 遵守世界观设定与 taboos（禁忌），不得虚构与之冲突的设定。
 
-按清单逐个处理：每张卡填完即调用 save_character（入参 = 完整角色卡），全部入库后任务结束。save_character 返回的 remaining 列出尚未入库的角色，请继续处理直到清单清空。`;
+按清单逐个处理：每张卡填完即调用 save_character（入参 = tempId 与完整角色卡字段），全部入库后任务结束。save_character 返回的 remaining 列出尚未入库的角色，请继续处理直到清单清空。`;
 
 export interface AutoCreateCharactersOptions {
   /** 目标小说创作 ID（characters.novel_id 外键） */
   novelId: string;
+  rootId: string;
+  guard: () => void;
   /** 世界观（角色卡设定的依据之一） */
   worldview: Worldview;
   /** 已确认的大纲本体（角色登场情节与定位的依据） */
   outline: Outline;
   /** 附加上下文（如章节规划的「章名+概述」全文），存在时追加进 prompt 供填卡参考 */
   extraContext?: string;
-  /** 待自动创建的新增角色清单（须先经 filterNewCharacters 过滤） */
+  /** 待自动创建的新增角色清单 */
   newCharacters: NewCharacterOutline[];
   /** 角色库已有角色（供关系字段引用与重名守卫） */
   existingCharacters: Character[];
@@ -44,101 +46,68 @@ export interface AutoCreateCharactersOptions {
   characterStore?: CharacterStore;
 }
 
-/**
- * 编排层兜底 diff（纯函数，可单测）：不信任模型给出的「新增」判定——
- * 按库内角色名剔除清单中已有项（trim 后全等比对），清单内同名去重保留首个，
- * 名字 trim 后为空的项剔除。
- */
-export function filterNewCharacters(
-  newCharacters: NewCharacterOutline[],
-  existingCharacters: Character[],
-): NewCharacterOutline[] {
-  const libraryNames = new Set(existingCharacters.map((c) => c.basicInfo.name.trim()));
-  const seen = new Set<string>();
-  const result: NewCharacterOutline[] = [];
-  for (const item of newCharacters) {
-    const name = item.name.trim();
-    if (name.length === 0 || libraryNames.has(name) || seen.has(name)) continue;
-    seen.add(name);
-    result.push({ name, role: item.role });
-  }
-  return result;
-}
-
-/**
- * 章节规划逐章登场清单 → 幕级角色并集（纯函数，可单测）：按章序收集各章登场角色，
- * 同名跨章去重保留首个 role（登场章的一句话定位最完整），名字 trim 后为空的项剔除。
- * 产出的并集经 filterNewCharacters 对角色库 diff 即得「本次规划新增角色」——
- * 确认视图派生与编排层建卡共用本函数（确认门所见 = 入库所得，单一事实源）。
- */
-export function collectChapterCharacters(plan: ChapterPlan): NewCharacterOutline[] {
-  const byName = new Map<string, string>();
-  for (const chapter of plan.chapters) {
-    for (const cast of chapter.characters) {
-      const name = cast.name.trim();
-      if (name.length === 0 || byName.has(name)) continue;
-      byName.set(name, cast.role);
-    }
-  }
-  return [...byName].map(([name, role]) => ({ name, role }));
-}
-
-/**
- * 角色自动创建 Agent（ReAct 循环，无确认门）：依据世界观与大纲为清单中的
- * 每个新增角色自动填充角色卡并逐卡入库；清单全部入库（isDone 按数量判定）
- * 或 maxSteps 耗尽（抛可读错误，已入库卡保留）后结束。
- * 独立导出：后续章节规划 / 正文生成等写作期工作流可直接复用。
- */
 export async function autoCreateCharacters(
   options: AutoCreateCharactersOptions,
 ): Promise<StoredCharacter[]> {
-  const { novelId, worldview, outline, extraContext, newCharacters, existingCharacters, channel } = options;
+  const { novelId, rootId, guard, worldview, outline, extraContext, existingCharacters, channel } = options;
   const characterStore = options.characterStore ?? getDefaultCharacterStore();
-  if (newCharacters.length === 0) return [];
-
-  // 已入库的卡以库为准重建：中断后重启只补剩余角色，已保存的卡不覆盖、不重复新增
-  const pendingNames = new Set(newCharacters.map((c) => c.name.trim()));
+  const newCharacters: NewCharacterOutline[] = [];
   const created: StoredCharacter[] = [];
-  const savedNames = new Set<string>();
-  for (const stored of characterStore.listCharacters(novelId)) {
-    const name = stored.character.basicInfo.name.trim();
-    if (!pendingNames.has(name)) continue;
-    savedNames.add(name);
-    created.push(stored);
+  for (const declaration of options.newCharacters) {
+    guard();
+    const prior = characterStore.planned(novelId, rootId, declaration.tempId);
+    if (prior) {
+      created.push(prior);
+      continue;
+    }
+    const item = { ...declaration, name: characterStore.approvedName(rootId, declaration.tempId) ?? declaration.name };
+    const conflict = characterStore.listCharacters(novelId).find(c => c.character.basicInfo.name.trim() === item.name);
+    if (conflict) {
+      const choice = await channel.askSelect("确认后已有同名角色「" + item.name + "」：" + conflict.character.core.narrativeRole,
+        ["暂停", "使用已有角色", "另取姓名"]);
+      if (choice === "使用已有角色") {
+        created.push(characterStore.commitPlanned(novelId, rootId, item.tempId, conflict.id, guard));
+        continue;
+      }
+      if (choice !== "另取姓名") throw new Error("同名角色待处理：" + item.name);
+      item.name = (await channel.askText("请输入新姓名")).trim();
+      if (!item.name || characterStore.hasCharacterName(novelId, item.name) ||
+          options.newCharacters.some(c => c.name === item.name) || newCharacters.some(c => c.name === item.name) ||
+          !await channel.askConfirm("确认新建「" + item.name + "」：" + item.description + "？")) {
+        throw new Error("新姓名无效、重复或尚未确认");
+      }
+      characterStore.approveName(novelId, rootId, item.tempId, item.name, guard);
+    }
+    newCharacters.push(item);
   }
-  if (savedNames.size >= pendingNames.size) {
-    // 全部已在库（恢复场景）：不花一次模型调用
-    const all = created.filter((c) => pendingNames.has(c.character.basicInfo.name.trim()));
-    if (all.length > 0) return all;
-  }
-  const libraryNames = new Set(existingCharacters.map((c) => c.basicInfo.name.trim()));
-
+  if (!newCharacters.length) return created;
+  if (new Set(newCharacters.map(c => c.name)).size !== newCharacters.length) throw new Error("新增角色重名，请复核");
+  const pending = new Map(newCharacters.map(c => [c.tempId, c.name]));
+  const savedIds = new Set<string>();
   const saveCharacter = tool({
     description:
       "保存一个清单内新增角色的完整角色卡并入库。入参必须严格符合角色卡 schema；name 必须原样使用清单中的角色名。每个角色只保存一次。",
-    inputSchema: characterSchema,
+    inputSchema: characterSchema.extend({ tempId: z.string().min(1) }),
     execute: async (character) => {
       const name = character.basicInfo.name.trim();
-      if (!pendingNames.has(name)) {
+      const { tempId } = character;
+      if (pending.get(tempId) !== name) {
         return { ok: false as const, note: `「${character.basicInfo.name}」不在待创建清单内，只能为清单角色创建角色卡：${newCharacters.map((c) => c.name).join("、")}` };
       }
-      if (savedNames.has(name)) {
+      if (savedIds.has(tempId)) {
         return { ok: false as const, note: `「${name}」已入库，请勿重复保存` };
       }
-      if (libraryNames.has(name)) {
-        return { ok: false as const, note: `「${name}」已在角色库中，不得重复创建` };
-      }
-      const stored = characterStore.addCharacter(novelId, characterSchema.parse(character));
-      savedNames.add(name);
+      const stored = characterStore.commitPlanned(novelId, rootId, tempId, characterSchema.parse(character), guard);
+      savedIds.add(tempId);
       created.push(stored);
       channel.notify(`✨ 新角色已自动入库：${stored.character.basicInfo.name}（${stored.character.core.narrativeRole}）`);
-      const remaining = newCharacters.filter((c) => !savedNames.has(c.name.trim())).map((c) => c.name);
+      const remaining = newCharacters.filter((c) => !savedIds.has(c.tempId)).map((c) => ({ tempId: c.tempId, name: c.name }));
       return { ok: true as const, saved: name, remaining };
     },
   });
 
   const result = await runLoop({
-    activity: { channel, name: "角色补全 Agent", input: newCharacters.map((c) => `${c.name}：${c.role}`).join("\n") },
+    activity: { channel, name: "角色补全 Agent", input: newCharacters.map((c) => `${c.name}：${c.description}`).join("\n") },
     system: SYSTEM_PROMPT,
     prompt: [
       `世界观（JSON）：\n${JSON.stringify(worldview, null, 2)}`,
@@ -147,20 +116,18 @@ export async function autoCreateCharacters(
       existingCharacters.length > 0
         ? `角色库已有角色：${existingCharacters.map((c) => `${c.basicInfo.name}（${c.core.narrativeRole}）`).join("、")}`
         : "角色库暂无角色",
-      `新增角色清单（共 ${newCharacters.length} 个，逐个创建）：\n${newCharacters.map((c) => `- ${c.name}——${c.role}`).join("\n")}`,
+      `新增角色清单（共 ${newCharacters.length} 个，逐个创建）：\n${newCharacters.map((c) => `- ${c.tempId} ${c.name}——${c.description}`).join("\n")}`,
     ].join("\n\n"),
     tools: { save_character: saveCharacter },
     maxSteps: 4 + newCharacters.length * 2,
-    // 完成基准用 pendingNames.size（savedNames ⊆ pendingNames）：复用方违反前置条件传入
-    // 未过滤清单（同名共现）时，以 newCharacters.length 为基准会永不可达、必然耗尽抛错
-    isDone: () => savedNames.size >= pendingNames.size,
+    isDone: () => savedIds.size >= pending.size,
     continuationHint: "还有清单角色未入库，请继续为它们填写角色卡并调用 save_character，不要只输出文本。",
-    // 未接纳的重跑使用新上下文：已入库的卡按库 diff 补齐，不重复创建
+    // 未接纳的重跑使用新上下文：按根实例映射补齐未入库卡，不重复创建
   }, () => {});
 
-  if (savedNames.size < pendingNames.size) {
+  if (savedIds.size < pending.size) {
     throw new ReactTerminalError(
-      `角色自动创建 Agent 未能完成全部 ${pendingNames.size} 个新增角色的入库（已完成：${[...savedNames].join("、") || "无"}）。最后输出：\n${result.text}`,
+      `角色自动创建 Agent 未能完成全部 ${pending.size} 个新增角色的入库（已完成：${[...savedIds].join("、") || "无"}）。最后输出：\n${result.text}`,
     );
   }
   return created;

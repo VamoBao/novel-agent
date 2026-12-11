@@ -157,6 +157,7 @@ export function OutlineNodeCard({
     startedAt: Date.now(), progress: writeProgress, reports: writeProgress.report ? [writeProgress.report] : [],
   } : undefined);
   const targetActive = isWriting(session);
+  const missingCast = node.cast?.length === 0 && !pendingReview;
   const showWriteEntry = node.type === "chapter" && !document && onWriteChapter !== undefined;
   const showProgress = node.type === "chapter" && (session !== undefined || showWriteEntry);
   const showRegenEntry = node.type === "chapter" && document !== undefined && onRegenerateChapter !== undefined
@@ -173,8 +174,8 @@ export function OutlineNodeCard({
   return (
     <>
       {showProgress ? <ChapterWritingProgress chapterName={node.name} session={session}
-        disabled={(writing && !targetActive) || node.summary === null || editing}
-        disabledReason={node.summary === null ? "缺少章节概述"
+        disabled={(writing && !targetActive) || node.summary === null || editing || missingCast}
+        disabledReason={missingCast ? "缺少完整登场名单，无法生成正文" : node.summary === null ? "缺少章节概述"
           : editing ? "正文编辑中，请先完成编辑" : undefined}
         currentIssueCount={document?.issues?.filter(issue => issue.status === "closed").length}
         onStart={showWriteEntry ? onWriteChapter : undefined}
@@ -208,7 +209,9 @@ export function OutlineNodeCard({
             <Drama className="ic" aria-hidden />
             登场人物
           </p>
-          <p className="outline-summary">{castNames.join("、")}</p>
+          {node.cast?.length ? node.cast.map(c => (
+            <p className="outline-summary" key={c.characterId}><strong>{c.name}</strong> · {c.role}</p>
+          )) : <p className="outline-summary">{castNames.join("、")}</p>}
         </section>
       ) : null}
       {node.type === "chapter" && document ? (
@@ -333,8 +336,8 @@ export function OutlineNodeCard({
       {showRegenEntry ? (
         <div className="act-actions">
           <button
-            disabled={writing}
-            title={writing ? "正文生成中…" : "重新生成并覆盖现有正文（会先弹出确认）"}
+            disabled={writing || missingCast}
+            title={missingCast ? "缺少完整登场名单，无法重新生成" : writing ? "正文生成中…" : "重新生成并覆盖现有正文（会先弹出确认）"}
             onClick={onRegenerateChapter}
           >
             <RefreshCw className="ic" aria-hidden />

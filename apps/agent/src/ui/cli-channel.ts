@@ -1,3 +1,4 @@
+import { characterLabel, characterUses, type Directory } from "@novel/shared";
 import {
   askConfirm as confirmLine,
   askInt as intLine,
@@ -84,7 +85,7 @@ export function renderView(view: View): string {
       return formatCharacterCard(view.character);
     case "outline":
       return view.detail === "confirm"
-        ? formatOutlineForConfirm(view.outline, view.newCharacters, view.newForeshadows, view.newLocations)
+        ? formatOutlineForConfirm(view.outline, view.directory, view.newCharacters, view.newForeshadows, view.newLocations)
         : formatOutlineFull(view.outline);
     case "chapter-plan":
       return formatChapterPlan(view, view.newCharacters, view.newForeshadows, view.foreshadowBindings, view.newLocations, view.foreshadowRecoverBindings);
@@ -124,10 +125,12 @@ function formatCharacterCard(c: Character): string {
 /** 确认视图：剧情梗概、主题、两级部/幕名称与概述 + 新增角色/伏笔/地点清单（详细情节点在保存后完整展示） */
 function formatOutlineForConfirm(
   o: Outline,
+  directory?: Directory,
   newCharacters?: NewCharacterOutline[],
   newForeshadows?: OutlineNewForeshadow[],
   newLocations?: NewLocation[],
 ): string {
+  const view = { directory, newCharacters, newForeshadows };
   const lines = [`📖 大纲草稿：《${o.title}》`, `  剧情梗概：${o.logline}`];
   if (o.theme) lines.push(`  主题：${o.theme}`);
   for (const part of o.parts) {
@@ -139,13 +142,13 @@ function formatOutlineForConfirm(
   if (newCharacters && newCharacters.length > 0) {
     lines.push(`  ✨ 本次大纲新增角色（确认后自动入库）：`);
     for (const c of newCharacters) {
-      lines.push(`    · ${c.name}——${c.role}`);
+      lines.push(`    · ${c.name}——${c.description}${characterUses(view, c.tempId)}`);
     }
   }
   if (newForeshadows && newForeshadows.length > 0) {
     lines.push(`  ✨ 本次大纲伏笔（确认后自动入库）：`);
     for (const f of newForeshadows) {
-      lines.push(`    · [${f.actName}] ${f.surfaceAction} ⇢ ${f.hiddenTruth}（注意度 ${f.attentionLevel}，服务：${f.characterNames.join("、")}，回收幕：${f.recoverActNames.join("、")}）`);
+      lines.push(`    · [${f.actName}] ${f.surfaceAction} ⇢ ${f.hiddenTruth}（注意度 ${f.attentionLevel}，服务：${f.characterRefs.map(r => characterLabel(view, r)).join("、")}，回收幕：${f.recoverActNames.join("、")}）`);
     }
   }
   if (newLocations && newLocations.length > 0) {
@@ -188,19 +191,19 @@ function formatChapterPlan(
     `  拟分 ${view.plan.chapters.length} 章：`,
     ...view.plan.chapters.map(
       (c, i) =>
-        `    第${i + 1}章 ${c.name}：${c.summary}（登场：${c.characters.map((x) => x.name).join("、")}）`,
+        `    第${i + 1}章 ${c.name}：${c.summary}（登场：${c.characters.map((x) => characterLabel(view, x.characterRef) + " · " + x.role).join("、")}）`,
     ),
   ];
   if (newCharacters && newCharacters.length > 0) {
     lines.push(`  ✨ 本次规划新增角色（确认后自动入库）：`);
     for (const c of newCharacters) {
-      lines.push(`    · ${c.name}——${c.role}`);
+      lines.push(`    · ${c.name}——${c.description}${characterUses(view, c.tempId)}`);
     }
   }
   if (newForeshadows && newForeshadows.length > 0) {
     lines.push(`  ✨ 本次规划新增伏笔（确认后自动入库）：`);
     for (const f of newForeshadows) {
-      lines.push(`    · [${f.chapterName}] ${f.surfaceAction} ⇢ ${f.hiddenTruth}（注意度 ${f.attentionLevel}，服务：${f.characterNames.join("、")}）`);
+      lines.push(`    · [${f.chapterName}] ${f.surfaceAction} ⇢ ${f.hiddenTruth}（注意度 ${f.attentionLevel}，服务：${f.characterRefs.map(r => characterLabel(view, r)).join("、")}）`);
       for (const recovery of f.recoveryPlan) {
         lines.push(`      回收幕：${recovery.actName}：${recovery.chapterNames.length > 0 ? recovery.chapterNames.join("、") : "待细化（尚未规划回收章）"}`);
       }

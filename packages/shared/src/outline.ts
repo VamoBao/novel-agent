@@ -36,8 +36,9 @@ export type Outline = z.infer<typeof outlineSchema>;
  * 供确认门展示与角色自动创建 Agent 作种子。
  */
 export const newCharacterSchema = z.object({
-  name: z.string().min(1).describe("角色名"),
-  role: z.string().min(1).describe("该角色在大纲中的一句话定位，如：反派·血宗宗主"),
+  tempId: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  description: z.string().trim().min(1).describe("跨章节的一句话人物定位"),
 });
 
 export type NewCharacterOutline = z.infer<typeof newCharacterSchema>;

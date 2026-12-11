@@ -42,7 +42,13 @@ mock.module("ai", () => ({
       for (const [index, call] of turn.entries()) {
         const t = tools[call.tool];
         if (!t) throw new Error(`脚本调用了未注册的工具：${call.tool}`);
-        const result = await t.execute(call.args as never, { toolCallId: ids[index], messages: [] });
+        let args = call.args;
+        if (call.tool === "save_chapters" || call.tool === "save_outline") {
+          const catalog = await tools.list_characters!.execute({} as never, {}) as { characters: { id: string; name: string }[] };
+          const id = catalog.characters.find(c => c.name === "林恒")?.id;
+          if (id) args = JSON.parse(JSON.stringify(args).replaceAll("LIN_ID", id));
+        }
+        const result = await t.execute(args as never, { toolCallId: ids[index], messages: [] });
         toolResults.push({ tool: call.tool, result });
         // 工具真实返回值进 tool-result：确认门的草稿快照靠它跨进程重建
         outputs.push(result === undefined ? null : JSON.parse(JSON.stringify(result)));
@@ -98,6 +104,7 @@ const characterFields = [
 
 /** 自动创建 Agent 入库「萧无咎」用的完整角色卡（过 characterSchema） */
 const autoCard = {
+  tempId: "N1",
   basicInfo: { name: "萧无咎", gender: "男" },
   core: { desire: "掌控九州灵脉", fear: "宗门基业毁于己手", narrativeRole: "反派" },
   background: "血宗宗主，靠垄断灵脉崛起",
@@ -110,12 +117,10 @@ const outlineFixture = {
   logline: "散修少年夺回被宗门垄断的灵脉",
   theme: "反抗垄断",
   newCharacters: [
-    { name: "萧无咎", role: "反派·血宗宗主" },
-    { name: "林恒", role: "误标已有角色（应被兜底 diff 剔除）" },
+    { tempId: "N1", name: "萧无咎", description: "反派·血宗宗主" },
   ],
   newForeshadows: [
-    { surfaceAction: "宗主赐下断脉散", hiddenTruth: "药中掺了追踪灵脉的蛊种", attentionLevel: 6, characterNames: ["林恒", "萧无咎"], actName: "第1幕", recoverActNames: ["第2幕", "第5幕"] },
-    { surfaceAction: "幕名漂移的伏笔", hiddenTruth: "不会入库", attentionLevel: 3, characterNames: ["不存在的角色"], actName: "第1幕", recoverActNames: ["第2幕"] },
+    { surfaceAction: "宗主赐下断脉散", hiddenTruth: "药中掺了追踪灵脉的蛊种", attentionLevel: 6, characterRefs: [{ kind: "existing", characterId: "LIN_ID" }, { kind: "new", tempId: "N1" }], actName: "第1幕", recoverActNames: ["第2幕", "第5幕"] },
   ],
   newLocations: [{ name: "青云城", description: "东部边境要塞·主角初战的战场" }],
   parts: [
@@ -295,8 +300,8 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
     const actNode = new OutlineStore(db).listOutlineNodes(state.id, { currentOnly: true }).find((n) => n.node.name === "第1幕");
     expect(actNode).toBeDefined();
     expect(fsRow.actNodeId).toBe(actNode!.id);
-    expect(channel.notifies.some((n) => n.includes("大纲安排了 2 处伏笔"))).toBe(true);
-    expect(channel.notifies.some((n) => n.includes("本次大纲伏笔已入库 1 处（1 处因幕名/角色名未匹配跳过）"))).toBe(true);
+    expect(channel.notifies.some((n) => n.includes("大纲安排了 1 处伏笔"))).toBe(true);
+    expect(channel.notifies.some((n) => n.includes("本次大纲伏笔已入库 1 处"))).toBe(true);
   });
 
   test("大纲未引入新角色时跳过自动创建（零 LLM 调用）", async () => {
@@ -304,7 +309,7 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
     testDatabases.push(db);
 
     // 复用主流程脚本：newCharacters 置空，textScript 不含 auto-character agent 轮次
-    const outlineNoNew = { ...outlineFixture, newCharacters: [], newLocations: [] };
+    const outlineNoNew = { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] };
     textScript = [
       [[{ tool: "submit_worldview", args: { worldview: worldviewSubmission } }]],
       [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],

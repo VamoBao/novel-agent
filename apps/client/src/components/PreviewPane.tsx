@@ -100,6 +100,7 @@ function toChapterForeshadows(detail: NovelDetail, chapterId: string): ChapterFo
 /** 章节点 → 登场人物名（characterIds 经详情 characters 解析名字，未匹配兜底原 ID——
  *  对齐伏笔表单既有策略；未绑定（旧数据）返回 null 不渲染区块） */
 function toChapterCastNames(node: OutlineNodeEntry, detail: NovelDetail): string[] | null {
+  if (node.cast?.length) return node.cast.map(c => c.name);
   if (node.characterIds === null) return null;
   const nameById = new Map(detail.characters.map((c) => [c.id, c.basicInfo.name]));
   return node.characterIds.map((id) => nameById.get(id) ?? id);

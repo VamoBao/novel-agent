@@ -7,20 +7,20 @@ const threeChapterPlan: ChapterPlan = chapterPlanSchema.parse({
     {
       name: "第一章·雨夜",
       summary: "雨夜夺脉的剧情概述",
-      characters: [{ name: "林恒", role: "本章主视角" }],
+      characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }],
     },
     {
       name: "第二章·来客",
       summary: "神秘来客的剧情概述",
       characters: [
-        { name: "林恒", role: "遭伏击的组织者" },
-        { name: "萧无咎", role: "血宗宗主·本章首次登场的主要反派" },
+        { characterRef: { kind: "new", tempId: "林恒" }, role: "遭伏击的组织者" },
+        { characterRef: { kind: "new", tempId: "萧无咎" }, role: "血宗宗主·本章首次登场的主要反派" },
       ],
     },
     {
       name: "第三章·破晓",
       summary: "黎明反击的剧情概述",
-      characters: [{ name: "林恒", role: "反击领袖" }],
+      characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "反击领袖" }],
     },
   ],
 });
@@ -47,14 +47,14 @@ describe("saveChaptersInputSchema", () => {
   test("规划（含逐章登场清单）与各清单均合规时通过", () => {
     const parsed = saveChaptersInputSchema.parse({
       ...threeChapterPlan,
-      newForeshadows: [],
+      newCharacters: [], newForeshadows: [],
       foreshadowBindings: [],
       foreshadowRecoverBindings: [],
       newLocations: [],
     });
     expect(parsed.chapters[1]?.characters).toHaveLength(2);
     expect(parsed.chapters[1]?.characters[1]).toEqual({
-      name: "萧无咎",
+      characterRef: { kind: "new", tempId: "萧无咎" },
       role: "血宗宗主·本章首次登场的主要反派",
     });
   });
@@ -65,7 +65,7 @@ describe("saveChaptersInputSchema", () => {
     expect(() =>
       saveChaptersInputSchema.parse({
         chapters: stripCast(threeChapterPlan.chapters),
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [],
         foreshadowRecoverBindings: [],
         newLocations: [],
@@ -74,7 +74,7 @@ describe("saveChaptersInputSchema", () => {
     expect(() =>
       saveChaptersInputSchema.parse({
         chapters: [{ ...threeChapterPlan.chapters[0]!, characters: [] }],
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [],
         foreshadowRecoverBindings: [],
         newLocations: [],
@@ -83,9 +83,9 @@ describe("saveChaptersInputSchema", () => {
     expect(() =>
       saveChaptersInputSchema.parse({
         chapters: [
-          { ...threeChapterPlan.chapters[0]!, characters: [{ name: "", role: "主角" }] },
+          { ...threeChapterPlan.chapters[0]!, characters: [{ characterRef: { kind: "new", tempId: "" }, role: "主角" }] },
         ],
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [],
         foreshadowRecoverBindings: [],
         newLocations: [],
@@ -97,12 +97,12 @@ describe("saveChaptersInputSchema", () => {
           {
             ...threeChapterPlan.chapters[0]!,
             characters: [
-              { name: "林恒", role: "主视角" },
-              { name: "林恒", role: "重复" },
+              { characterRef: { kind: "new", tempId: "林恒" }, role: "主视角" },
+              { characterRef: { kind: "new", tempId: "林恒" }, role: "重复" },
             ],
           },
         ],
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [],
         foreshadowRecoverBindings: [],
         newLocations: [],
@@ -111,11 +111,11 @@ describe("saveChaptersInputSchema", () => {
   });
 
   test("章节规划自身约束不回归（0 章与 13 章均拒绝）", () => {
-    const cast = [{ name: "林恒", role: "本章主视角" }];
+    const cast = [{ characterRef: { kind: "new", tempId: "林恒" }, role: "本章主视角" }];
     expect(() =>
       saveChaptersInputSchema.parse({
         chapters: [],
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [],
         foreshadowRecoverBindings: [],
         newLocations: [],
@@ -128,7 +128,7 @@ describe("saveChaptersInputSchema", () => {
           summary: `第${i + 1}章概述`,
           characters: cast,
         })),
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [],
         foreshadowRecoverBindings: [],
         newLocations: [],
@@ -136,25 +136,25 @@ describe("saveChaptersInputSchema", () => {
     ).toThrow();
   });
 
-  const chapterFs = { surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterNames: ["林恒"], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "目标幕", chapterNames: ["第三章·破晓"] }] };
+  const chapterFs = { surfaceAction: "送信伏笔", hiddenTruth: "暗示投敌", attentionLevel: 4, characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "目标幕", chapterNames: ["第三章·破晓"] }] };
 
   test("newForeshadows 与 foreshadowBindings 均必填数组，空数组合法，完整条目通过", () => {
     const base = { ...threeChapterPlan };
     expect(() => saveChaptersInputSchema.parse(base)).toThrow();
-    const parsed = saveChaptersInputSchema.parse({ ...base, newForeshadows: [], foreshadowBindings: [], foreshadowRecoverBindings: [], newLocations: [] });
+    const parsed = saveChaptersInputSchema.parse({ ...base, newCharacters: [], newForeshadows: [], foreshadowBindings: [], foreshadowRecoverBindings: [], newLocations: [] });
     expect(parsed.newForeshadows).toEqual([]);
     expect(
-      saveChaptersInputSchema.parse({ ...base, newForeshadows: [chapterFs], foreshadowBindings: [{ index: 1, chapterName: "第一章·雨夜" }], foreshadowRecoverBindings: [], newLocations: [] }).foreshadowBindings,
+      saveChaptersInputSchema.parse({ ...base, newCharacters: [], newForeshadows: [chapterFs], foreshadowBindings: [{ index: 1, chapterName: "第一章·雨夜" }], foreshadowRecoverBindings: [], newLocations: [] }).foreshadowBindings,
     ).toHaveLength(1);
   });
 
   test("伏笔清单内表面行为重复被拒绝；绑定指令内序号重复被拒绝", () => {
     const base = { ...threeChapterPlan, foreshadowBindings: [] };
-    expect(() => saveChaptersInputSchema.parse({ ...base, newForeshadows: [chapterFs, chapterFs], foreshadowRecoverBindings: [], newLocations: [] })).toThrow("不得重复");
+    expect(() => saveChaptersInputSchema.parse({ ...base, newCharacters: [], newForeshadows: [chapterFs, chapterFs], foreshadowRecoverBindings: [], newLocations: [] })).toThrow("不得重复");
     expect(() =>
       saveChaptersInputSchema.parse({
         ...base,
-        newForeshadows: [],
+        newCharacters: [], newForeshadows: [],
         foreshadowBindings: [
           { index: 1, chapterName: "第一章·雨夜" },
           { index: 1, chapterName: "第二章·来客" },
@@ -167,14 +167,14 @@ describe("saveChaptersInputSchema", () => {
   const chapterLoc = { name: "青云城", description: "第2章主战场·东部边境要塞" };
 
   test("newLocations 必填数组：缺省省略不合法、空数组合法、完整条目通过", () => {
-    const base = { ...threeChapterPlan, newForeshadows: [] as never[], foreshadowBindings: [] as never[], foreshadowRecoverBindings: [] as never[] };
+    const base = { ...threeChapterPlan, newCharacters: [], newForeshadows: [] as never[], foreshadowBindings: [] as never[], foreshadowRecoverBindings: [] as never[] };
     expect(() => saveChaptersInputSchema.parse(base)).toThrow();
     expect(saveChaptersInputSchema.parse({ ...base, newLocations: [] }).newLocations).toEqual([]);
     expect(saveChaptersInputSchema.parse({ ...base, newLocations: [chapterLoc] }).newLocations).toHaveLength(1);
   });
 
   test("地点清单内名字重复被拒绝；项内空名字/空定位被拒绝", () => {
-    const base = { ...threeChapterPlan, newForeshadows: [] as never[], foreshadowBindings: [] as never[], foreshadowRecoverBindings: [] as never[] };
+    const base = { ...threeChapterPlan, newCharacters: [], newForeshadows: [] as never[], foreshadowBindings: [] as never[], foreshadowRecoverBindings: [] as never[] };
     expect(() =>
       saveChaptersInputSchema.parse({ ...base, newLocations: [chapterLoc, { ...chapterLoc, description: "同一地点重复" }] }),
     ).toThrow("不得重复");
@@ -185,7 +185,7 @@ describe("saveChaptersInputSchema", () => {
   test("foreshadowRecoverBindings 必填数组：缺省不合法、空合法、同 index 不同章合法（多步回收）、(index, chapterName) 组合重复被拒绝", () => {
     const base = {
       ...threeChapterPlan,
-      newForeshadows: [] as never[],
+      newCharacters: [], newForeshadows: [] as never[],
       foreshadowBindings: [] as never[],
       newLocations: [] as never[],
     };
@@ -225,10 +225,10 @@ const fullContext: PlanChaptersInput = {
     { id: "a3", partName: "下部", name: "未规划后幕", summary: "终局", keyPlotPoints: ["最终揭晓"], chapters: [] },
   ],
 };
-const planningBase = { ...threeChapterPlan, newForeshadows: [], foreshadowBindings: [], foreshadowRecoverBindings: [], newLocations: [] };
+const planningBase = { ...threeChapterPlan, newCharacters: [], newForeshadows: [], foreshadowBindings: [], foreshadowRecoverBindings: [], newLocations: [] };
 const freshForeshadow = {
   surfaceAction: "新线索", hiddenTruth: "隐藏真相", attentionLevel: 10,
-  characterNames: ["林恒"], chapterName: "第一章·雨夜",
+  characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "第一章·雨夜",
   recoveryPlan: [
     { actName: "目标幕", chapterNames: ["第三章·破晓"] },
     { actName: "已规划后幕", chapterNames: ["后续二章"] },
@@ -247,7 +247,7 @@ function existingForeshadow(id: string, actNodeId: string, appearChapterId?: str
 
 describe("章节伏笔确认前上下文校验", () => {
   test("新伏笔允许同幕不同章、跨部已规划后幕真实章及未规划后幕留空", () => {
-    const plan = saveChaptersInputSchema.parse({ ...planningBase, newForeshadows: [freshForeshadow] });
+    const plan = saveChaptersInputSchema.parse({ ...planningBase, newCharacters: [], newForeshadows: [freshForeshadow] });
     expect(validateChapterForeshadowPlan(plan, fullContext, { recoverableForeshadows: [] })).toEqual([]);
   });
 
@@ -264,10 +264,10 @@ describe("章节伏笔确认前上下文校验", () => {
       [{ actName: "未规划后幕", chapterNames: ["凭空生成未来章"] }],
     ];
     for (const recoveryPlan of badPlans) {
-      const plan = saveChaptersInputSchema.parse({ ...planningBase, newForeshadows: [{ ...freshForeshadow, recoveryPlan }] });
+      const plan = saveChaptersInputSchema.parse({ ...planningBase, newCharacters: [], newForeshadows: [{ ...freshForeshadow, recoveryPlan }] });
       expect(validateChapterForeshadowPlan(plan, fullContext, { recoverableForeshadows: [] }).length).toBeGreaterThan(0);
     }
-    const early = saveChaptersInputSchema.parse({ ...planningBase, newForeshadows: [{ ...freshForeshadow,
+    const early = saveChaptersInputSchema.parse({ ...planningBase, newCharacters: [], newForeshadows: [{ ...freshForeshadow,
       chapterName: "第三章·破晓", recoveryPlan: [{ actName: "目标幕", chapterNames: ["第二章·来客"] }],
     }] });
     expect(validateChapterForeshadowPlan(early, fullContext, { recoverableForeshadows: [] }).join()).toContain("严格晚于");
@@ -275,11 +275,11 @@ describe("章节伏笔确认前上下文校验", () => {
 
   test("新输出必须带非空回收计划，旧字段不能替代；回收幕不重复", () => {
     const legacy = { surfaceAction: "新线索", hiddenTruth: "真相", attentionLevel: 5,
-      characterNames: ["林恒"], chapterName: "第一章·雨夜" };
+      characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "第一章·雨夜" };
     for (const fs of [legacy, { ...legacy, recoveryPlan: [] }, { ...legacy,
       recoveryPlan: [{ actName: "目标幕", chapterNames: [] }, { actName: "目标幕", chapterNames: [] }],
     }]) {
-      expect(saveChaptersInputSchema.safeParse({ ...planningBase, newForeshadows: [fs] }).success).toBe(false);
+      expect(saveChaptersInputSchema.safeParse({ ...planningBase, newCharacters: [], newForeshadows: [fs] }).success).toBe(false);
     }
   });
 
@@ -309,7 +309,7 @@ describe("章节伏笔确认前上下文校验", () => {
 
 
 test("新增回收计划引用歧义幕名或该幕重名章时确认前拒绝", () => {
-  const plan = saveChaptersInputSchema.parse({ ...planningBase, newForeshadows: [freshForeshadow] });
+  const plan = saveChaptersInputSchema.parse({ ...planningBase, newCharacters: [], newForeshadows: [freshForeshadow] });
   const duplicateAct = { ...fullContext, fullOutline: [
     ...fullContext.fullOutline!, { ...fullContext.fullOutline![2]!, id: "a4" },
   ] };
@@ -318,7 +318,7 @@ test("新增回收计划引用歧义幕名或该幕重名章时确认前拒绝",
     ...act, chapters: [...act.chapters, { id: "f3", name: "后续二章", summary: "另一同名章" }],
   }) };
   expect(validateChapterForeshadowPlan(plan, duplicateChapter, { recoverableForeshadows: [] }).length).toBeGreaterThan(0);
-  const onlyLocal = saveChaptersInputSchema.parse({ ...planningBase, newForeshadows: [{ ...freshForeshadow,
+  const onlyLocal = saveChaptersInputSchema.parse({ ...planningBase, newCharacters: [], newForeshadows: [{ ...freshForeshadow,
     recoveryPlan: [{ actName: "目标幕", chapterNames: ["第三章·破晓"] }],
   }] });
   expect(validateChapterForeshadowPlan(onlyLocal, duplicateAct, { recoverableForeshadows: [] })).toEqual([]);

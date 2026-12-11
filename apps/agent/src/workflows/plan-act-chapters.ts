@@ -1,3 +1,5 @@
+import { characterLabel } from "@novel/shared";
+import { checkProposal, resolver } from "./identity";
 import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { pendingForeshadowRecoveries, refineForeshadowRecoveries } from "./agents/chapter-agent/foreshadow-refinement";
 import type { UiChannel } from "../ui/channel";
@@ -9,7 +11,7 @@ import { getDefaultForeshadowStore, type ForeshadowStore } from "../state/foresh
 import { getDefaultLocationStore, type LocationStore } from "../state/location-store";
 import type { Outline } from "@novel/shared";
 import { planChapters, type ChapterPlanSubmission, type PlanChaptersInput } from "./agents/chapter-agent";
-import { autoCreateCharacters, collectChapterCharacters, filterNewCharacters } from "./agents/auto-character-agent";
+import { autoCreateCharacters } from "./agents/auto-character-agent";
 import { plantChapterForeshadows } from "./foreshadow-intake";
 import { bindChapterCasts } from "./agents/chapter-agent/chapter-cast-intake";
 import { filterNewLocations, plantNewLocations } from "./location-intake";
@@ -234,7 +236,7 @@ async function runPlan(
 
   const assertCurrentAct = (): void => {
     const currentAct = outlineStore.getOutlineNode(planning.actId);
-    if (!currentAct?.node.isCurrentVersion || currentAct.node.version !== planning.actVersion) {
+    if (planning.actId !== actNodeId || currentAct?.novelId !== novelId || currentAct.node.type !== "act" || !currentAct.node.isCurrentVersion || currentAct.node.version !== planning.actVersion) {
       throw new Error("大纲版本已变更，无法恢复旧幕的章节规划");
     }
   };
@@ -266,15 +268,16 @@ async function runPlan(
             foreshadowContext: { unboundForeshadows, recoverableForeshadows },
           }));
       })));
+  if (!submission.plan || !submission.foreshadowContext) throw new Error("旧章节规划缺少确认数据，无法恢复");
+  checkProposal(submission, characterStore, novelId);
   const { plan } = submission;
   const { unboundForeshadows, recoverableForeshadows } = submission.foreshadowContext;
 
   // 3. save_chapters：幕下批量建章——版本核对、建章与「记录章节 ID」同一事务，
   // 任一步失败整批回滚；恢复时要么重建成批，要么直接沿用已记录的章节
   const chapterNodes = context.runStageTx("save_chapters", {}, () => {
-    if (!outlineStore.getOutlineNode(planning.actId)?.node.isCurrentVersion) {
-      throw new Error("大纲版本已变更，无法保存旧幕章节");
-    }
+    assertCurrentAct();
+    checkProposal(submission, characterStore, novelId);
     const nodes = outlineStore.saveChapters(novelId, planning.actId, plan.chapters);
     // 缓存 ID 与章名供收尾引用；绑定阶段用最新读库结果（见 bind_casts）
     return nodes.map((n) => ({ id: n.id, name: n.node.name }));
@@ -283,7 +286,20 @@ async function runPlan(
 
   // 4. locations：新增地点确定性入库（置于角色自动入库之前）。
   // 一组确定性写与阶段推进同事务：中途失败整组回滚，恢复后重新入库不产生半批
+  const checkChapters = () => {
+    assertCurrentAct();
+    if (chapterNodes.length !== plan.chapters.length) throw new Error("章节检查点不完整");
+    chapterNodes.forEach(({ id, name }, i) => {
+      const row = outlineStore.getOutlineNode(id);
+      if (row?.novelId !== novelId || row.node.parentId !== actNodeId || row.node.type !== "chapter" ||
+          !row.node.isCurrentVersion || row.node.version !== planning.actVersion || row.node.sort !== i + 1 || row.node.name !== name || name !== plan.chapters[i]?.name) {
+        throw new Error("章节检查点已失效：" + name);
+      }
+    });
+  };
+  checkChapters();
   context.runStageTx("locations", {}, () => {
+    checkChapters();
     const existingLocations = locationStore.listLocations(novelId).map((l) => l.location);
     const pendingLocations = filterNewLocations(submission.newLocations, existingLocations);
     if (pendingLocations.length > 0) {
@@ -296,12 +312,12 @@ async function runPlan(
     return pendingLocations.length;
   });
 
-  // 5. auto_characters：逐章登场清单对角色库 diff 派生的新角色自动建卡
+  // 5. auto_characters：只补齐确认声明中尚无映射的卡
   await context.runStage("auto_characters", {}, () =>
     context.runChild({ callKey: "auto-characters", kind: "auto-characters" }, async (child) =>
       child.runStage("fill_cards", {}, async () => {
         const existingCharacters = characterStore.listCharacters(novelId).map((c) => c.character);
-        const pendingNew = filterNewCharacters(collectChapterCharacters(plan), existingCharacters);
+        const pendingNew = submission.newCharacters.filter(c => !characterStore.planned(novelId, context.id, c.tempId));
         if (pendingNew.length > 0) {
           channel.notify(`\n✨ 本幕规划引入了 ${pendingNew.length} 个新角色，正在自动填充角色卡并入库…`);
           // 部/幕节点组装伪 Outline（结构匹配 Outline，供自动创建 Agent 作登场情节上下文）
@@ -323,11 +339,12 @@ async function runPlan(
             worldview: planning.worldview,
             outline: outlineContext,
             newCharacters: pendingNew,
+            rootId: context.id, guard: checkChapters,
             existingCharacters,
             channel,
             characterStore,
             extraContext: `本次规划的章节列表：\n${plan.chapters
-              .map((c, i) => `第${i + 1}章 ${c.name}：${c.summary}（登场：${c.characters.map((cast) => cast.name).join("、")}）`)
+              .map((c, i) => `第${i + 1}章 ${c.name}：${c.summary}（登场：${c.characters.map(cast => characterLabel(submission, cast.characterRef) + " · " + cast.role).join("、")}）`)
               .join("\n")}`,
           });
           channel.notify(
@@ -339,25 +356,20 @@ async function runPlan(
 
   assertCurrentAct();
 
-  // 6. bind_casts：各章登场角色名字→ID 单事务回填（绑定前全部角色已入库）。
+  // 6. bind_casts：各章登场引用与作用单事务写入（绑定前全部角色已入库）。
   // 回填与阶段推进同事务
   const castResult = context.runStageTx("bind_casts", {}, () => {
     channel.notify(`🎭 正在绑定各章登场角色（${plan.chapters.length} 章）…`);
     // 章节点从库按 ID 取回完整行（保存阶段只缓存了 ID 与章名）
-    const storedNodes = chapterNodes
-      .map((n) => outlineStore.getOutlineNode(n.id))
-      .filter((n): n is NonNullable<typeof n> => n !== undefined);
+    checkChapters();
     return bindChapterCasts({
-      novelId,
-      chapters: plan.chapters,
-      chapterNodes: storedNodes,
-      characters: characterStore.listCharacters(novelId),
-      channel,
+      novelId, actNodeId, chapters: plan.chapters, chapterNodes,
+      resolve: resolver(characterStore, novelId, context.id),
       outlineStore,
     });
   });
   channel.notify(
-    `✨ 各章登场角色已绑定：${castResult.boundChapters} 章共 ${castResult.totalBindings} 人次${castResult.skipped.length > 0 ? `（${castResult.skipped.length} 处未匹配跳过）` : ""}`,
+    `✨ 各章登场角色已绑定：${castResult.boundChapters} 章共 ${castResult.totalBindings} 人次`,
   );
 
   // 7. refine_recoveries：后续幕已有章时，按轮细化原本留空的回收章。
@@ -416,6 +428,11 @@ async function runPlan(
   // 8. foreshadows：新伏笔带登场章与幕入库、既有未绑伏笔按指令绑定
   // 伏笔入库（整组确定性写）与阶段推进同事务：任一条抛错整组回滚，
   // 恢复后重新执行一次，不会产生半批写入
+  checkChapters();
+  if (refinedForeshadows.length !== submission.newForeshadows.length || refinedForeshadows.some((f, i) =>
+    JSON.stringify(f.characterRefs) !== JSON.stringify(submission.newForeshadows[i]?.characterRefs))) {
+    throw new Error("伏笔细化检查点与已确认的角色引用不一致，无法恢复");
+  }
   await context.runStage("foreshadows", {},
     () => {
       const { newForeshadows, foreshadowBindings, foreshadowRecoverBindings } = submission;
@@ -433,6 +450,7 @@ async function runPlan(
         return;
       }
       // 全书当前版本章节点（含本次规划）——回收/登场顺序校验的全局章序依据
+      checkChapters();
       const allOutlineNodes = outlineStore.listOutlineNodes(novelId, { currentOnly: true });
       const allChapterNodes = allOutlineNodes
         .map((n) => ({ id: n.id, parentId: n.node.parentId, type: n.node.type, sort: n.node.sort }));
@@ -443,7 +461,7 @@ async function runPlan(
         bindings: foreshadowBindings,
         recoverBindings: foreshadowRecoverBindings,
         recoverable: recoverableForeshadows,
-        characters: characterStore.listCharacters(novelId),
+        resolve: resolver(characterStore, novelId, context.id),
         chapterNodes,
         allChapterNodes,
         allOutlineNodes,

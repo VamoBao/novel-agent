@@ -14,7 +14,28 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
+const CAST_SQL = `
+  CREATE TABLE IF NOT EXISTS chapter_characters (
+    chapter_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK(length(trim(role)) > 0),
+    sort INTEGER NOT NULL CHECK(sort > 0 AND typeof(sort) = 'integer'),
+    PRIMARY KEY(chapter_id, character_id), UNIQUE(chapter_id, sort)
+  );
+  CREATE TABLE IF NOT EXISTS planned_character_names (
+    root_id TEXT NOT NULL REFERENCES workflow_instances(id) ON DELETE CASCADE,
+    temp_id TEXT NOT NULL,
+    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+    PRIMARY KEY(root_id, temp_id), UNIQUE(root_id, name)
+  );
+  CREATE TABLE IF NOT EXISTS planned_characters (
+    root_id TEXT NOT NULL REFERENCES workflow_instances(id) ON DELETE CASCADE,
+    temp_id TEXT NOT NULL,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    PRIMARY KEY(root_id, temp_id)
+  );
+`;
 
 const DOCUMENTS_SQL = `
   CREATE TABLE IF NOT EXISTS documents (
@@ -411,7 +432,7 @@ function migrateCharactersToMigrations(db: Database): void {
  * - worldviews：世界观，1:1（novel_id 唯一），taboos 数组存 JSON 文本
  * - outlines：大纲树（部/幕两级入库，章为写作期预留），parent_id 自引用外键，多版本行并存；
  *   内容随节点入库（summary 梗概，key_plot_points 关键情节点存 JSON 文本，仅幕节点携带；
- *   character_ids 登场角色 ID 绑定存 JSON 文本，仅章节点携带——章节规划确认后回填）
+ *   登场安排在 chapter_characters 中按章有序存储）
  * - documents：章节正文元数据（一章一份，chapter_id 唯一外键挂 outlines 章节点；
  *   file_path 为正文文件相对路径——内容存文件系统 `<output>/<小说名>/<部名>/<章名>.md`，
  *   与 outlines.document_id 绑定回写列同事务维护），长文本不进库
@@ -849,7 +870,16 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         db.exec(CHAPTER_REVIEW_SQL);
         db.exec("PRAGMA user_version = 30;");
       }).immediate();
+      db.transaction(() => {
+        if (db.query("PRAGMA user_version").values()[0]?.[0] === 31) return;
+        if (db.query("SELECT 1 FROM pragma_table_info('outlines') WHERE name='character_ids'").get()) {
+          db.exec("ALTER TABLE outlines DROP COLUMN character_ids");
+        }
+        db.exec(CAST_SQL);
+        db.exec("PRAGMA user_version = 31");
+      }).immediate();
     } else {
+      db.exec("DROP TABLE IF EXISTS chapter_characters; DROP TABLE IF EXISTS planned_characters; DROP TABLE IF EXISTS planned_character_names;");
       // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
       db.exec("DROP TABLE IF EXISTS workflow_instances;");
       db.exec("DROP TABLE IF EXISTS agent_message_traces;");
@@ -874,6 +904,7 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
     }
   }
 
+  db.exec(CAST_SQL);
   db.exec(`
     CREATE TABLE IF NOT EXISTS novels (
       id TEXT PRIMARY KEY,
@@ -957,7 +988,6 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
       is_current_version INTEGER NOT NULL CHECK (is_current_version IN (0, 1)),
       status TEXT NOT NULL CHECK (status IN ('deprecated', 'planned', 'writing', 'completed')),
       document_id TEXT,
-      character_ids TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );

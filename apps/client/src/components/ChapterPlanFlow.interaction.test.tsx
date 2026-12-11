@@ -36,7 +36,7 @@ test("章节工作台保留问答与方案，关联活动等待，导航定位�
     const waiting = box.querySelectorAll('.activity-card[data-status="waiting"]').length;
     await click('继续');
     const numberHistory = box.querySelector('.answer-card')?.textContent;
-    const view = {kind:'chapter-plan',actName:'迷港来信',actSummary:'调查员追查失踪的灯塔守夜人。',keyPlotPoints:['收到密信','发现旧地图'],plan:{chapters:[{name:'夜航',summary:'林舟收到密信。',characters:[{name:'林舟',role:'调查员'}]}]},newCharacters:[{name:'林舟',role:'调查员'}],newLocations:[{name:'旧港',description:'密信中的目的地'}]};
+    const view = {kind:'chapter-plan',actName:'迷港来信',actSummary:'调查员追查失踪的灯塔守夜人。',keyPlotPoints:['收到密信','发现旧地图'],plan:{chapters:[{name:'夜航',summary:'林舟收到密信。',characters:[{characterRef:{kind:'new',tempId:'N1'},role:'调查员'}]}]},newCharacters:[{tempId:'N1',name:'林舟',description:'调查员'}],newLocations:[{name:'旧港',description:'密信中的目的地'}]};
     await emit({type:'request',id:2,activityId:'ask',ask:{type:'confirm',prompt:'确认本幕章节方案？',default:true,view}});
     const completePlan = box.querySelector('.creation-input-card')?.textContent ?? '';
     await click('我想调整一下');
@@ -119,7 +119,7 @@ test("章节工作台保留调用展开，确认只提交一次并保留排队�
     const details=box.querySelector('.activity-card');details.open=true;
     await emit({type:'activity',activity:{...tool,status:'completed',endedAt:300,output:'已整理草稿'}});
     const stable=box.querySelector('.activity-card')===details && details.open;
-    const view={kind:'chapter-plan',actName:'第一幕',actSummary:'追查失踪者',keyPlotPoints:['发现线索'],plan:{chapters:[{name:'线索',summary:'主角来到旧港。',characters:[{name:'主角',role:'追查者'}]}]}};
+    const view={kind:'chapter-plan',actName:'第一幕',actSummary:'追查失踪者',keyPlotPoints:['发现线索'],plan:{chapters:[{name:'线索',summary:'主角来到旧港。',characters:[{characterRef:{kind:'new',tempId:'主角'},role:'追查者'}]}]}};
     await emit({type:'request',id:1,activityId:'save',ask:{type:'confirm',prompt:'确认章节？',default:true,view}});
     await emit({type:'request',id:2,ask:{type:'text',prompt:'后续补充',optional:true}});
     const queued=box.querySelectorAll('.creation-input-card.is-queued').length;

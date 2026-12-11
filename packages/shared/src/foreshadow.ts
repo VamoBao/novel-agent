@@ -1,3 +1,4 @@
+import { characterRefSchema, refKey } from "./identity";
 import { z } from "zod";
 
 /**
@@ -82,13 +83,13 @@ export type ForeshadowPatch = z.infer<typeof foreshadowPatchSchema>;
 
 /**
  * 大纲 / 章节规划结构化输出的「未创建伏笔」项：创建入库由代码完成（无需 LLM），
- * characterNames / actName / chapterName 在入库时解析为 ID。
+ * characterRefs / actName / chapterName 在入库时解析为 ID。
  */
 export const newForeshadowSchema = z.object({
   surfaceAction: z.string().min(1).describe("表面行为：伏笔的表面表现，如某角色被派去执行危险任务"),
   hiddenTruth: z.string().min(1).describe("隐藏的真相：伏笔真正要反映的剧情体现"),
   attentionLevel: z.number().int().min(1).max(10).describe("读者注意度：1 最容易被读者发现，10 最难发现"),
-  characterNames: z.array(z.string().min(1)).min(1).describe("服务角色名（引用角色库名或本次新增角色清单名）"),
+  characterRefs: z.array(characterRefSchema).min(1).refine(refs => new Set(refs.map(refKey)).size === refs.length, "伏笔服务角色不得重复"),
 });
 
 export type NewForeshadow = z.infer<typeof newForeshadowSchema>;

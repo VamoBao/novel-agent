@@ -25,6 +25,12 @@ const bootstrap = `
   new StyleReferenceStore(db).addStyleReference('sdk-novel', { name: '样本文风', content: '长街落雪，少年驻足。' });
   const [, act] = outlineStore.saveOutlineTree('sdk-novel', [{ name: '部', summary: '部梗概', acts: [{ name: '幕', summary: '幕梗概', keyPlotPoints: ['拾遗'] }] }]);
   const chapter = outlineStore.addOutlineNode('sdk-novel', { type: 'chapter', name: '章', parentId: act.id, sort: 1, summary: '少年拾遗' });
+  import { CharacterStore } from './src/state/character-store';
+  const lead = new CharacterStore(db).addCharacter('sdk-novel', {
+    basicInfo: { name: '林衡' }, core: { desire: '寻亲', fear: '失去', narrativeRole: '主角' },
+    background: '少年', creationPurpose: '推动主线', endingDirection: '团圆',
+  });
+  outlineStore.setChapterCharacters('sdk-novel', act.id, [{ chapterId: chapter.id, characters: [{ characterId: lead.id, role: '蒙面试探来客' }] }]);
   if (process.env.SDK_CANCEL_PHASE === 'revising') {
     const oldFile = process.env.NOVEL_OUTPUT_DIR + '-existing.md';
     writeFileSync(oldFile, '原有正文');
@@ -210,6 +216,9 @@ test.each(["openai", "deepseek", "claude"])("%s 真实 SDK：局部补丁、独�
   expect(result.requests.filter((request: { review: boolean }) => request.review)).toHaveLength(4);
   expect(writes.map((request: { patch: boolean }) => request.patch)).toEqual([false, true]);
   expect(JSON.stringify(writes[1].body.messages)).toContain("第1稿写作内容。");
+  for (const request of result.requests) {
+    if (!request.style) expect(JSON.stringify(request.body)).toContain("蒙面试探来客");
+  }
   for (const request of writes) {
     expect(request.url).toBe(provider === "claude" ? "https://writer.invalid/v1/messages" : "https://writer.invalid/v1/chat/completions");
     expect(request.body.cache_control).toEqual(provider === "claude" && !request.patch ? { type: "ephemeral" } : undefined);

@@ -1,3 +1,4 @@
+import { castSchema } from "./identity";
 import { z } from "zod";
 
 /** 大纲节点类型：部（part）/ 幕（act）/ 章（chapter），树形层级；章为写作期节点，大纲阶段不创建 */
@@ -24,6 +25,7 @@ const outlineNodeObjectSchema = z.object({
     .min(1)
     .nullable()
     .describe("关键情节点（至少 1 条），仅幕节点携带；部/章节点与历史行为 null"),
+  cast: castSchema.optional(),
   characterIds: z
     .array(z.string().min(1))
     .min(1)
@@ -59,7 +61,6 @@ export const outlineNodePatchSchema = outlineNodeObjectSchema
     name: true,
     summary: true,
     keyPlotPoints: true,
-    characterIds: true,
     sort: true,
     isCurrentVersion: true,
     status: true,

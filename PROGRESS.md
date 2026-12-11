@@ -6,13 +6,15 @@
 
 ## 进行中
 
-- 2026-12-11 缺陷 3b 的[设计规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md)和[实施计划](docs/superpowers/plans/2026-12-11-chapter-character-identity.md)待审核。范围包括三个规划入口的角色 ID 引用、新角色跨章绑定与恢复、逐章作用在正文和校审中的使用。实施尚未开始。
+暂无。
 
 ## 待办
 
 - [ ] 2026-12-08 确认当前正文生成及校审 Agent 的各步骤是否均已入库，核对断点持久化覆盖情况以支撑中断后的恢复执行（涉及 `apps/agent/src/workflows/agents/chapter-writing-agent/`、`apps/agent/src/state/chapter-review-store.ts` 等；同步登记于 [正文 Agent 进度](apps/agent/src/workflows/agents/chapter-writing-agent/PROGRESS.md)）。
 
 ## 已完成
+
+- 2026-12-11 [fix] 缺陷 3b 已解决（A1–A6）。三个规划入口按库内 ID 和声明引用角色，作者可归并。v31 按根实例恢复补卡，整幕原子绑定，章卡、正文、校审与修复使用逐章作用。旧章保留正文，缺名单禁止生成。类型检查、Lint 和全量 1026 项测试通过。脚本化规划与 SQLite 覆盖归并、冲突、升级、回滚和恢复。真实 SDK 采用模拟 HTTP，未访问线上模型。Electron 组件在 480 与 1100 像素宽的浅暗主题下检查。 [设计规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md) · [实施计划](docs/superpowers/plans/2026-12-11-chapter-character-identity.md)
 
 - 2026-12-11 [fix] 缺陷 3c 已解决。同书角色姓名去首尾空白后唯一，冲突由作者为新卡另取姓名，手动新增与自动建卡共用写入校验。恢复复用角色子实例，交付实际入库卡和 ID，生成大纲前读角色库。定向 50 项、全量 1029 项通过，类型检查及 Lint 通过。
 
@@ -22,11 +24,9 @@
 
 - 2026-12-10 [feat] 世界观确认门与按反馈修订（复杂需求，设计规格与实现计划见 Git 历史，决策见 DECISIONS）。世界观入库前必经作者确认：`submit_worldview` 首次携带整稿、可选字段必须显式给出，确认即写带格式标记的接纳凭据，写库仍在 `persist` 阶段与阶段推进同事务；拒绝时按标点切分反馈短句，模型经 `revise_worldview` 按字段批量修订（整批成功或整批拒绝，禁忌按序号加原文定位），提交前核对每个短句被处理或标为无需修改，确认卡逐处列出响应的短句、字段与新旧值及未采纳项；入库后不再重复展示。草稿由工具结果携带的快照重建（取版本号最大者），确认进行中的并行修改与重复提交被拒，步数用尽时由代码兜底出确认卡。任务 1~7 完成；全量 1013 项（90 文件）、四工程 typecheck、lint 通过；Electron 浅暗与宽窄目视检查未在本机执行，真实模型人工验收待进行。遗留：`runReactAgent` 未设 `toolCallConcurrency`，角色 Agent 的写字段与终态工具存在同类并发窗口（已登记后续建议）。
 
-- 2026-12-09 [docs] 架构文档分层：根 ARCHITECTURE.md 改为架构文档索引（模块文档目录、系统边界、依赖方向、跨模块不变式、维护约定），新增 apps/agent、apps/client、packages/shared 三份模块架构，workflows 模块文档补回链；AGENTS.md 的目录、恢复与伏笔细节改为只指引根索引，feature-check-guide 与 README 的架构入口同步改指索引。同步删除 workflows/PROGRESS.md 的更早模块待办与重复登记，修正「角色润色未接入运行持久化」「未来写作工作流」等失真表述。
-
 ## 历史归档
 
-- 2026-12-09 [归档摘要] 正文校审过程改为单行步骤条和独立问题清单，保留问题详情与修复历史。详见 Git 历史。
+- 2026-12-09 [归档摘要] 根架构改为索引，模块文档分层维护。正文校审过程改为单行步骤条和独立问题清单，保留问题详情与修复历史。详见 Git 历史。
 
 - 2026-12-08～2026-12-09 [归档摘要] 正文审校按阶段收窄问题类别并保留可核验的条目，README 更新为产品介绍页。详见 Git 历史。
 

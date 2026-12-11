@@ -34,11 +34,13 @@ const input: PlanChaptersInput & { fullOutline: NonNullable<PlanChaptersInput["f
   ],
 };
 const submission: ChapterPlanSubmission = {
-  plan: { chapters: [{ name: "埋设", summary: "留下信物", characters: [{ name: "林恒", role: "主角" }] }] },
+  identityVersion: 1,
+  newCharacters: [],
+  plan: { chapters: [{ name: "埋设", summary: "留下信物", characters: [{ characterRef: { kind: "new", tempId: "林恒" }, role: "主角" }] }] },
   newForeshadows: [
-    { surfaceAction: "信物", hiddenTruth: "王族血亲", attentionLevel: 8, characterNames: ["林恒"], chapterName: "埋设",
+    { surfaceAction: "信物", hiddenTruth: "王族血亲", attentionLevel: 8, characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "埋设",
       recoveryPlan: [{ actName: "B幕", chapterNames: [] }] },
-    { surfaceAction: "遗书", hiddenTruth: "失踪者尚在人间", attentionLevel: 6, characterNames: ["林恒"], chapterName: "埋设",
+    { surfaceAction: "遗书", hiddenTruth: "失踪者尚在人间", attentionLevel: 6, characterRefs: [{ kind: "new", tempId: "林恒" }], chapterName: "埋设",
       recoveryPlan: [{ actName: "B幕", chapterNames: [] }, { actName: "C幕", chapterNames: [] }] },
   ],
   newLocations: [], foreshadowBindings: [], foreshadowRecoverBindings: [],

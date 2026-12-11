@@ -100,6 +100,45 @@ export class CharacterStore {
   /** 共享数据库连接构造（与其他 store 同库不同表） */
   constructor(private readonly db: Database) {}
 
+  approvedName(rootId: string, tempId: string) {
+    const row = this.db.query("SELECT name FROM planned_character_names WHERE root_id=? AND temp_id=?").get(rootId, tempId) as { name: string } | null;
+    return row?.name;
+  }
+
+  approveName(novelId: string, rootId: string, tempId: string, name: string, guard: () => void) {
+    this.db.transaction(() => {
+      guard();
+      if (this.planned(novelId, rootId, tempId) || this.hasCharacterName(novelId, name)) throw new DuplicateCharacterNameError(name);
+      const result = this.db.query(`INSERT INTO planned_character_names(root_id,temp_id,name)
+        SELECT id,?,? FROM workflow_instances WHERE id=? AND novel_id=? AND parent_id IS NULL
+        ON CONFLICT(root_id,temp_id) DO UPDATE SET name=excluded.name`).run(tempId, name, rootId, novelId);
+      if (!result.changes) throw new Error("角色改名的根实例无效");
+    }).immediate();
+  }
+
+  planned(novelId: string, rootId: string, tempId: string): StoredCharacter | null {
+    const row = this.db.query("SELECT character_id FROM planned_characters WHERE root_id=? AND temp_id=?").get(rootId, tempId) as { character_id: string } | null;
+    if (!row) return null;
+    const stored = this.getCharacter(row.character_id);
+    if (stored?.novelId !== novelId) throw new Error("角色映射不属于本书：" + tempId);
+    return stored;
+  }
+
+  commitPlanned(novelId: string, rootId: string, tempId: string, card: Character | string, guard: () => void) {
+    return this.db.transaction(() => {
+      guard();
+      const prior = this.planned(novelId, rootId, tempId);
+      if (prior) return prior;
+      if (!this.db.query("SELECT 1 FROM workflow_instances WHERE id=? AND novel_id=? AND parent_id IS NULL").get(rootId, novelId)) {
+        throw new Error("角色映射的根实例无效");
+      }
+      const stored = typeof card === "string" ? this.getCharacter(card) : this.addCharacter(novelId, card);
+      if (stored?.novelId !== novelId) throw new Error("角色不属于本书");
+      this.db.query("INSERT INTO planned_characters(root_id,temp_id,character_id) VALUES (?,?,?)").run(rootId, tempId, stored.id);
+      return stored;
+    }).immediate();
+  }
+
   static open(path: string = DEFAULT_DB_PATH): CharacterStore {
     return new CharacterStore(openDatabase(path));
   }

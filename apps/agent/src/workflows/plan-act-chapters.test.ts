@@ -49,7 +49,13 @@ mock.module("ai", () => ({
       for (const call of turn) {
         const t = tools[call.tool];
         if (!t) throw new Error(`脚本调用了未注册的工具：${call.tool}`);
-        toolResults.push(await t.execute(call.args as never, { toolCallId: `call_${callIndex++}`, messages: [] }));
+        let args = call.args;
+        if (call.tool === "save_chapters" || call.tool === "save_outline") {
+          const catalog = await tools.list_characters!.execute({} as never, {}) as { characters: { id: string; name: string }[] };
+          const id = catalog.characters.find(c => c.name === "林恒")?.id;
+          if (id) args = JSON.parse(JSON.stringify(args).replaceAll("LIN_ID", id));
+        }
+        toolResults.push(await t.execute(args as never, { toolCallId: `call_${callIndex++}`, messages: [] }));
       }
     }
     return { text: "", steps: turns.map(() => ({})), finishReason: "tool-calls", response: { messages: [] } };
@@ -76,17 +82,18 @@ const partsFixture = [
 
 /** 章节规划 fixture：每章登场清单含库内角色（林恒）与新角色（萧无咎——确认后派生自动建卡） */
 const chapterPlanFixture = {
+  newCharacters: [{ tempId: "N1", name: "萧无咎", description: "血宗宗主·本章首次登场的主要反派" }],
   chapters: [
-    { name: "第一章·雨夜", summary: "雨夜夺脉的剧情概述", characters: [{ name: "林恒", role: "本章主视角" }] },
+    { name: "第一章·雨夜", summary: "雨夜夺脉的剧情概述", characters: [{ characterRef: { kind: "existing", characterId: "LIN_ID" }, role: "本章主视角" }] },
     {
       name: "第二章·来客",
       summary: "神秘来客的剧情概述",
       characters: [
-        { name: "林恒", role: "遭伏击的组织者" },
-        { name: "萧无咎", role: "血宗宗主·本章首次登场的主要反派" },
+        { characterRef: { kind: "existing", characterId: "LIN_ID" }, role: "遭伏击的组织者" },
+        { characterRef: { kind: "new", tempId: "N1" }, role: "血宗宗主·本章首次登场的主要反派" },
       ],
     },
-    { name: "第三章·破晓", summary: "黎明反击的剧情概述", characters: [{ name: "林恒", role: "反击领袖" }] },
+    { name: "第三章·破晓", summary: "黎明反击的剧情概述", characters: [{ characterRef: { kind: "existing", characterId: "LIN_ID" }, role: "反击领袖" }] },
   ],
   newForeshadows: [],
   foreshadowBindings: [],
@@ -97,9 +104,10 @@ const chapterPlanFixture = {
 /** 登场清单仅含库内角色的变体：派生新角色为空 → 跳过自动创建（零 LLM 调用） */
 const noNewCastFixture = {
   ...chapterPlanFixture,
+  newCharacters: [],
   chapters: chapterPlanFixture.chapters.map((c) => ({
     ...c,
-    characters: [{ name: "林恒", role: "本章主视角" }],
+    characters: [{ characterRef: { kind: "existing", characterId: "LIN_ID" }, role: "本章主视角" }],
   })),
 };
 
@@ -109,6 +117,7 @@ const worldviewFixture = {
 };
 
 const autoCard = {
+  tempId: "N1",
   basicInfo: { name: "萧无咎", gender: "男" },
   core: { desire: "掌控九州灵脉", fear: "宗门基业毁于己手", narrativeRole: "反派" },
   background: "血宗宗主，靠垄断灵脉崛起",
@@ -221,7 +230,7 @@ describe("planActChapters（FakeChannel + mock LLM 集成）", () => {
         tool: "save_chapters",
         args: {
           ...chapterPlanFixture,
-          newForeshadows: [{ surfaceAction: "来客留下半块玉佩", hiddenTruth: "玉佩是主角身世信物", attentionLevel: 5, characterNames: ["林恒"], chapterName: "第二章·来客", recoveryPlan: [{ actName: "第2幕", chapterNames: ["第三章·破晓"] }] }],
+          newForeshadows: [{ surfaceAction: "来客留下半块玉佩", hiddenTruth: "玉佩是主角身世信物", attentionLevel: 5, characterRefs: [{ kind: "existing", characterId: "LIN_ID" }], chapterName: "第二章·来客", recoveryPlan: [{ actName: "第2幕", chapterNames: ["第三章·破晓"] }] }],
           foreshadowBindings: [{ index: 1, chapterName: "第一章·雨夜" }],
           foreshadowRecoverBindings: [{ index: 1, chapterName: "第三章·破晓" }],
           newLocations: [
@@ -254,7 +263,7 @@ describe("planActChapters（FakeChannel + mock LLM 集成）", () => {
     expect(channel.views.at(-1)).toMatchObject({
       kind: "chapter-plan",
       actName: "第2幕",
-      newCharacters: [{ name: "萧无咎", role: "血宗宗主·本章首次登场的主要反派" }],
+      newCharacters: [{ tempId: "N1", name: "萧无咎", description: "血宗宗主·本章首次登场的主要反派" }],
     });
 
     const chapters = world.outlineStore
@@ -276,7 +285,7 @@ describe("planActChapters（FakeChannel + mock LLM 集成）", () => {
 
     // 各章登场角色绑定回填：库内（林恒）+ 本轮新入库（萧无咎）的名字→ID 落到章节点；
     // 自动创建 Agent 的 extraContext 章节行带登场名单
-    expect(agentPrompts[1]).toContain("（登场：林恒、萧无咎）");
+    expect(agentPrompts[1]).toContain("（登场：林恒（已有） · 遭伏击的组织者、萧无咎（拟新增）");
     const linHengId = world.characterStore
       .listCharacters(NOVEL_ID)
       .find((c) => c.character.basicInfo.name === "林恒")!.id;
@@ -597,11 +606,12 @@ test("确认后部分建卡失败：重开库恢复复用规划、节点与原�
   }, actNodeId);
   const fixture = {
     ...chapterPlanFixture,
+    newCharacters: [...chapterPlanFixture.newCharacters, { tempId: "N2", name: "苏晚", description: "盟友" }],
     chapters: chapterPlanFixture.chapters.map((chapter, index) => index === 1 ? {
-      ...chapter, characters: [...chapter.characters, { name: "苏晚", role: "盟友" }],
+      ...chapter, characters: [...chapter.characters, { characterRef: { kind: "new", tempId: "N2" }, role: "盟友" }],
     } : chapter),
     newForeshadows: [{ surfaceAction: "新线索", hiddenTruth: "新真相", attentionLevel: 4,
-      characterNames: ["苏晚"], chapterName: "第二章·来客", recoveryPlan: [{ actName: "第1幕", chapterNames: ["第三章·破晓"] }] }],
+      characterRefs: [{ kind: "new", tempId: "N2" }], chapterName: "第二章·来客", recoveryPlan: [{ actName: "第1幕", chapterNames: ["第三章·破晓"] }] }],
     foreshadowBindings: [{ index: 1, chapterName: "第一章·雨夜" }],
   };
   textScript = [
@@ -618,7 +628,7 @@ test("确认后部分建卡失败：重开库恢复复用规划、节点与原�
   const db = openDatabase(join(tempDir, "test.db"));
   closeDb = () => db.close();
   const channel = new FakeChannel([]);
-  textScript = [[[{ tool: "save_character", args: { ...autoCard, basicInfo: { name: "苏晚" } } }]]];
+  textScript = [[[{ tool: "save_character", args: { ...autoCard, tempId: "N2", basicInfo: { name: "苏晚" } } }]]];
   const result = await planActChapters({
     novelId: NOVEL_ID, actNodeId, resumeRunId: runId, channel,
     novelStore: new NovelStore(db), outlineStore: new OutlineStore(db), worldviewStore: new WorldviewStore(db),
@@ -642,7 +652,7 @@ test("伏笔块中断整体回滚，恢复后只创建一次且完成运行可�
   const actNodeId = world.actNodes[0]!.id;
   const fixture = { ...noNewCastFixture, newForeshadows: ["甲", "乙"].map((label) => ({
     surfaceAction: label, hiddenTruth: `${label}真相`, attentionLevel: 4,
-    characterNames: ["林恒"], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第1幕", chapterNames: ["第三章·破晓"] }],
+    characterRefs: [{ kind: "existing", characterId: "LIN_ID" }], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第1幕", chapterNames: ["第三章·破晓"] }],
   })) };
   textScript = [[[{ tool: "save_chapters", args: fixture }]]];
   const original = world.foreshadowStore.addForeshadow.bind(world.foreshadowStore);
@@ -741,7 +751,7 @@ test("确认前拒绝遗漏和非法伏笔计划，修订完整后只询问一�
     foreshadowRecoverBindings: [{ index: 1, chapterName: "第三章·破晓" }],
   };
   const newFs = { surfaceAction: "新线索", hiddenTruth: "真相", attentionLevel: 9,
-    characterNames: ["林恒"], chapterName: "第一章·雨夜",
+    characterRefs: [{ kind: "existing", characterId: "LIN_ID" }], chapterName: "第一章·雨夜",
     recoveryPlan: [{ actName: "第2幕", chapterNames: ["第三章·破晓"] }],
   };
   const invalid = [
@@ -785,7 +795,7 @@ test("未确认的旧planning-context恢复时补齐最新全书幕章，已有�
   agentPrompts = [];
   textScript = [[[{ tool: "save_chapters", args: { ...noNewCastFixture, newForeshadows: [{
     surfaceAction: "交给后幕的线索", hiddenTruth: "后幕揭示", attentionLevel: 8,
-    characterNames: ["林恒"], chapterName: "第二章·来客",
+    characterRefs: [{ kind: "existing", characterId: "LIN_ID" }], chapterName: "第二章·来客",
     recoveryPlan: [{ actName: "第2幕", chapterNames: ["后幕已规划章"] }],
   }] } }]]];
   const channel = new FakeChannel([true]);
@@ -831,7 +841,7 @@ test("A确认回收B留空后建卡失败，B先完成规划，恢复A自动细�
   const options = { ...world, novelId: NOVEL_ID, actNodeId: firstAct, onRun: (run: { id: string }) => { runId = run.id; } };
   const originalForeshadow = {
     surfaceAction: "跨幕迟回收的信物", hiddenTruth: "信物指向失散血亲", attentionLevel: 8,
-    characterNames: ["林恒"], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第2幕", chapterNames: [] }],
+    characterRefs: [{ kind: "existing", characterId: world.characterStore.listCharacters(NOVEL_ID)[0]!.id }], chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第2幕", chapterNames: [] }],
   };
   textScript = [
     [[{ tool: "save_chapters", args: { ...chapterPlanFixture, newForeshadows: [originalForeshadow] } }]],
@@ -888,7 +898,7 @@ test("B未确认时失败、A随后新增回收B的伏笔，B恢复刷新清单�
   textScript = [[[{ tool: "模拟中断", args: {} }]]];
   await expect(planActChapters({ ...options, channel: new FakeChannel([]) })).rejects.toThrow("模拟中断");
   textScript = [[[{ tool: "save_chapters", args: { ...noNewCastFixture, newForeshadows: [{
-    surfaceAction: "A新加的线索", hiddenTruth: "B揭晓", attentionLevel: 5, characterNames: ["林恒"],
+    surfaceAction: "A新加的线索", hiddenTruth: "B揭晓", attentionLevel: 5, characterRefs: [{ kind: "existing", characterId: "LIN_ID" }],
     chapterName: "第一章·雨夜", recoveryPlan: [{ actName: "第2幕", chapterNames: [] }],
   }] } }]]];
   await planActChapters({ ...world, novelId: NOVEL_ID, actNodeId: firstAct, channel: new FakeChannel([true]) });
@@ -957,7 +967,7 @@ test("细化轮次提交后失败、后续幕再规划：恢复继续新一轮�
   const onRun = (run: { id: string }) => { runId = run.id; };
   const foreshadow = {
     surfaceAction: "跨幕迟回收的信物", hiddenTruth: "信物指向失散血亲", attentionLevel: 8,
-    characterNames: ["林恒"], chapterName: "第一章·雨夜",
+    characterRefs: [{ kind: "existing", characterId: "LIN_ID" }], chapterName: "第一章·雨夜",
     recoveryPlan: [{ actName: "第2幕", chapterNames: [] }, { actName: "第3幕", chapterNames: [] }],
   };
   // 1) A 首次运行：确认后自动建卡中断
@@ -1006,4 +1016,81 @@ test("细化轮次提交后失败、后续幕再规划：恢复继续新一轮�
   // 两轮细化结果合并：第 2 幕与第 3 幕各自的真实回收章都在
   expect(row?.foreshadow.recoverChapterIds).toHaveLength(2);
   expect(row?.foreshadow.recoverChapterIds).toContain(chosen.id);
+});
+
+test("林衡与沈砚：归并称谓、绑定事务中断、恢复后章卡与伏笔共用真实身份", async () => {
+  const world = await seed();
+  const db = world.novelStore.database;
+  const lin = world.characterStore.addCharacter(NOVEL_ID, {
+    ...autoCard, basicInfo: { name: "林衡" }, core: { ...autoCard.core, narrativeRole: "掌门" },
+  });
+  const existing = { kind: "existing", characterId: lin.id };
+  const shen = { kind: "new", tempId: "N1" };
+  const alias = { kind: "new", tempId: "N2" };
+  const args = {
+    ...noNewCastFixture,
+    newCharacters: [{ tempId: "N1", name: "沈砚", description: "送信人" }, { tempId: "N2", name: "林掌门", description: "蒙面人" }],
+    chapters: [
+      { name: "来信", summary: "林掌门蒙面试探徒弟", characters: [
+        { characterRef: existing, role: "试探" }, { characterRef: alias, role: "蒙面" }, { characterRef: shen, role: "送信" },
+      ] },
+      { name: "落款", summary: "沈砚道出真相", characters: [{ characterRef: shen, role: "承认伪造信件" }] },
+    ],
+    newForeshadows: [{ surfaceAction: "旧折痕", hiddenTruth: "伪造的信", attentionLevel: 4,
+      characterRefs: [shen, alias], chapterName: "来信", recoveryPlan: [{ actName: "第1幕", chapterNames: ["落款"] }] }],
+  };
+  const invalid = { ...args, newForeshadows: [{ ...args.newForeshadows[0], characterRefs: [{ kind: "new", tempId: "未知" }] }] };
+  textScript = [
+    [[{ tool: "save_chapters", args: invalid }, { tool: "save_chapters", args }]],
+    [[{ tool: "save_character", args: { ...autoCard, basicInfo: { name: "沈砚" } } }]],
+  ];
+  let runId = "";
+  const options = { ...world, novelId: NOVEL_ID, actNodeId: world.actNodes[0]!.id, onRun: (run: { id: string }) => { runId = run.id; } };
+  const channel = new FakeChannel([false, "归并「林掌门」", "2. 林衡 · 掌门", "蒙面试探", true]);
+  db.exec("CREATE TRIGGER stop_cast BEFORE INSERT ON chapter_characters WHEN NEW.sort=2 BEGIN SELECT RAISE(ABORT,'中断绑定'); END");
+  await expect(planActChapters({ ...options, channel })).rejects.toThrow("中断绑定");
+  expect(channel.views).toHaveLength(2);
+  expect(channel.views[1]).toMatchObject({ newCharacters: [args.newCharacters[0]], newForeshadows: [{ characterRefs: [shen, existing] }] });
+  expect(db.query("SELECT * FROM chapter_characters").all()).toEqual([]);
+  const saved = world.characterStore.planned(NOVEL_ID, runId, "N1")!;
+  expect(saved.character.basicInfo.name).toBe("沈砚");
+  db.exec("DROP TRIGGER stop_cast");
+  await planActChapters({ ...options, channel: new FakeChannel([]), resumeRunId: runId });
+  const { buildNovelDetail } = await import("../query");
+  const detail = buildNovelDetail(db, NOVEL_ID);
+  const chapters = detail.outlineNodes.filter(n => n.type === "chapter");
+  expect(chapters.map(n => n.cast)).toEqual([
+    [{ characterId: lin.id, name: "林衡", role: "蒙面试探" }, { characterId: saved.id, name: "沈砚", role: "送信" }],
+    [{ characterId: saved.id, name: "沈砚", role: "承认伪造信件" }],
+  ]);
+  expect(detail.characters).toHaveLength(3);
+  expect(world.foreshadowStore.listForeshadows(NOVEL_ID)[0]?.foreshadow.characterIds).toEqual([saved.id, lin.id]);
+  world.outlineStore.saveOutlineTreeNewVersion(NOVEL_ID, partsFixture);
+  expect(world.outlineStore.getOutlineNode(chapters[0]!.id)?.node.cast).toEqual(chapters[0]!.cast);
+  db.query("DELETE FROM outlines WHERE id=?").run(chapters[0]!.id);
+  expect(db.query("SELECT * FROM chapter_characters").all()).toHaveLength(1);
+  world.novelStore.deleteNovel(NOVEL_ID);
+  expect(db.query("SELECT * FROM chapter_characters").all()).toEqual([]);
+  expect(db.query("SELECT * FROM planned_characters").all()).toEqual([]);
+});
+
+test("确认后被另一流程抢先建同名卡：暂停无映射，改名复核后中断不再重问", async () => {
+  const world = await seed();
+  const options = { ...world, novelId: NOVEL_ID, actNodeId: world.actNodes[0]!.id };
+  const channel = new FakeChannel([true, "暂停"]);
+  const confirm = channel.askConfirm.bind(channel);
+  channel.askConfirm = async (...args) => {
+    const answer = await confirm(...args);
+    world.characterStore.addCharacter(NOVEL_ID, autoCard);
+    return answer;
+  };
+  textScript = [[[{ tool: "save_chapters", args: chapterPlanFixture }]]];
+  let runId = "";
+  await expect(planActChapters({ ...options, channel, onRun: run => { runId = run.id; } })).rejects.toThrow("同名角色待处理");
+  expect(world.characterStore.planned(NOVEL_ID, runId, "N1")).toBeNull();
+  textScript = [[[{ tool: "模拟中断", args: {} }]]];
+  await expect(planActChapters({ ...options, resumeRunId: runId, channel: new FakeChannel(["另取姓名", "萧远", true]) })).rejects.toThrow("模拟中断");
+  textScript = [[[{ tool: "save_character", args: { ...autoCard, basicInfo: { name: "萧远" } } }]]];
+  await planActChapters({ ...options, resumeRunId: runId, channel: new FakeChannel([]) });
+  expect(world.characterStore.planned(NOVEL_ID, runId, "N1")?.character.basicInfo.name).toBe("萧远");
 });

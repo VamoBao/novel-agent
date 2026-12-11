@@ -1,3 +1,4 @@
+import { checkProposal, resolver } from "./identity";
 import type { UiChannel } from "../ui/channel";
 import { getDefaultNovelStore, type NovelStore } from "../state/novel-store";
 import { getDefaultWorldviewStore, type WorldviewStore } from "../state/worldview-store";
@@ -7,7 +8,7 @@ import { getDefaultForeshadowStore, type ForeshadowStore } from "../state/foresh
 import { getDefaultLocationStore, type LocationStore } from "../state/location-store";
 import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { createOutline } from "./agents/outline-agent";
-import { autoCreateCharacters, filterNewCharacters } from "./agents/auto-character-agent";
+import { autoCreateCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
 import { filterNewLocations, plantNewLocations } from "./location-intake";
 import { SessionCancellation } from "../agents/cancellation";
@@ -163,6 +164,7 @@ async function runRegen(
 
       // 换版、novels 回填与「记录新版 ID」同一事务：核对原部集合后一次提交——
       // 任一步失败整体回滚，恢复只升一版
+      checkProposal(proposal, characterStore, novelId);
       const treeNodes = child.runStageTx("save_tree", {}, () => {
         const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
           .filter((n) => n.node.type === "part").map((n) => n.id).sort();
@@ -187,7 +189,10 @@ async function runRegen(
       );
 
       const assertCurrentTree = (): void => {
-        if (treeNodes.nodes.some((n) => !outlineStore.getOutlineNode(n.id)?.node.isCurrentVersion)) {
+        if (!treeNodes.nodes.length || treeNodes.nodes.some((n) => {
+          const row = outlineStore.getOutlineNode(n.id);
+          return row?.novelId !== novelId || row.node.version !== treeNodes.version || row.node.type !== n.type || !row.node.isCurrentVersion;
+        })) {
           throw new Error("大纲版本已变更，无法继续旧版本任务");
         }
       };
@@ -196,6 +201,7 @@ async function runRegen(
       // 新版地点确定性入库（置于角色自动入库之前；地点只增不改，兜底 diff 对全库地名）。
       // 一组确定性写与阶段推进同事务：中途失败整组回滚，恢复后重新入库不产生半批
       child.runStageTx("locations", {}, () => {
+        assertCurrentTree();
         const existingLocations = locationStore.listLocations(novelId).map((l) => l.location);
         const pendingLocations = filterNewLocations(proposal.newLocations, existingLocations);
         if (pendingLocations.length > 0) {
@@ -208,10 +214,10 @@ async function runRegen(
         return pendingLocations.length;
       });
 
-      // 新版新增角色自动入库（兜底 diff + 空清单跳过）
+      // 新版新增角色自动入库（已映射的声明跳过）
       await child.runStage("auto_characters", {}, async () => {
         const freshCharacters = characterStore.listCharacters(novelId).map((c) => c.character);
-        const pendingNew = filterNewCharacters(proposal.newCharacters, freshCharacters);
+        const pendingNew = proposal.newCharacters.filter(c => !characterStore.planned(novelId, context.id, c.tempId));
         if (pendingNew.length > 0) {
           channel.notify(`\n✨ 新版大纲引入了 ${pendingNew.length} 个新角色，正在自动填充角色卡并入库…`);
           await autoCreateCharacters({
@@ -219,6 +225,7 @@ async function runRegen(
             worldview: storedWorldview.worldview,
             outline,
             newCharacters: pendingNew,
+            rootId: context.id, guard: assertCurrentTree,
             existingCharacters: freshCharacters,
             channel,
             characterStore,
@@ -231,9 +238,10 @@ async function runRegen(
       });
       assertCurrentTree();
 
-      // 新版伏笔挂接新版幕节点（角色已入库，服务角色名可解析）。
+      // 新版伏笔挂接新版幕节点（按已确认映射解析服务角色）。
       // 整组入库与阶段推进同事务：中途失败整组回滚，恢复后不重复入库
       child.runStageTx("foreshadows", {}, () => {
+        assertCurrentTree();
         if (proposal.newForeshadows.length > 0) {
           channel.notify(`\n✨ 新版大纲安排了 ${proposal.newForeshadows.length} 处伏笔，正在入库…`);
           const actNodes = treeNodes.nodes
@@ -242,13 +250,13 @@ async function runRegen(
           const { created, skipped } = plantOutlineForeshadows({
             novelId,
             newForeshadows: proposal.newForeshadows,
-            characters: characterStore.listCharacters(novelId),
+            resolve: resolver(characterStore, novelId, context.id),
             actNodes,
             channel,
             foreshadowStore,
           });
           channel.notify(
-            `✨ 本次大纲伏笔已入库 ${created} 处${skipped > 0 ? `（${skipped} 处因幕名/角色名未匹配跳过）` : ""}`,
+            `✨ 本次大纲伏笔已入库 ${created} 处${skipped > 0 ? `（${skipped} 处因幕名未匹配跳过）` : ""}`,
           );
         }
         return proposal.newForeshadows.length;

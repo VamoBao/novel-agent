@@ -1,3 +1,4 @@
+import { WorkflowInstanceStore } from "../../../state/workflow-instance-store";
 import { modelMessageSchema } from "ai";
 import { afterAll, describe, expect, mock, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -38,7 +39,7 @@ mock.module("ai", () => ({
   stepCountIs: () => () => false,
 }));
 
-const { autoCreateCharacters, filterNewCharacters } = await import("./index");
+const { autoCreateCharacters } = await import("./index");
 const { openDatabase } = await import("../../../state/db");
 const { CharacterStore } = await import("../../../state/character-store");
 const { NovelStore } = await import("../../../state/novel-store");
@@ -60,6 +61,7 @@ const existing = [
   },
 ];
 const newCard = (name: string) => ({
+  tempId: name,
   basicInfo: { name, gender: "男" },
   core: { desire: "掌控灵脉", fear: "失败", narrativeRole: "反派" },
   background: "血宗宗主",
@@ -70,25 +72,6 @@ const newCard = (name: string) => ({
 let tempDir: string;
 afterAll(async () => {
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
-});
-
-describe("filterNewCharacters", () => {
-  test("剔除库内已有名（trim 全等）并按名字去重保留首个", () => {
-    const filtered = filterNewCharacters(
-      [
-        { name: "萧无咎", role: "反派·血宗宗主" },
-        { name: " 林恒 ", role: "误标已有角色" },
-        { name: "萧无咎", role: "重复项" },
-        { name: "  ", role: "空名" },
-      ],
-      existing as never,
-    );
-    expect(filtered).toEqual([{ name: "萧无咎", role: "反派·血宗宗主" }]);
-  });
-
-  test("空清单透传为空数组", () => {
-    expect(filterNewCharacters([], existing as never)).toEqual([]);
-  });
 });
 
 describe("autoCreateCharacters", () => {
@@ -114,12 +97,12 @@ describe("autoCreateCharacters", () => {
     ];
 
     const created = await autoCreateCharacters({
-      novelId: "novel-1",
+      novelId: "novel-1", rootId: new WorkflowInstanceStore(db).createRoot({ novelId: "novel-1", kind: "regen-outline" }).id, guard: () => {},
       worldview: worldview as never,
       outline: outline as never,
       newCharacters: [
-        { name: "萧无咎", role: "反派·血宗宗主" },
-        { name: "叶青璃", role: "女主·灵医传人" },
+        { tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" },
+        { tempId: "叶青璃", name: "叶青璃", description: "女主·灵医传人" },
       ],
       existingCharacters: existing as never,
       channel,
@@ -144,10 +127,10 @@ describe("autoCreateCharacters", () => {
 
     await expect(
       autoCreateCharacters({
-        novelId: "novel-2",
+        novelId: "novel-2", rootId: new WorkflowInstanceStore(db).createRoot({ novelId: "novel-2", kind: "regen-outline" }).id, guard: () => {},
         worldview: worldview as never,
         outline: outline as never,
-        newCharacters: [{ name: "萧无咎", role: "反派·血宗宗主" }],
+        newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" }],
         existingCharacters: [],
         channel,
         characterStore,
@@ -164,7 +147,7 @@ describe("autoCreateCharacters", () => {
     new NovelStore(db).createNovel({ id: "novel-3" });
     // 库内已有「林恒」：模拟复用方违反前置条件未过 filterNewCharacters 直传清单
     characterStore.addCharacter("novel-3", existing[0] as never);
-    const channel = new FakeChannel([]);
+    const channel = new FakeChannel(["使用已有角色"]);
 
     textScript = [
       // 第一轮：林恒过白名单（在清单内）但命中库内守卫被拒；萧无咎正常入库
@@ -180,12 +163,12 @@ describe("autoCreateCharacters", () => {
 
     await expect(
       autoCreateCharacters({
-        novelId: "novel-3",
+        novelId: "novel-3", rootId: new WorkflowInstanceStore(db).createRoot({ novelId: "novel-3", kind: "regen-outline" }).id, guard: () => {},
         worldview: worldview as never,
         outline: outline as never,
         newCharacters: [
-          { name: "林恒", role: "主角（库内已有，未过滤直传）" },
-          { name: "萧无咎", role: "反派·血宗宗主" },
+          { tempId: "林恒", name: "林恒", description: "主角（库内已有，未过滤直传）" },
+          { tempId: "萧无咎", name: "萧无咎", description: "反派·血宗宗主" },
         ],
         existingCharacters: existing as never,
         channel,
@@ -209,10 +192,10 @@ describe("autoCreateCharacters extraContext", () => {
     const channel = new FakeChannel([]);
 
     const baseOptions = {
-      novelId: "novel-extra",
+      novelId: "novel-extra", rootId: new WorkflowInstanceStore(db).createRoot({ novelId: "novel-extra", kind: "regen-outline" }).id, guard: () => {},
       worldview: worldview as never,
       outline: outline as never,
-      newCharacters: [{ name: "萧无咎", role: "第2章登场·血宗宗主" }],
+      newCharacters: [{ tempId: "萧无咎", name: "萧无咎", description: "第2章登场·血宗宗主" }],
       existingCharacters: [] as never[],
       channel,
       characterStore,
@@ -226,7 +209,7 @@ describe("autoCreateCharacters extraContext", () => {
     textScript = [[[{ tool: "save_character", args: newCard("叶青璃") }]]];
     await autoCreateCharacters({
       ...baseOptions,
-      newCharacters: [{ name: "叶青璃", role: "第1章登场·灵医传人" }],
+      newCharacters: [{ tempId: "叶青璃", name: "叶青璃", description: "第1章登场·灵医传人" }],
       extraContext: undefined,
     });
     expect(lastPrompt).not.toContain("本次规划的章节列表");

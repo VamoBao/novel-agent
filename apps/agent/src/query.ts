@@ -146,6 +146,7 @@ export function buildNovelDetail(
       summary: stored.node.summary,
       keyPlotPoints: stored.node.keyPlotPoints,
       characterIds: stored.node.characterIds,
+      cast: stored.node.cast ?? [],
     }));
   const reviewStore = new ChapterReviewStore(db);
   const documentStore = new DocumentStore(db);

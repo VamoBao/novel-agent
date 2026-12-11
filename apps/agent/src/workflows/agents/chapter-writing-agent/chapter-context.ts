@@ -253,8 +253,7 @@ export interface CharacterStateContextOptions {
   characterStore: CharacterStore;
   migrationStore: CharacterMigrationStore;
   outlineStore: OutlineStore;
-  /** 本章绑定的登场角色 ID（章节点 character_ids）；null = 未绑定旧章，回退全库角色 */
-  castIds: readonly string[] | null;
+  cast: readonly { characterId: string; role: string }[];
 }
 
 export interface CharacterStateContext {
@@ -266,27 +265,22 @@ export interface CharacterStateContext {
   planCount: number;
   /** 已结束迁移（基准之上已生效的新值）条数 */
   completedCount: number;
-  /** 未绑定登场角色而回退全库注入 */
-  fallbackToLibrary: boolean;
 }
 
 /**
  * 组装【登场角色状态】与【本章角色变化计划】两块 prompt 行。
- * 登场角色按章节点 character_ids 收窄；未绑定（null）时回退全库注入并置 fallbackToLibrary。
+ * 名单顺序和本章作用由 chapter_characters 决定。
  */
 export function buildCharacterStateContext(
   options: CharacterStateContextOptions,
 ): CharacterStateContext {
   const { novelId, chapterNodeId, characterStore, migrationStore, outlineStore } = options;
-  const library = characterStore.listCharacters(novelId);
-  const castIdsInput = options.castIds;
-  const bound =
-    castIdsInput === null ? [] : library.filter((stored) => castIdsInput.includes(stored.id));
-  const cast = bound.length > 0 ? bound : library;
-  const fallbackToLibrary = bound.length === 0 && library.length > 0;
-  if (cast.length === 0) {
-    return { lines: [], characterCount: 0, planCount: 0, completedCount: 0, fallbackToLibrary: false };
-  }
+  if (!options.cast.length) throw new Error("本章缺少完整登场名单，无法生成正文");
+  const cast = options.cast.map(({ characterId, role }) => {
+    const row = characterStore.getCharacter(characterId);
+    if (row?.novelId !== novelId || !role.trim()) throw new Error("登场角色资料不完整：" + characterId);
+    return row;
+  });
 
   const position = resolveChapterTreePosition(outlineStore, novelId, chapterNodeId);
   const orderByChapter = position?.chapterOrder ?? new Map<string, number>();
@@ -311,7 +305,10 @@ export function buildCharacterStateContext(
   let planCount = 0;
   let completedCount = 0;
 
-  for (const stored of cast) {
+  lines.push("本章作用仅为创作指导，不是已发生的事实或视角人物的已知信息。遵循叙事视角与揭晓时机，不得提前揭露伪装身份。");
+  for (const [index, stored] of cast.entries()) {
+    const role = options.cast[index]?.role;
+    if (role) lines.push(stored.character.basicInfo.name + " · 本章作用：" + role);
     let effective = stored.character;
     const notes: string[] = [];
     const plans: string[] = [];
@@ -401,7 +398,7 @@ export function buildCharacterStateContext(
     );
   }
 
-  return { lines, characterCount: cast.length, planCount, completedCount, fallbackToLibrary };
+  return { lines, characterCount: cast.length, planCount, completedCount };
 }
 
 /** 单条迁移计划块（含阶段、区间、诱因与过渡描述；创作指导字段附声明） */

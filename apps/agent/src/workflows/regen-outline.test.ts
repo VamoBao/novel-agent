@@ -42,7 +42,13 @@ mock.module("ai", () => ({
       for (const call of turn) {
         const t = tools[call.tool];
         if (!t) throw new Error(`脚本调用了未注册的工具：${call.tool}`);
-        await t.execute(call.args as never, { toolCallId: `call_${callIndex++}`, messages: [] });
+        let args = call.args;
+        if (call.tool === "save_chapters" || call.tool === "save_outline") {
+          const catalog = await tools.list_characters!.execute({} as never, {}) as { characters: { id: string; name: string }[] };
+          const id = catalog.characters.find(c => c.name === "林恒")?.id;
+          if (id) args = JSON.parse(JSON.stringify(args).replaceAll("LIN_ID", id));
+        }
+        await t.execute(args as never, { toolCallId: `call_${callIndex++}`, messages: [] });
       }
     }
     return { text: "", steps: turns.map(() => ({})), finishReason: "tool-calls", response: { messages: [] } };
@@ -82,6 +88,7 @@ const oldTree = [
 
 /** 自动创建 Agent 入库「萧无咎」用的完整角色卡（过 characterSchema） */
 const autoCard = {
+  tempId: "N1",
   basicInfo: { name: "萧无咎", gender: "男" },
   core: { desire: "掌控九州灵脉", fear: "宗门基业毁于己手", narrativeRole: "反派" },
   background: "血宗宗主，靠垄断灵脉崛起",
@@ -227,8 +234,8 @@ describe("regenerateOutline（FakeChannel + mock LLM 集成）", () => {
     world.locationStore.addLocation(NOVEL_ID, { name: "北境大陆", description: "既有地点" });
     // LLM 脚本：大纲 Agent 一次 save_outline（携带新增角色 + 伏笔 + 地点清单）；auto-character Agent 一轮入库萧无咎
     textScript = [
-      [[{ tool: "save_outline", args: newOutlineFixture(1, 5, "灵脉遗孤·新版", [{ name: "萧无咎", role: "反派·血宗宗主" }], [
-        { surfaceAction: "新版伏笔", hiddenTruth: "新真相", attentionLevel: 5, characterNames: ["林恒"], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"] },
+      [[{ tool: "save_outline", args: newOutlineFixture(1, 5, "灵脉遗孤·新版", [{ tempId: "N1", name: "萧无咎", description: "反派·血宗宗主" }], [
+        { surfaceAction: "新版伏笔", hiddenTruth: "新真相", attentionLevel: 5, characterRefs: [{ kind: "existing" as const, characterId: "LIN_ID" }], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"] },
       ], [
         { name: "青云城", description: "新版主战场·东部边境要塞" },
         { name: "北境大陆", description: "误标已有地点（应被兜底 diff 剔除）" },
@@ -330,9 +337,9 @@ describe("regenerateOutline（FakeChannel + mock LLM 集成）", () => {
 
 test("新版确认后建卡失败：恢复只生成一个版本并补完伏笔", async () => {
   const world = await seed();
-  const fixture = newOutlineFixture(1, 3, "新版", [{ name: "萧无咎", role: "反派" }], [{
+  const fixture = newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "反派" }], [{
     surfaceAction: "新版本线索", hiddenTruth: "隐藏真相", attentionLevel: 4,
-    characterNames: ["萧无咎"], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
+    characterRefs: [{ kind: "new", tempId: "N1" }], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
   }]);
   textScript = [
     [[{ tool: "save_outline", args: fixture }]],
@@ -357,7 +364,7 @@ test("新版确认后建卡失败：恢复只生成一个版本并补完伏笔",
 test("旧重生成任务中断后其他流程已更新版本：恢复拒绝写入", async () => {
   const world = await seed();
   textScript = [
-    [[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [{ name: "萧无咎", role: "反派" }]) }]],
+    [[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "反派" }]) }]],
     [[{ tool: "模拟中断", args: {} }]],
   ];
   let runId = "";
@@ -374,9 +381,9 @@ test("旧重生成任务中断后其他流程已更新版本：恢复拒绝写�
 
 test("换版事务内回填失败：换版整体回滚，恢复只升一版并补完收尾", async () => {
   const world = await seed();
-  const fixture = newOutlineFixture(1, 3, "新版", [{ name: "萧无咎", role: "反派" }], [{
+  const fixture = newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "反派" }], [{
     surfaceAction: "新版本线索", hiddenTruth: "隐藏真相", attentionLevel: 4,
-    characterNames: ["林恒"], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
+    characterRefs: [{ kind: "existing" as const, characterId: "LIN_ID" }], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
   }]);
   textScript = [[[{ tool: "save_outline", args: fixture }]]];
   // 换版之后、novels 回填处注入失败：换版与阶段结果必须整体回滚，否则恢复会撞「大纲版本已变更」
@@ -413,7 +420,7 @@ test("换版事务内回填失败：换版整体回滚，恢复只升一版并�
 
 test("换版提交后入库通知失败：恢复沿用已换版结果，不重复升版", async () => {
   const world = await seed();
-  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [{ name: "萧无咎", role: "反派" }]) }]]];
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "反派" }]) }]]];
   const channel = new FakeChannel([3, 1, true]);
   const notify = channel.notify.bind(channel);
   let injected = false;
@@ -443,7 +450,7 @@ test("新版伏笔入库中途失败：整组回滚，恢复后各入库一次",
   const world = await seed();
   const foreshadows = ["线索甲", "线索乙"].map((label) => ({
     surfaceAction: label, hiddenTruth: `${label}真相`, attentionLevel: 4,
-    characterNames: ["林恒"], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
+    characterRefs: [{ kind: "existing" as const, characterId: "LIN_ID" }], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
   }));
   textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [], foreshadows) }]]];
   const addForeshadow = world.foreshadowStore.addForeshadow.bind(world.foreshadowStore);
