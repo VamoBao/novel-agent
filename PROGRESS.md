@@ -6,7 +6,7 @@
 
 ## 进行中
 
-- （当前无进行中需求。）
+- 2026-12-11 缺陷 3b 的[设计规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md)和[实施计划](docs/superpowers/plans/2026-12-11-chapter-character-identity.md)待审核。范围包括三个规划入口的角色 ID 引用、新角色跨章绑定与恢复、逐章作用在正文和校审中的使用。实施尚未开始。
 
 ## 待办
 
