@@ -29,7 +29,7 @@ apps/agent/src/
 │                         #   / save-document-content <novelId> <documentId>——手动编辑正文
 │                         #   （正文经 stdin 读入，新建人工修订版并提升为当前，返回 { id, revision, wordCount }）
 │                         #   / abandon-chapter-review <novelId> <chapterNodeId>——放弃未完成的校审
-│                         #   / add-character / update-character——角色版本化编辑
+│                         #   / add-character——新增只读基准角色卡，同书姓名唯一
 │                         #   / update-foreshadow——伏笔编辑（完整卡转 patch：可选空=清空、回收章保留现值）
 │                         #   / add-style / update-style / delete-style——参考文风管理）
 │                         #   + 运维 test-model（连接 JSON 经 stdin，用真实 SDK 探测模型连通性；
@@ -93,6 +93,8 @@ apps/agent/src/
 │   ├── novel-store.ts      # 小说信息持久化（create/get/update；genre、narrative_pov、audience JSON、core_conflict JSON 绑定小说，读写校验；name 大纲确认后回填；
 │   │                       #   updateWritingPrefs 写作偏好小说级覆盖三列全量替换——novelWritingPrefsSchema 成对校验，null=清空回落系统设置）
 │   ├── character-store.ts  # 角色按创作 ID 持久化（add/get/list，读写双向 zod 校验）。固定基准：
+│   │                       #   姓名按 JS trim 去首尾空白，非空且同书唯一。addCharacter 在 immediate 事务内
+│   │                       #   查重并插入，冲突抛 DuplicateCharacterNameError，手动新增与自动建卡均经此入口。
 │   │                       #   首版入库即基准、只增不改——updateCharacter 已退役（基准不可覆盖），
 │   │                       #   character_versions 运行期不再写入（仅供 18→19 升级导入与追溯）
 │   ├── migration-store.ts  # 角色迁移存取与链校验（addMigration / updateMigration / confirmMigration

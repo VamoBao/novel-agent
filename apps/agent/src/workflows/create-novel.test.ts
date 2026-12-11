@@ -620,6 +620,131 @@ test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一
   }
 });
 
+describe("交互角色同名保护", () => {
+  async function setupCreation() {
+    const db = openDatabase(":memory:");
+    testDatabases.push(db);
+    const { MemoryNovelStateStore } = await import("../state/memory-store");
+    const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+    objectScript = [
+      { options: [{ label: "青年", description: "成长" }] },
+      { origin: "垄断", impact: "压迫", idealResolution: "自由" },
+    ];
+    textScript = [[[{ tool: "submit_worldview", args: { worldview: worldviewSubmission } }]]];
+    return {
+      id: "same-name", store: new MemoryNovelStateStore(), novelStore: new NovelStore(db),
+      characterStore: new CharacterStore(db), worldviewStore: new WorldviewStore(db),
+      outlineStore: new OutlineStore(db), foreshadowStore: new ForeshadowStore(db),
+      locationStore: new LocationStore(db), instanceStore: new WorkflowInstanceStore(db),
+    };
+  }
+  const start = ["", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", true];
+  const confirmFields = characterFields.map(() => true);
+  const finish = ["", "垄断灵脉", true, 5, 1, true];
+  const outline = [[{ tool: "save_outline", args: {
+    ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [],
+  } }]];
+  function card(role: string) {
+    return [
+      characterFields.map(f => ({ tool: "save_field", args: f.field === "narrativeRole" ? { ...f, summary: role } : f })),
+      [{ tool: "submit_character", args: {} }],
+    ];
+  }
+
+  test("第二位与主角重名时请作者另取姓名，确认卡、入库与大纲参数一致", async () => {
+    const options = await setupCreation();
+    textScript.push(card("主角"), card("反派"), outline);
+    const channel = new FakeChannel([
+      ...start, "林恒", ...confirmFields, true,
+      "另一位林恒", " 林恒　", "  林桓 ", ...confirmFields, true, ...finish,
+    ]);
+    const state = await createNovel({ ...options, channel });
+    const cards = channel.views.flatMap(v => v.kind === "character-card" ? [v.character] : []);
+    expect(cards.map(c => [c.basicInfo.name, c.core.narrativeRole])).toEqual([["林恒", "主角"], ["林桓", "反派"]]);
+    expect(channel.views.flatMap(v => v.kind === "field-summary" && v.label === "姓名" ? [v.summary] : []))
+      .toEqual(["林恒", "林桓"]);
+    expect(channel.calls.filter(c => c.prompt.includes("已有角色「林恒」"))).toHaveLength(2);
+    expect(state.params?.characters).toEqual(cards);
+    expect(options.characterStore.listCharacters(options.id).map(c => c.character)).toEqual(cards);
+  });
+
+  test("姓名字段确认后被占用，整卡确认前再次检查", async () => {
+    const options = await setupCreation();
+    textScript.push(card("主角"), outline);
+    const channel = new FakeChannel([...start, "林恒", ...confirmFields, "苏晚", true, ...finish]);
+    const confirm = channel.askConfirm.bind(channel);
+    channel.askConfirm = async (prompt, opts) => {
+      const answer = await confirm(prompt, opts);
+      if (opts?.view?.kind === "field-summary" && opts.view.label === "姓名") {
+        options.characterStore.addCharacter(options.id, { ...autoCard, basicInfo: { name: "林恒" } });
+      }
+      return answer;
+    };
+    await createNovel({ ...options, channel });
+    expect(channel.views.flatMap(v => v.kind === "character-card" ? [v.character.basicInfo.name] : [])).toEqual(["苏晚"]);
+    expect(options.characterStore.listCharacters(options.id).map(c => c.character.basicInfo.name)).toEqual(["林恒", "苏晚"]);
+  });
+
+  test("整卡确认后写库前发生重名，恢复仅处理冲突，不重跑角色 Agent", async () => {
+    const options = await setupCreation();
+    textScript.push(card("主角"));
+    const channel = new FakeChannel([...start, "林恒", ...confirmFields, true, null]);
+    const confirm = channel.askConfirm.bind(channel);
+    channel.askConfirm = async (prompt, opts) => {
+      const answer = await confirm(prompt, opts);
+      if (opts?.view?.kind === "character-card") {
+        options.characterStore.addCharacter(options.id, { ...autoCard, basicInfo: { name: "林恒" } });
+      }
+      return answer;
+    };
+    await expect(createNovel({ ...options, channel })).rejects.toThrow("用户终止");
+    expect(channel.calls.at(-1)?.prompt).toContain("已有角色「林恒」");
+    textScript.push(outline);
+    const resumed = new FakeChannel(["苏晚", true, ...finish]);
+    const state = await createNovel({ ...options, channel: resumed });
+    const rows = options.characterStore.listCharacters(options.id);
+    expect(rows.map(r => r.character.core.narrativeRole)).toEqual(["反派", "主角"]);
+    expect(rows[1]?.character.basicInfo.name).toBe("苏晚");
+    expect(state.params?.characters).toEqual(rows.map(row => row.character));
+    expect(resumed.views.filter(v => v.kind === "field-summary")).toHaveLength(0);
+  });
+
+  test("整卡已接纳但 build_card 尚未提交，恢复不重问描述或角色卡", async () => {
+    const options = await setupCreation();
+    textScript.push([...card("主角"), [{ tool: "模拟确认后中断", args: {} }]]);
+    const channel = new FakeChannel([...start, "林恒", ...confirmFields, true]);
+    await expect(createNovel({ ...options, channel })).rejects.toThrow("模拟确认后中断");
+    expect(options.characterStore.listCharacters(options.id)).toHaveLength(0);
+    textScript.push(outline);
+    const resumed = new FakeChannel(finish);
+    await createNovel({ ...options, channel: resumed });
+    expect(resumed.calls[0]?.prompt).toContain("下一个角色");
+    expect(options.characterStore.listCharacters(options.id).map(c => c.character.basicInfo.name)).toEqual(["林恒"]);
+  });
+
+  test("persist 已提交而子实例未完成时，恢复直接交付原卡", async () => {
+    const options = await setupCreation();
+    textScript.push(card("主角"));
+    const instances = options.instanceStore;
+    const complete = instances.complete.bind(instances);
+    instances.complete = (target, result) => {
+      if (instances.require(target.id).kind === "character") throw new Error("模拟交付中断");
+      return complete(target, result);
+    };
+    const channel = new FakeChannel([...start, "林恒", ...confirmFields, true]);
+    await expect(createNovel({ ...options, channel })).rejects.toThrow("模拟交付中断");
+    const original = options.characterStore.listCharacters(options.id);
+    expect(original).toHaveLength(1);
+    instances.complete = complete;
+    textScript.push(outline);
+    const resumed = new FakeChannel(finish);
+    const state = await createNovel({ ...options, channel: resumed });
+    expect(resumed.calls[0]?.prompt).toContain("下一个角色");
+    expect(options.characterStore.listCharacters(options.id)).toEqual(original);
+    expect(state.params?.characters).toEqual([original[0]!.character]);
+  });
+});
+
 test("交互角色入库失败：恢复补写该角色，不重问已确认的卡", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-create-char-persist-"));
   const db = openDatabase(join(dir, "test.db"));

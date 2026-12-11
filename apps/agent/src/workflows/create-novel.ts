@@ -8,7 +8,7 @@ import {
 import type { NovelParams, NovelState, NovelStateStore } from "../state/types";
 import { generateNovelId } from "../state/id";
 import { memoryNovelStateStore } from "../state/memory-store";
-import { getDefaultCharacterStore, type CharacterStore } from "../state/character-store";
+import { DuplicateCharacterNameError, getDefaultCharacterStore, type CharacterStore } from "../state/character-store";
 import { getDefaultWorldviewStore, type WorldviewStore } from "../state/worldview-store";
 import { getDefaultNovelStore, type NovelStore } from "../state/novel-store";
 import { getDefaultOutlineStore, type OutlineStore } from "../state/outline-store";
@@ -18,7 +18,8 @@ import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { collectWorldview } from "./agents/worldview-agent";
 import { runAgentActivity } from "../agents/activity";
 import { currentAbortSignal } from "../agents/cancellation";
-import { createCharacter } from "./agents/character-agent";
+import { confirmReplacementName, createCharacter } from "./agents/character-agent";
+import { LOOP_CALL_KEY } from "./agents/loop-runner";
 import { createOutline } from "./agents/outline-agent";
 import { autoCreateCharacters, filterNewCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
@@ -198,7 +199,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   // 先进入 character 阶段：角色子节点按「父当前阶段」定位调用位置，
   // 阶段指针不推进会让所有角色挂到上一阶段下（恢复时找不到）。
   // 该阶段产物是角色名单，恢复时直接复用，不再逐个询问。
-  const characters = await context.runStage("character",
+  await context.runStage("character",
     {},
     () => runCharacterStage(context, { id, channel, characterStore }));
 
@@ -231,6 +232,8 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   const saved = novelStore.getNovel(id);
   if (!saved) throw new Error(`小说不存在：${id}`);
   const { genre, narrativePov, audience, coreConflict } = saved;
+  // 包含确认期间从书库手动新增的角色，与大纲工具 list_characters 同源。
+  const characters = characterStore.listCharacters(id).map(row => row.character);
   const params: NovelParams = { genre, narrativePov, audience, coreConflict, worldview, characters };
   await stateStore.update(id, { status: "gathering", params });
 
@@ -332,12 +335,13 @@ async function runCharacterStage(
   const characters: Character[] = children
     .filter((child) => child.status === "complete")
     .map((child) => deliveryOf(child)!.character);
-  // 已确认但入库未提交的槽位（子实例 pending、build_card 产物已在）：并入名单补走 persist，
-  // 不再重问该角色的描述与逐字段确认
+  // 整卡已接纳、build_card 已提交或 persist 已提交但尚未交付，均按原槽位续跑。
   const resumableSlot = children.find((child) => {
     if (child.status !== "pending") return false;
     const stages = (child.result ?? {}) as Record<string, unknown>;
-    return stages.build_card !== undefined && stages.persist === undefined;
+    if (stages.build_card !== undefined) return true;
+    const loop = context.store.findChild(child.id, "build_card", LOOP_CALL_KEY);
+    return (loop?.result as { __accepted?: Character } | undefined)?.__accepted !== undefined;
   });
 
   /** 补走已确认角色的入库（不重新询问卡内容）。 */
@@ -348,17 +352,23 @@ async function runCharacterStage(
     const record = await context.runChild(
       { callKey, kind: "character" },
       async (child) => {
-        // 整卡确认结果先作为 build_card 阶段产物提交（对话草稿不重来）；
-        // 入库单独走 persist 阶段并与阶段结果同事务——库内已有同名卡时不再重复写入。
-        // description 为 null 表示复用已提交的 build_card 产物（恢复补写路径）。
-        const character = await child.runStage("build_card", {}, () =>
-          createCharacter(description ?? "", characters, channel));
-        return child.runStageTx("persist", {}, () => {
-          const existing = characterStore.listCharacters(id)
-            .find((row) => row.character.basicInfo.name.trim() === character.basicInfo.name.trim());
-          const saved = existing ?? characterStore.addCharacter(id, character);
-          return { character, id: saved.id };
-        });
+        const isTaken = (name: string) => characterStore.hasCharacterName(id, name);
+        let character = await child.runStage("build_card", {}, () =>
+          createCharacter(description ?? "", characters, channel, isTaken));
+        for (;;) {
+          try {
+            // 仅由本槽位的事务结果保证幂等。新卡不能借用同名旧卡的 ID。
+            return child.runStageTx("persist", {}, () => {
+              const saved = characterStore.addCharacter(id, character);
+              return { character: saved.character, id: saved.id };
+            });
+          } catch (error) {
+            if (!(error instanceof DuplicateCharacterNameError)) throw error;
+            // 确认后姓名被占用。离开写事务再提问，保留其余已确认字段。
+            character = await child.runStage("build_card", {}, () =>
+              confirmReplacementName(character, isTaken, channel), undefined, { restart: true });
+          }
+        }
       },
     );
     characters.push(record.character);
@@ -368,7 +378,7 @@ async function runCharacterStage(
     return record.character;
   };
 
-  // 恢复时先补写「已确认但入库未提交」的槽位（不重问描述与逐字段确认）
+  // 先交付已确认的槽位，再询问下一位角色。
   if (resumableSlot) {
     await ensurePersisted(resumableSlot.callKey ?? "c0", null);
   }

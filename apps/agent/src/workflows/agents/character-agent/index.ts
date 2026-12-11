@@ -111,7 +111,37 @@ const SYSTEM_PROMPT = `你是一名专业的小说角色策划。你的任务：
 原则：
 - save_field 保存的是「创作再加工」而非原话照抄：在忠于用户核心设定的前提下让内容更丰满立体，短描述扩写成有画面感的设定，已较完整的描述做润色补足；用户确认时可继续调整；
 - 保存「创作目的」时从创作者视角描述（该角色服务于故事的什么功能），而非角色自身的主观愿望；
+- 同一本小说内角色姓名必须唯一。重名时工具会直接请作者另取姓名，以工具返回的姓名为准，同步核对其他字段中的称呼，不得自行改名。
 - 已有角色会随对话提供，「关系」字段可引用他们。`;
+
+/** 姓名冲突由作者处理，不让模型猜测另一位角色的名字。 */
+async function availableCharacterName(
+  proposed: string,
+  isTaken: (name: string) => boolean,
+  channel: UiChannel,
+): Promise<string> {
+  let name = proposed.trim();
+  while (!name || isTaken(name)) {
+    const reason = name ? `本书已有角色「${name}」` : "角色姓名不能为空";
+    name = (await channel.askText(`${reason}，请为新角色另取姓名 > `)).trim();
+  }
+  return name;
+}
+
+/** 原卡已确认，但在写库前发生同名冲突。只修改新卡姓名，作者复核后才写库。 */
+export async function confirmReplacementName(
+  character: Character,
+  isTaken: (name: string) => boolean,
+  channel: UiChannel,
+): Promise<Character> {
+  for (;;) {
+    const name = await availableCharacterName(character.basicInfo.name, isTaken, channel);
+    const revised = { ...character, basicInfo: { ...character.basicInfo, name } };
+    if (await channel.askConfirm("仅修改了姓名，确认保存这张角色卡？", {
+      view: { kind: "character-card", character: revised },
+    })) return revised;
+  }
+}
 
 /**
  * 角色 Agent（ReAct）：接收用户初始角色描述，
@@ -125,6 +155,7 @@ export async function createCharacter(
   initialDescription: string,
   existingCharacters: readonly Character[] = [],
   channel: UiChannel,
+  isNameTaken: (name: string) => boolean = name => existingCharacters.some(c => c.basicInfo.name.trim() === name),
 ): Promise<Character> {
   const accepted = acceptedLoopResult<Character>();
   if (accepted) return accepted;
@@ -152,6 +183,7 @@ export async function createCharacter(
     }),
     execute: async ({ field, summary }) => {
       const label = FIELD_SPECS[field].label;
+      if (field === "name") summary = await availableCharacterName(summary, isNameTaken, channel);
       // 摘要作为确认视图与提问原子绑定：并发调用 save_field 时提示语按队列顺序逐个出现，
       // 用户始终知道自己在确认哪个字段
       const confirmed = await channel.askConfirm("确认保存该字段？", {
@@ -163,6 +195,7 @@ export async function createCharacter(
         return {
           ok: true as const,
           field,
+          ...(field === "name" ? { name: summary } : {}),
           missingRequired: missingRequiredFields(record),
         };
       }
@@ -186,6 +219,8 @@ export async function createCharacter(
       if (missing.length > 0) {
         return { ok: false as const, missing, note: "请继续用 ask_user 补全上述字段" };
       }
+      // 逐字段确认期间，其他入口可能已经写入同名角色。
+      record.name = await availableCharacterName(record.name ?? "", isNameTaken, channel);
       const assembled = assembleCharacter(record);
       const confirmed = await channel.askConfirm("以上角色卡是否确认完成？", {
         default: true,
@@ -201,6 +236,7 @@ export async function createCharacter(
       return {
         ok: false as const,
         feedback,
+        name: assembled.basicInfo.name,
         note: "用户要求调整，请处理该反馈后重新提交",
       };
     },

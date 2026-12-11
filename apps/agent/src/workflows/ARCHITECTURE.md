@@ -133,9 +133,9 @@ apps/agent/src/workflows/
 3. **novels 名称回填**：行已在第一条提问前建立，用户命名（如有）在此单独保存，先于角色/世界观入库
 4. **【1/4】创作条件**。顺次收集类型、叙事视角、受众多选与补充，随后提交汇总确认。作者修改类型时重新分析受众，修改受众时复用当前类型的候选。
 5. **【2/4】世界观**。收集自由描述并多轮确认；`submit_worldview` 携带视图请作者确认，拒绝时经 `revise_worldview` 按反馈逐字段修订（短句序号核对、禁忌序号加原文校验），确认后入库。
-6. **【3/4】角色**。逐卡确认后增量入库，至少一名角色的叙事定位含「主角」。
+6. **【3/4】角色**。逐卡确认后增量入库，至少一名角色的叙事定位含「主角」。姓名字段和整卡确认前都读取本书角色库查重，重名时由作者为新卡另取姓名，详见[同名角色与恢复](#同名角色与恢复)。
 7. **【4/4】核心冲突**。模型整理作者输入，展示由来、影响与理想解决结果。作者可重新输入，确认后入库。
-8. **state 落 params**。读取库内创作条件，更新状态为 gathering。
+8. **state 落 params**。读取库内创作条件和当前角色卡，与大纲工具 `list_characters` 同源，更新状态为 gathering。
 10. **幕数与部数**：`askInt` 幕数（3-20，回车默认 5）→ `askInt` 部数（1~幕数，回车默认 1）
 11. **大纲**：`createOutline(params, { novelTitle, actCount, partCount, novelId, characterStore, locationStore }, channel)`（大纲 Agent 配 `list_characters` 角色库查询工具与 `list_locations` 地点库查询工具；save_outline 结构化入参附 newCharacters 新增角色清单、newForeshadows 伏笔清单与 newLocations 新增地点清单——项内名字 / 表面行为 / 名字不得重复，随大纲进确认门连带确认）→ `channel.present(outline full)` 两级完整展示 → `saveOutlineTree` 整树事务入库（部根节点 / 幕子节点，version=1/当前/planned，梗概与关键情节点随节点入列——供写作期按幕内容生成章节大纲）→ state 收尾与回填（status → outlined；`novelStore.updateNovel`——未命名时 name = outline.title，description = outline.logline，theme = outline.theme ?? null）→ **新增地点确定性入库**（置于角色自动入库之前——毫秒级同步代码先行即「与角色同批次」，不并行避免 notify 交错）：`filterNewLocations` 兜底 diff（剔除库内已有名 / 去重 / 空名剔除，空清单跳过）→ `plantNewLocations`（`location-intake.ts`）逐条 addLocation（name + description）并 notify「✨ 地点已入库：…」+ 汇报名单 → **新增角色自动入库**：`filterNewCharacters` 兜底 diff（trim 全等剔除库内已有名、清单内同名去重保留首个、空名剔除——不信任模型的「新增」判定），空清单跳过（零 LLM 调用），非空经 `autoCreateCharacters` 依据世界观与大纲自动填充角色卡逐张入库（notify 通报进度与名单）。auto 块置于收尾回填之后；其抛错时主运行仍标为失败，恢复复用已确认大纲、剔除已入库角色并继续伏笔收尾；随后**伏笔清单挂幕入库**（置于角色自动入库之后——伏笔清单可能引用本轮自动入库的新角色，服务角色 ID 需角色先入库）：非空时 `plantOutlineForeshadows`（`foreshadow-intake.ts`）确定性创建（幕名→当前版本幕节点、回收幕名→回收幕节点（漂移不阻塞伏笔入库仅留空警告）、服务角色名→角色 ID，未匹配逐条跳过并 notify `⚠️ 伏笔跳过…` 警告不阻塞其余条目），notify「✨ 本次大纲伏笔已入库 N 处（M 处因幕名/角色名未匹配跳过）」，空清单跳过
 12. **收尾**：notify 引导从书库幕节点「规划本幕章节」手动发起——大纲确认后会话即结束（run_finished），不自动规划章节（2026-09-25 起，决策见根 DECISIONS）
@@ -189,6 +189,12 @@ apps/agent/src/workflows/
 ## 小说创作条件的持久化边界
 
 `type`、`pov` 和 `audience` 保存会话产物，`confirm_basics` 接纳时与三项字段一起提交。修改后完成收集的草稿覆盖 `audience` 阶段产物，恢复时直接显示最近一份完整草稿。旧版 `audience` 数组表示三项已入库，可直接继续。核心冲突确认与写入同事务。新建和重新生成大纲都以小说行的当前条件为准。
+
+## 同名角色与恢复
+
+姓名以去除首尾空白后的完整字符串比较，作用域为同一本小说。角色 Agent 在 `save_field` 的姓名确认及 `submit_character` 的整卡确认前通过回调查库。冲突时用现有 `askText` 请作者为新卡另取姓名，原卡不变。姓名字段的工具结果带上作者确认的姓名。
+
+`runCharacterStage` 为每位角色保留独立子实例。`build_card` 保存确认卡，`persist` 把新增角色与返回的实际角色卡和 ID 同事务提交。确认后如被其他入口抢先占用姓名，事务回滚后单独询问姓名，复核改名后的卡，再尝试入库。其他异常正常上抛。恢复按该角色的子实例复用整卡接纳凭据、已提交的阶段结果或完成交付值，不按姓名推断是否已写入。
 
 ## 伏笔最终回收与审校（2026-10-14）
 

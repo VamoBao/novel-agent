@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CharacterStore } from "./character-store";
+import { openDatabase } from "./db";
 import { NovelStore } from "./novel-store";
 import { characterSchema, type Character } from "@novel/shared";
 
@@ -35,6 +36,27 @@ function setup(dbPath: string, novelId: string): CharacterStore {
 }
 
 describe("CharacterStore", () => {
+  test("同一小说角色姓名去首尾空白后唯一，拒绝空白，不覆盖基准，跨小说可同名", () => {
+    const db = openDatabase(":memory:");
+    try {
+      const store = new CharacterStore(db);
+      const novels = new NovelStore(db);
+      novels.createNovel({ id: "book-a" });
+      novels.createNovel({ id: "book-b" });
+      const first = store.addCharacter("book-a", makeCharacter("  陈默　"));
+      expect(first.character.basicInfo.name).toBe("陈默");
+      for (const name of ["陈默", " 陈默", "陈默　"]) {
+        expect(() => store.addCharacter("book-a", { ...makeCharacter(name), background: "另一人" })).toThrow("已有角色「陈默」");
+      }
+      expect(() => store.addCharacter("book-a", makeCharacter("　 "))).toThrow("姓名不能为空");
+      expect(store.listCharacters("book-a")).toEqual([first]);
+      expect(store.addCharacter("book-b", makeCharacter("陈默")).id).not.toBe(first.id);
+      expect(store.addCharacter("book-a", makeCharacter("陈墨")).id).not.toBe(first.id);
+    } finally {
+      db.close();
+    }
+  });
+
   test("addCharacter 入库后 listCharacters 按顺序取回且通过 schema 校验", async () => {
     tempDir = await mkdtemp(join(tmpdir(), "novel-char-db-"));
     const dbPath = join(tempDir, "test.db");

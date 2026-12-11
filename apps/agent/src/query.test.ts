@@ -19,6 +19,7 @@ import { writeDocumentArtifact } from "./output/document-writer";
 import { countDocumentWords } from "@novel/shared";
 import {
   abandonChapterReview,
+  addCharacterEntry,
   addMigrationEntry,
   addStyleEntry,
   buildNovelDetail,
@@ -96,6 +97,19 @@ const character = {
   creationPurpose: "驱动主线冲突的核心视角",
   endingDirection: "公开真相并拯救城市",
 };
+
+test("手动新增角色拒绝同书同名，保留原卡及其 ID", () => {
+  const db = openDatabase(":memory:");
+  try {
+    new NovelStore(db).createNovel({ id: "character-name" });
+    const original = addCharacterEntry(db, "character-name", JSON.stringify(character));
+    const other = { ...character, basicInfo: { name: " 林澜　" }, background: "另一人的背景" };
+    expect(() => addCharacterEntry(db, "character-name", JSON.stringify(other))).toThrow("已有角色「林澜」");
+    expect(buildNovelDetail(db, "character-name").characters).toEqual([original]);
+  } finally {
+    db.close();
+  }
+});
 
 describe("query CLI（buildNovelList / buildNovelDetail）", () => {
   test("详情返回小说创作条件，列表继续使用原有契约，旧小说字段为空", () => {

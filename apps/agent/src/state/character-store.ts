@@ -3,6 +3,14 @@ import { characterSchema, type Character } from "@novel/shared";
 import { DEFAULT_DB_PATH, getDefaultDatabase, openDatabase } from "./db";
 import { generateUuidV7 } from "./id";
 
+/** 只有同名冲突可以通过改名重试，其他写入异常由工作流正常恢复。 */
+export class DuplicateCharacterNameError extends Error {
+  constructor(name: string) {
+    super(`本书已有角色「${name}」，请为新角色另取姓名。`);
+    this.name = "DuplicateCharacterNameError";
+  }
+}
+
 /** 数据库中的角色记录：角色卡 + 库表元信息（id 为 UUIDv7；version 为当前版本号；
  *  updatedAt 为最近更新时间——编辑提交刷新，客户端据此判断已生成正文是否早于角色设定更新） */
 export interface StoredCharacter {
@@ -96,9 +104,26 @@ export class CharacterStore {
     return new CharacterStore(openDatabase(path));
   }
 
-  /** 写入角色（先过 schema 校验），返回带库表元信息的记录 */
+  /** 与登场名单和伏笔绑定使用相同的 JS trim 规则，包含全角空格。 */
+  hasCharacterName(novelId: string, name: string): boolean {
+    const key = name.trim();
+    const names = this.db.query<{ name: string }, [string]>("SELECT name FROM characters WHERE novel_id = ?");
+    return names.all(novelId).some(row => row.name.trim() === key);
+  }
+
+  /** 查重与插入共用写事务，手动新增、交互建卡和自动建卡遵守同一规则。 */
   addCharacter(novelId: string, character: Character): StoredCharacter {
     const validated = characterSchema.parse(character);
+    const name = validated.basicInfo.name.trim();
+    if (!name) throw new Error("角色姓名不能为空");
+    validated.basicInfo.name = name;
+    return this.db.transaction(() => {
+      if (this.hasCharacterName(novelId, name)) throw new DuplicateCharacterNameError(name);
+      return this.insertCharacter(novelId, validated);
+    }).immediate();
+  }
+
+  private insertCharacter(novelId: string, validated: Character): StoredCharacter {
     const id = generateUuidV7();
     const now = new Date().toISOString();
     this.db
