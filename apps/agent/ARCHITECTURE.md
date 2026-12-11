@@ -6,7 +6,9 @@
 
 ## 登场存储与恢复
 
-`db.ts` 的 v31 建库及升级共用 `CAST_SQL`。升级只删除 `outlines.character_ids`，保留伏笔的服务角色列、旧章和已有正文。`chapter_characters` 的章与角色组合唯一，章内排序唯一，章删除级联清理，归档保留。`OutlineStore` 在事务中检查当前幕、章、所属小说、版本、角色和作用，按 sort 读回名单。`CharacterStore.commitPlanned` 在同一事务写基准卡和 `planned_characters` 映射，以根实例和临时编号定位。冲突后作者改名由 `planned_character_names` 单独保存，明确沿用已有卡时只提交映射。
+`db.ts` 的 v31 建库及升级共用 `CAST_SQL`。升级只删除 `outlines.character_ids`，保留伏笔的服务角色列、旧章和已有正文。`chapter_characters` 的章与角色组合唯一，章内排序唯一，章删除级联清理，归档保留。`OutlineStore` 在事务中检查当前幕、章、所属小说、版本、角色和作用，按 sort 读回名单。`CharacterStore.commitPlanned` 在同一事务写基准卡和 `planned_characters` 映射，以根实例和临时编号定位。明确沿用已有卡时只提交映射。
+
+v32 新增 `outline_character_aliases`，以小说、大纲版本及作者归并的称谓为键，记录目标角色 ID。新建和换版随大纲事务写入，查询按同书同版取回规范姓名。冲突改名时，`CharacterStore.approveName` 将 `planned_character_names` 的决定与受影响的规划节点、小说简介和主题同事务提交。
 
 ## 分层与目录
 

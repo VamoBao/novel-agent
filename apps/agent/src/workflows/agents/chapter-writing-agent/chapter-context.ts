@@ -306,7 +306,10 @@ export function buildCharacterStateContext(
   let completedCount = 0;
 
   lines.push("本章作用仅为创作指导，不是已发生的事实或视角人物的已知信息。遵循叙事视角与揭晓时机，不得提前揭露伪装身份。");
+  const aliases = position ? characterStore.outlineAliases(novelId, position.version) : [];
   for (const [index, stored] of cast.entries()) {
+    const labels = aliases.filter(item => item.characterId === stored.id).map(item => item.alias);
+    if (labels.length) lines.push(`作者确认的身份（按剧情揭晓）：${stored.character.basicInfo.name} 对应 ${labels.join("、")}`);
     const role = options.cast[index]?.role;
     if (role) lines.push(stored.character.basicInfo.name + " · 本章作用：" + role);
     let effective = stored.character;

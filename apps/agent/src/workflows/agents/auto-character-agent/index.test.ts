@@ -140,25 +140,23 @@ describe("autoCreateCharacters", () => {
     db.close();
   });
 
-  test("库内同名守卫拒绝不可入库的清单角色，可入库者保留", async () => {
+  test("同批复用和新建分别通报，新增统计仅含实际写入的角色", async () => {
     tempDir = await mkdtemp(join(tmpdir(), "novel-auto-char-3"));
     const db = openDatabase(join(tempDir, "test.db"));
     const characterStore = new CharacterStore(db);
     new NovelStore(db).createNovel({ id: "novel-3" });
-    // 库内已有「林恒」：模拟复用方违反前置条件未过 filterNewCharacters 直传清单
+    // 确认规划后另一流程先创建了「林恒」。
     characterStore.addCharacter("novel-3", existing[0] as never);
     const channel = new FakeChannel(["使用已有角色"]);
 
     textScript = [
-      // 第一轮：林恒过白名单（在清单内）但命中库内守卫被拒；萧无咎正常入库
+      // 模型重复提交已复用的林恒时，禁止再建一张卡。
       [
         [
           { tool: "save_character", args: newCard("林恒") },
           { tool: "save_character", args: newCard("萧无咎") },
         ],
       ],
-      // 续跑轮：重试林恒仍被库内守卫拒绝——isDone 不可达，续跑额度耗尽后循环判定抛错
-      [[{ tool: "save_character", args: newCard("林恒") }]],
     ];
 
     await expect(
@@ -179,6 +177,8 @@ describe("autoCreateCharacters", () => {
     expect(
       characterStore.listCharacters("novel-3").map((r) => r.character.basicInfo.name),
     ).toEqual(["林恒", "萧无咎"]);
+    expect(channel.notifies).toContain("已复用角色：林恒");
+    expect(channel.notifies).toContain("✨ 本次规划新增 1 个角色已自动入库：萧无咎");
     db.close();
   });
 });

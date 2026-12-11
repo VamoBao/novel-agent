@@ -2,7 +2,7 @@ import {
   chapterPlanSchema, characterRefSchema, newCharacterSchema, refKey,
   type CharacterRef, type Directory, type ChapterPlan, type NewCharacterOutline, type View,
 } from "@novel/shared";
-import type { CharacterStore } from "../state/character-store";
+import type { CharacterStore, OutlineAlias } from "../state/character-store";
 import type { UiChannel } from "../ui/channel";
 
 export const identityPrompt = '按作者知情范围规划，使用规范姓名。称谓、伪装和揭晓时机写入概述或本章作用，不另建人物。已有角色引用 {kind:"existing",characterId:目录中的UUID}，新人物引用 {kind:"new",tempId:"N1"}。在 newCharacters 中逐人声明 {tempId,name,description}，description 是跨章定位，编号唯一且跨章复用。伏笔 characterRefs 使用同一组引用。';
@@ -17,12 +17,19 @@ interface Proposal {
   newCharacters: NewCharacterOutline[];
   newForeshadows: { characterRefs: CharacterRef[] }[];
   plan?: ChapterPlan;
+  aliases?: OutlineAlias[];
 }
 
 export function identityError(p: Proposal, rows: Directory, checkNames = true): string | undefined {
   if (!newCharacterSchema.array().safeParse(p.newCharacters).success || !Array.isArray(p.newForeshadows) ||
       (p.plan !== undefined && !chapterPlanSchema.safeParse(p.plan).success)) return "角色声明或登场名单不完整，旧规划无法恢复，请重新规划";
   const names = new Set(checkNames ? rows.map(c => c.name.trim()) : []);
+  for (const { alias, characterId } of p.aliases ?? []) {
+    if (!rows.some(row => row.id === characterId)) return "归并目标不属于本书：" + alias;
+    if (p.newCharacters.some(c => c.name.trim() === alias)) {
+      return `「${alias}」已归并，请移除新增声明并引用已有角色 ${characterId}`;
+    }
+  }
   const temps = new Set<string>();
   for (const c of p.newCharacters) {
     if (temps.has(c.tempId)) return "重复的临时编号：" + c.tempId;
@@ -65,8 +72,14 @@ export function resolver(store: CharacterStore, novelId: string, rootId: string)
 export async function confirmIdentities(channel: UiChannel, p: Proposal, rows: Directory, view: () => View) {
   while (true) {
     const mergeable = p.newCharacters.length > 0 && rows.length > 0;
-    if (await channel.askConfirm((p.plan ? "以上章节规划" : "以上大纲") + "是否确认？" +
-      (mergeable ? "如需将拟新增人物归并到已有角色，请选否。" : ""), { default: true, view: view() })) return true;
+    const decisions = p.aliases?.map(({ alias, characterId }) =>
+      `「${alias}」对应「${rows.find(row => row.id === characterId)?.name}」`) ?? [];
+    const question = [
+      ...(decisions.length ? ["本版大纲身份对应为" + decisions.join("、") + "。"] : []),
+      p.plan ? "以上章节规划是否确认？" : "以上大纲是否确认？",
+      ...(mergeable ? ["如需归并人物，请选择调整方案。"] : []),
+    ].join("");
+    if (await channel.askConfirm(question, { default: true, view: view() })) return true;
     if (!mergeable) return false;
     const choices = p.newCharacters.map(c => "归并「" + c.name + "」");
     const selection = await channel.askSelect("如何调整方案？", ["提交修改意见", ...choices]);
@@ -96,7 +109,8 @@ export async function confirmIdentities(channel: UiChannel, p: Proposal, rows: D
     for (const f of p.newForeshadows) {
       f.characterRefs = [...new Map(f.characterRefs.map(replace).map(r => [refKey(r), r])).values()];
     }
+    p.aliases?.push({ alias: source.name, characterId: target.id });
     p.newCharacters.splice(p.newCharacters.indexOf(source), 1);
-    channel.notify("已归并到「" + target.name + "」。请复核概述、揭晓时机与作用，如需改写请选择否并提交修改意见。");
+    channel.notify("已将「" + source.name + "」归并到「" + target.name + "」。请复核概述、揭晓时机与作用，如需改写请选择否并提交修改意见。");
   }
 }

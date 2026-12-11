@@ -11,6 +11,8 @@ export class DuplicateCharacterNameError extends Error {
   }
 }
 
+export interface OutlineAlias { alias: string; characterId: string }
+
 /** 数据库中的角色记录：角色卡 + 库表元信息（id 为 UUIDv7；version 为当前版本号；
  *  updatedAt 为最近更新时间——编辑提交刷新，客户端据此判断已生成正文是否早于角色设定更新） */
 export interface StoredCharacter {
@@ -100,12 +102,28 @@ export class CharacterStore {
   /** 共享数据库连接构造（与其他 store 同库不同表） */
   constructor(private readonly db: Database) {}
 
+  /** 随大纲树同事务写入，称谓只对作者确认的这一版生效。 */
+  saveOutlineAliases(novelId: string, version: number, aliases: readonly OutlineAlias[]) {
+    const insert = this.db.query(`INSERT INTO outline_character_aliases(novel_id,version,alias,character_id)
+      SELECT novel_id, ?, ?, id FROM characters WHERE novel_id=? AND id=?`);
+    for (const { alias, characterId } of aliases) {
+      if (!insert.run(version, alias, novelId, characterId).changes) throw new Error("归并目标不属于本书：" + alias);
+    }
+  }
+
+  outlineAliases(novelId: string, version: number) {
+    return this.db.query<OutlineAlias & { name: string }, [string, number]>(`
+      SELECT a.alias, a.character_id AS characterId, c.name FROM outline_character_aliases a
+      JOIN characters c ON c.id=a.character_id AND c.novel_id=a.novel_id
+      WHERE a.novel_id=? AND a.version=? ORDER BY a.alias`).all(novelId, version);
+  }
+
   approvedName(rootId: string, tempId: string) {
     const row = this.db.query("SELECT name FROM planned_character_names WHERE root_id=? AND temp_id=?").get(rootId, tempId) as { name: string } | null;
     return row?.name;
   }
 
-  approveName(novelId: string, rootId: string, tempId: string, name: string, guard: () => void) {
+  approveName(novelId: string, rootId: string, tempId: string, name: string, guard: () => void, apply?: () => void) {
     this.db.transaction(() => {
       guard();
       if (this.planned(novelId, rootId, tempId) || this.hasCharacterName(novelId, name)) throw new DuplicateCharacterNameError(name);
@@ -113,6 +131,7 @@ export class CharacterStore {
         SELECT id,?,? FROM workflow_instances WHERE id=? AND novel_id=? AND parent_id IS NULL
         ON CONFLICT(root_id,temp_id) DO UPDATE SET name=excluded.name`).run(tempId, name, rootId, novelId);
       if (!result.changes) throw new Error("角色改名的根实例无效");
+      apply?.();
     }).immediate();
   }
 

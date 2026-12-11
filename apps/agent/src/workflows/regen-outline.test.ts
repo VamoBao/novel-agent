@@ -467,3 +467,63 @@ test("新版伏笔入库中途失败：整组回滚，恢复后各入库一次",
   await regenerateOutline({ ...optionsFor(world, new FakeChannel([])), resumeRunId: runId });
   expect(world.foreshadowStore.listForeshadows(NOVEL_ID).map((f) => f.foreshadow.surfaceAction)).toEqual(["线索甲", "线索乙"]);
 });
+
+test("仅在幕梗概出现的称谓归并随新版本传到章节规划，禁止重新申报为新人", async () => {
+  const world = await seed();
+  const args = newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "黑衣人", description: "送信人" }]);
+  args.parts[0]!.acts[0]!.summary = "黑衣人送信";
+  textScript = [[[{ tool: "save_outline", args }]]];
+  const confirm = new FakeChannel([3, 1, false, "归并「黑衣人」", "1. 林恒 · 主角", true]);
+  await regenerateOutline(optionsFor(world, confirm));
+  const [lin] = world.characterStore.listCharacters(NOVEL_ID);
+  const aliases = [{ alias: "黑衣人", characterId: lin!.id, name: "林恒" }];
+  expect(world.characterStore.outlineAliases(NOVEL_ID, 1)).toEqual([]);
+  expect(world.characterStore.outlineAliases(NOVEL_ID, 2)).toEqual(aliases);
+  const act = world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true }).find(n => n.node.type === "act")!;
+  const plan = (characterRef: object, newCharacters: NewCharacterOutline[]) => ({
+    chapters: [{ name: "来信", summary: "黑衣人送信", characters: [{ characterRef, role: "隐瞒身份" }] }],
+    newCharacters, newForeshadows: [], newLocations: [], foreshadowBindings: [], foreshadowRecoverBindings: [],
+  });
+  textScript = [[[
+    { tool: "save_chapters", args: plan({ kind: "new", tempId: "N1" }, args.newCharacters) },
+    { tool: "save_chapters", args: plan({ kind: "existing", characterId: lin!.id }, []) },
+  ]]];
+  const { planActChapters } = await import("./plan-act-chapters");
+  const channel = new FakeChannel([true]);
+  await planActChapters({ ...optionsFor(world, channel), actNodeId: act.id });
+  expect(agentPrompts.at(-1)).toContain(JSON.stringify(aliases));
+  expect(channel.views).toHaveLength(1);
+  expect(world.characterStore.listCharacters(NOVEL_ID)).toHaveLength(1);
+});
+
+test("大纲冲突改名同步梗概、关键情节点、简介、主题与新伏笔，恢复沿用作者决定", async () => {
+  const world = await seed();
+  const args = newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "宗主" }], [{
+    surfaceAction: "萧无咎送药", hiddenTruth: "萧无咎下毒", attentionLevel: 4,
+    characterRefs: [{ kind: "new", tempId: "N1" }], actName: "新1部·第1幕", recoverActNames: ["新1部·第3幕"],
+  }]);
+  args.logline = "萧无咎夺回宗门";
+  args.theme = "萧无咎的抉择";
+  args.parts[0]!.summary = "萧无咎出关";
+  args.parts[0]!.acts[0]!.keyPlotPoints = ["萧无咎送药"];
+  const channel = new FakeChannel([3, 1, true, "另取姓名", "萧远", true]);
+  const confirm = channel.askConfirm.bind(channel);
+  channel.askConfirm = async (prompt, opts) => {
+    const answer = await confirm(prompt, opts);
+    if (opts?.view?.kind === "outline") world.characterStore.addCharacter(NOVEL_ID, autoCard);
+    return answer;
+  };
+  textScript = [[[{ tool: "save_outline", args }]], [[{ tool: "模拟中断", args: {} }]]];
+  let runId = "";
+  await expect(regenerateOutline({ ...optionsFor(world, channel), onRun: run => { runId = run.id; } })).rejects.toThrow("模拟中断");
+  expect(world.novelStore.getNovel(NOVEL_ID)).toMatchObject({ description: "萧远夺回宗门", theme: "萧远的抉择" });
+  const nodes = world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true });
+  expect(nodes[0]!.node.summary).toBe("萧远出关");
+  expect(nodes[1]!.node.keyPlotPoints).toEqual(["萧远送药"]);
+  textScript = [[[{ tool: "save_character", args: { ...autoCard, basicInfo: { name: "萧远" } } }]]];
+  const resumed = new FakeChannel([]);
+  await regenerateOutline({ ...optionsFor(world, resumed), resumeRunId: runId });
+  expect(agentPrompts.at(-1)).toContain("萧远送药");
+  expect(resumed.notifies.join(" ")).toContain("本次新版大纲新增 1 个角色已自动入库：萧远");
+  expect(world.foreshadowStore.listForeshadows(NOVEL_ID)[0]?.foreshadow.hiddenTruth).toBe("萧远下毒");
+});

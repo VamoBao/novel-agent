@@ -157,6 +157,19 @@ describe("migrationPhaseAt（纯函数四阶段与开放区间）", () => {
 });
 
 describe("buildCharacterStateContext 阶段解析", () => {
+  test("写作只引用本版、本章登场人物的作者归并决定", async () => {
+    const f = await fixture();
+    const other = f.characterStore.addCharacter(NOVEL_ID, makeCharacter("叶青"));
+    f.characterStore.saveOutlineAliases(NOVEL_ID, 1, [
+      { alias: "黑衣人", characterId: f.character.id }, { alias: "白衣人", characterId: other.id },
+    ]);
+    f.characterStore.saveOutlineAliases(NOVEL_ID, 2, [{ alias: "蒙面客", characterId: f.character.id }]);
+    const text = contextFor(f, 0).lines.join("\n");
+    expect(text).toContain("陈默 对应 黑衣人");
+    expect(text).not.toContain("白衣人");
+    expect(text).not.toContain("蒙面客");
+  });
+
   test("基准角色的全部已设定字段进入上下文，作者指导单独标明", async () => {
     const f = await fixture();
     const text = contextFor(f, 0).lines.join("\n");

@@ -6,7 +6,7 @@ novel-agent 是 Bun workspace monorepo：Electron 客户端（`apps/client`）�
 
 ## 角色身份与登场名单（2026-12-11）
 
-[共享引用与协议](packages/shared/ARCHITECTURE.md#角色引用) → [三个规划入口](apps/agent/src/workflows/ARCHITECTURE.md#规划中的角色身份) → [SQLite v31](apps/agent/ARCHITECTURE.md#登场存储与恢复) → [确认与章卡](apps/client/ARCHITECTURE.md#角色归并与章卡)。正文与校审使用同一份有序名单。详见[缺陷 3b 规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md)。
+[共享引用与协议](packages/shared/ARCHITECTURE.md#角色引用) → [三个规划入口](apps/agent/src/workflows/ARCHITECTURE.md#规划中的角色身份) → [SQLite v32](apps/agent/ARCHITECTURE.md#登场存储与恢复) → [确认与章卡](apps/client/ARCHITECTURE.md#角色归并与章卡)。正文与校审使用同一份有序名单。详见[缺陷 3b 规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md)。
 
 ## 文档目录
 

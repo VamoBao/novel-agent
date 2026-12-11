@@ -1084,13 +1084,52 @@ test("确认后被另一流程抢先建同名卡：暂停无映射，改名复�
     world.characterStore.addCharacter(NOVEL_ID, autoCard);
     return answer;
   };
-  textScript = [[[{ tool: "save_chapters", args: chapterPlanFixture }]]];
+  const args = structuredClone(chapterPlanFixture);
+  args.chapters[1]!.summary = "萧无咎进门";
+  args.chapters[1]!.characters[1]!.role = "萧无咎递信";
+  textScript = [[[{ tool: "save_chapters", args: { ...args, newForeshadows: [{
+    surfaceAction: "萧无咎递信", hiddenTruth: "萧无咎伪造信件", attentionLevel: 4,
+    characterRefs: [{ kind: "new", tempId: "N1" }], chapterName: "第二章·来客",
+    recoveryPlan: [{ actName: "第1幕", chapterNames: ["第三章·破晓"] }],
+  }] } }]]];
   let runId = "";
   await expect(planActChapters({ ...options, channel, onRun: run => { runId = run.id; } })).rejects.toThrow("同名角色待处理");
   expect(world.characterStore.planned(NOVEL_ID, runId, "N1")).toBeNull();
+  const db = world.novelStore.database;
+  db.exec("CREATE TRIGGER stop_update BEFORE UPDATE OF summary ON outlines BEGIN SELECT RAISE(ABORT,'规划更新失败'); END");
+  const rename = () => new FakeChannel(["另取姓名", "萧远", true]);
+  await expect(planActChapters({ ...options, resumeRunId: runId, channel: rename() })).rejects.toThrow("规划更新失败");
+  expect(world.characterStore.approvedName(runId, "N1")).toBeUndefined();
+  db.exec("DROP TRIGGER stop_update");
+  const approved = rename();
   textScript = [[[{ tool: "模拟中断", args: {} }]]];
-  await expect(planActChapters({ ...options, resumeRunId: runId, channel: new FakeChannel(["另取姓名", "萧远", true]) })).rejects.toThrow("模拟中断");
+  await expect(planActChapters({ ...options, resumeRunId: runId, channel: approved })).rejects.toThrow("模拟中断");
+  expect(approved.calls.at(-1)?.prompt).toContain("萧远伪造信件");
+  expect(agentPrompts.at(-1)).toContain("萧远（拟新增） · 萧远递信");
   textScript = [[[{ tool: "save_character", args: { ...autoCard, basicInfo: { name: "萧远" } } }]]];
-  await planActChapters({ ...options, resumeRunId: runId, channel: new FakeChannel([]) });
+  const resumed = new FakeChannel([]);
+  await planActChapters({ ...options, resumeRunId: runId, channel: resumed });
   expect(world.characterStore.planned(NOVEL_ID, runId, "N1")?.character.basicInfo.name).toBe("萧远");
+  expect(agentPrompts.at(-1)).not.toContain("萧无咎（拟新增）");
+  expect(resumed.notifies.join(" ")).toContain("本次章节规划新增 1 个角色已自动入库：萧远");
+  const chapter = world.outlineStore.listOutlineNodes(NOVEL_ID).find(n => n.node.name === "第二章·来客")!;
+  expect(chapter.node.summary).toBe("萧远进门");
+  expect(chapter.node.cast?.[1]).toMatchObject({ name: "萧远", role: "萧远递信" });
+  expect(world.foreshadowStore.listForeshadows(NOVEL_ID)[0]?.foreshadow.hiddenTruth).toBe("萧远伪造信件");
+});
+
+test("确认后选用同名已有角色，通报复用并跳过补卡", async () => {
+  const world = await seed();
+  const channel = new FakeChannel([true, "使用已有角色"]);
+  const confirm = channel.askConfirm.bind(channel);
+  channel.askConfirm = async (...args) => {
+    const answer = await confirm(...args);
+    world.characterStore.addCharacter(NOVEL_ID, autoCard);
+    return answer;
+  };
+  textScript = [[[{ tool: "save_chapters", args: chapterPlanFixture }]]];
+  await planActChapters({ ...world, novelId: NOVEL_ID, actNodeId: world.actNodes[0]!.id, channel });
+  expect(channel.notifies).toContain("已复用角色：萧无咎");
+  expect(channel.notifies.join(" ")).not.toContain("个角色已自动入库");
+  expect(world.characterStore.listCharacters(NOVEL_ID)).toHaveLength(2);
 });

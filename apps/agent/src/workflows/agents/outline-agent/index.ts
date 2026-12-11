@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ReactTerminalError, type ReactLoopSession } from "../../../agents/workflow-context";
 import { acceptedLoopResult, runLoop } from "../loop-runner";
 import type { UiChannel } from "../../../ui/channel";
-import { getDefaultCharacterStore, type CharacterStore } from "../../../state/character-store";
+import { getDefaultCharacterStore, type CharacterStore, type OutlineAlias } from "../../../state/character-store";
 import { getDefaultLocationStore, type LocationStore } from "../../../state/location-store";
 import {
   outlineSchema,
@@ -121,6 +121,8 @@ export function saveOutlineInputSchemaFor(actCount: number, partCount: number) {
 /** 大纲 Agent 的最终产物：确认通过的大纲本体 + 随大纲连带确认的新增角色清单、伏笔清单与新增地点清单 */
 export interface OutlineSubmission {
   identityVersion: 1;
+  aliases?: OutlineAlias[];
+  directory?: ReturnType<typeof directory>;
   outline: Outline;
   newCharacters: NewCharacterOutline[];
   newForeshadows: OutlineNewForeshadow[];
@@ -170,6 +172,7 @@ export async function createOutline(
   if (accepted) return accepted;
   let session: ReactLoopSession | undefined;
   let saved: OutlineSubmission | undefined;
+  const aliases: OutlineSubmission["aliases"] = [];
 
   /** 角色库查询工具：返回库内全部角色名与叙事定位，供模型比对出「新增角色」 */
   const listCharacters = tool({
@@ -202,7 +205,7 @@ export async function createOutline(
       const parsed = saveOutlineInputSchemaFor(actCount, partCount).safeParse(input);
       if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请按错误提示修订大纲和相关引用后重新提交" };
       const { newCharacters, newForeshadows, newLocations, ...outline } = parsed.data;
-      const proposal = { outline, newCharacters, newForeshadows, newLocations };
+      const proposal = { outline, newCharacters, newForeshadows, newLocations, aliases };
       const rows = directory(characterStore, novelId);
       const error = identityError(proposal, rows);
       if (error) return { ok: false as const, error, note: "请修正角色引用后重新提交" };
@@ -210,7 +213,7 @@ export async function createOutline(
         kind: "outline", detail: "confirm", ...structuredClone(proposal), directory: rows,
       }));
       if (confirmed) {
-        saved = { ...proposal, identityVersion: 1 };
+        saved = { ...proposal, directory: rows, identityVersion: 1 };
         // 接纳凭据立即落库：确认后断电也能直接进入建树，不重复确认
         session?.acceptResult(saved);
         return { ok: true as const };

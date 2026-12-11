@@ -1,3 +1,4 @@
+import { planningRevision } from "./planning-revision";
 import { checkProposal, resolver } from "./identity";
 import type { UiChannel } from "../ui/channel";
 import { getDefaultNovelStore, type NovelStore } from "../state/novel-store";
@@ -140,7 +141,7 @@ async function runRegen(
           return { actCount, partCount };
         });
 
-      const proposal = await child.runStage("propose", {}, () => createOutline(
+      const accepted = await child.runStage("propose", {}, () => createOutline(
         // 创作条件逐项入库；历史小说未采集的字段省略，沿用 Agent 的缺省策略。
         {
           worldview: storedWorldview.worldview,
@@ -160,11 +161,13 @@ async function runRegen(
         },
         channel,
       ));
+      checkProposal(accepted, characterStore, novelId);
+      const revision = planningRevision(accepted, characterStore, context.id);
+      const proposal = revision.current;
       const outline = proposal.outline;
 
       // 换版、novels 回填与「记录新版 ID」同一事务：核对原部集合后一次提交——
       // 任一步失败整体回滚，恢复只升一版
-      checkProposal(proposal, characterStore, novelId);
       const treeNodes = child.runStageTx("save_tree", {}, () => {
         const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
           .filter((n) => n.node.type === "part").map((n) => n.id).sort();
@@ -173,6 +176,7 @@ async function runRegen(
         }
         const nodes = outlineStore.saveOutlineTreeNewVersion(novelId, outline.parts);
         // 大纲只入库不落 JSON 产物；theme 随 logline 一并回填 novels 行
+        characterStore.saveOutlineAliases(novelId, nodes[0]!.node.version, proposal.aliases ?? []);
         novelStore.updateNovel(novelId, {
           description: outline.logline,
           theme: outline.theme ?? null,
@@ -217,24 +221,24 @@ async function runRegen(
       // 新版新增角色自动入库（已映射的声明跳过）
       await child.runStage("auto_characters", {}, async () => {
         const freshCharacters = characterStore.listCharacters(novelId).map((c) => c.character);
-        const pendingNew = proposal.newCharacters.filter(c => !characterStore.planned(novelId, context.id, c.tempId));
-        if (pendingNew.length > 0) {
-          channel.notify(`\n✨ 新版大纲引入了 ${pendingNew.length} 个新角色，正在自动填充角色卡并入库…`);
-          await autoCreateCharacters({
+        if (proposal.newCharacters.length > 0) {
+          const created = await autoCreateCharacters({
             novelId,
             worldview: storedWorldview.worldview,
-            outline,
-            newCharacters: pendingNew,
+            source: "新版大纲",
+            get outline() { return proposal.outline; },
+            get newCharacters() { return proposal.newCharacters; },
+            previewRename: (tempId, name) => revision.preview({
+              novelId, novelStore, outlineStore, nodes: treeNodes.nodes,
+            }, tempId, name),
             rootId: context.id, guard: assertCurrentTree,
             existingCharacters: freshCharacters,
             channel,
             characterStore,
           });
-          channel.notify(
-            `✨ 本次大纲新增 ${pendingNew.length} 个角色已自动入库：${pendingNew.map((c) => c.name).join("、")}`,
-          );
+          return created.length;
         }
-        return pendingNew.length;
+        return 0;
       });
       assertCurrentTree();
 

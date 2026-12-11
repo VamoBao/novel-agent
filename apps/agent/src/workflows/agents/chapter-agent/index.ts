@@ -50,6 +50,7 @@ const SYSTEM_PROMPT = `你是一名资深小说编辑。你的任务：把给定
 
 /** 章节规划的输入上下文：大纲全局信息 + 所属部 + 目标幕（模型按幕内容推荐章节数量） */
 export interface PlanChaptersInput {
+  aliases?: ReturnType<CharacterStore["outlineAliases"]>;
   novelTitle: string;
   logline: string;
   theme?: string;
@@ -217,6 +218,7 @@ export function validateChapterForeshadowPlan(
  *  新增声明随引用一并确认。 */
 export interface ChapterPlanSubmission {
   identityVersion: 1;
+  aliases?: PlanChaptersInput["aliases"];
   newCharacters: NewCharacterOutline[];
   directory?: ReturnType<typeof directory>;
   plan: ChapterPlan;
@@ -279,14 +281,14 @@ export async function planChapters(
       const { newCharacters, newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations, ...plan } = parsed.data;
       const proposal = { plan, newCharacters, newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations };
       const rows = directory(characterStore, novelId);
-      const error = identityError(proposal, rows);
+      const error = identityError({ ...proposal, aliases: input.aliases }, rows);
       if (error) return { ok: false as const, error, note: "请修正角色引用后重新提交" };
       const confirmed = await confirmIdentities(channel, proposal, rows, () => ({
         kind: "chapter-plan", actName: input.actName, actSummary: input.actSummary,
         keyPlotPoints: [...input.keyPlotPoints], ...structuredClone(proposal), directory: rows,
       }));
       if (confirmed) {
-        saved = { ...proposal, directory: rows, identityVersion: 1 };
+        saved = { ...proposal, aliases: input.aliases, directory: rows, identityVersion: 1 };
         // 接纳凭据立即落库：确认后断电也能直接建章，不重复确认
         session?.acceptResult(saved);
         return { ok: true as const };
@@ -318,11 +320,14 @@ export async function planChapters(
     system: SYSTEM_PROMPT,
     prompt: [
       identityPrompt,
+      ...(input.aliases?.length ? [
+        "本版大纲中作者已确认的身份对应，按所列 characterId 引用，禁止另建同名称谓。揭晓时机遵照剧情：" + JSON.stringify(input.aliases),
+      ] : []),
       "本书角色目录：" + JSON.stringify(directory(characterStore, novelId)),
       `小说：《${input.novelTitle}》——${input.logline}`,
       ...(input.theme ? [`主题：${input.theme}`] : []),
       ...(input.narrativePov
-        ? [`叙事视角：${input.narrativePov}（章节概述与登场安排须与该视角一致——限知视角不得概述出视角外角色不可知的信息，多视角轮换在概述中注明本章视角人物）`]
+        ? [`叙事视角：${input.narrativePov}（章节概述与登场安排须与该视角一致——限知视角要注明角色和读者能获知的信息，规划中仍须标明真实身份，多视角轮换在概述中注明本章视角人物）`]
         : []),
       `所属部：${input.partName}（${input.partSummary}）`,
       `目标幕：${input.actName}`,

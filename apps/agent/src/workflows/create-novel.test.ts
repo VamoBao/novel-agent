@@ -656,6 +656,23 @@ describe("交互角色同名保护", () => {
     ];
   }
 
+  test("新建大纲归并仅在梗概出现的角色，保留作者指定的真实身份", async () => {
+    const options = await setupCreation();
+    const args = structuredClone(outlineFixture);
+    args.newForeshadows = [];
+    args.parts[0]!.acts[0]!.summary = "黑衣人送信";
+    args.newCharacters = [{ name: "黑衣人", tempId: "N1", description: "隐瞒身份" }];
+    textScript.push(card("主角"), [[{ tool: "save_outline", args }]]);
+    const channel = new FakeChannel([...start, "林恒", ...confirmFields, true, ...finish.slice(0, -1),
+      false, "归并「黑衣人」", "1. 林恒 · 主角", true]);
+    await createNovel({ ...options, channel });
+    const [lin] = options.characterStore.listCharacters(options.id);
+    expect(options.characterStore.outlineAliases(options.id, 1)).toEqual([
+      { alias: "黑衣人", characterId: lin!.id, name: "林恒" },
+    ]);
+    expect(channel.calls.at(-1)?.prompt).toContain("「黑衣人」对应「林恒」");
+  });
+
   test("第二位与主角重名时请作者另取姓名，确认卡、入库与大纲参数一致", async () => {
     const options = await setupCreation();
     textScript.push(card("主角"), card("反派"), outline);

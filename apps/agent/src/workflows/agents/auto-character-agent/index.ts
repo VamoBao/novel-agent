@@ -36,11 +36,14 @@ export interface AutoCreateCharactersOptions {
   outline: Outline;
   /** 附加上下文（如章节规划的「章名+概述」全文），存在时追加进 prompt 供填卡参考 */
   extraContext?: string;
+  /** 冲突改名的作者复核与同事务修订。 */
+  previewRename?: (tempId: string, name: string) => { changes: string[]; apply(): void };
+  source?: "大纲" | "新版大纲" | "章节规划";
   /** 待自动创建的新增角色清单 */
   newCharacters: NewCharacterOutline[];
   /** 角色库已有角色（供关系字段引用与重名守卫） */
   existingCharacters: Character[];
-  /** 交互通道（自动创建无确认门，仅经 notify 通报进度） */
+  /** 作者处理同名冲突，按实际创建和复用情况通报进度。 */
   channel: UiChannel;
   /** 角色持久化 store；缺省默认 SQLite store（测试可替换） */
   characterStore?: CharacterStore;
@@ -49,38 +52,53 @@ export interface AutoCreateCharactersOptions {
 export async function autoCreateCharacters(
   options: AutoCreateCharactersOptions,
 ): Promise<StoredCharacter[]> {
-  const { novelId, rootId, guard, worldview, outline, extraContext, existingCharacters, channel } = options;
+  const { novelId, rootId, guard, worldview, existingCharacters, channel } = options;
   const characterStore = options.characterStore ?? getDefaultCharacterStore();
   const newCharacters: NewCharacterOutline[] = [];
   const created: StoredCharacter[] = [];
+  const reused: StoredCharacter[] = [];
+  function report() {
+    if (created.length) {
+      channel.notify(`✨ 本次${options.source ?? "规划"}新增 ${created.length} 个角色已自动入库：${created.map(c => c.character.basicInfo.name).join("、")}`);
+    }
+    if (reused.length) channel.notify("已复用角色：" + reused.map(c => c.character.basicInfo.name).join("、"));
+    return created;
+  }
   for (const declaration of options.newCharacters) {
     guard();
     const prior = characterStore.planned(novelId, rootId, declaration.tempId);
-    if (prior) {
-      created.push(prior);
-      continue;
-    }
+    if (prior) continue;
     const item = { ...declaration, name: characterStore.approvedName(rootId, declaration.tempId) ?? declaration.name };
     const conflict = characterStore.listCharacters(novelId).find(c => c.character.basicInfo.name.trim() === item.name);
     if (conflict) {
       const choice = await channel.askSelect("确认后已有同名角色「" + item.name + "」：" + conflict.character.core.narrativeRole,
         ["暂停", "使用已有角色", "另取姓名"]);
       if (choice === "使用已有角色") {
-        created.push(characterStore.commitPlanned(novelId, rootId, item.tempId, conflict.id, guard));
+        reused.push(characterStore.commitPlanned(novelId, rootId, item.tempId, conflict.id, guard));
         continue;
       }
       if (choice !== "另取姓名") throw new Error("同名角色待处理：" + item.name);
       item.name = (await channel.askText("请输入新姓名")).trim();
       if (!item.name || characterStore.hasCharacterName(novelId, item.name) ||
-          options.newCharacters.some(c => c.name === item.name) || newCharacters.some(c => c.name === item.name) ||
-          !await channel.askConfirm("确认新建「" + item.name + "」：" + item.description + "？")) {
-        throw new Error("新姓名无效、重复或尚未确认");
+          options.newCharacters.some(c => c.name === item.name) || newCharacters.some(c => c.name === item.name)) {
+        throw new Error("新姓名无效或重复");
       }
-      characterStore.approveName(novelId, rootId, item.tempId, item.name, guard);
+      const revision = options.previewRename?.(item.tempId, item.name);
+      const changes = revision?.changes.join("\n") ?? item.description;
+      if (!await channel.askConfirm(`确认新建「${item.name}」并同步以下规划内容？\n${changes}`)) {
+        throw new Error("改名尚未确认");
+      }
+      characterStore.approveName(novelId, rootId, item.tempId, item.name, guard, revision?.apply);
     }
     newCharacters.push(item);
   }
-  if (!newCharacters.length) return created;
+  if (!newCharacters.length) return report();
+  const source = options.source === "章节规划" ? "本幕规划" : options.source ?? "规划";
+  channel.notify(`✨ ${source}引入了 ${newCharacters.length} 个新角色，正在自动填充角色卡并入库…`);
+  // 改名可能同时影响其他人的定位，全部冲突处理完再取最新材料。
+  const { outline, extraContext } = options;
+  const descriptions = new Map(options.newCharacters.map(c => [c.tempId, c.description]));
+  for (const c of newCharacters) c.description = descriptions.get(c.tempId) ?? c.description;
   if (new Set(newCharacters.map(c => c.name)).size !== newCharacters.length) throw new Error("新增角色重名，请复核");
   const pending = new Map(newCharacters.map(c => [c.tempId, c.name]));
   const savedIds = new Set<string>();
@@ -130,5 +148,5 @@ export async function autoCreateCharacters(
       `角色自动创建 Agent 未能完成全部 ${pending.size} 个新增角色的入库（已完成：${[...savedIds].join("、") || "无"}）。最后输出：\n${result.text}`,
     );
   }
-  return created;
+  return report();
 }

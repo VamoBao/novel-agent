@@ -14,7 +14,16 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
+const ALIASES_SQL = `
+  CREATE TABLE IF NOT EXISTS outline_character_aliases (
+    novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    alias TEXT NOT NULL,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    PRIMARY KEY(novel_id, version, alias)
+  );
+`;
 const CAST_SQL = `
   CREATE TABLE IF NOT EXISTS chapter_characters (
     chapter_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
@@ -871,14 +880,20 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         db.exec("PRAGMA user_version = 30;");
       }).immediate();
       db.transaction(() => {
-        if (db.query("PRAGMA user_version").values()[0]?.[0] === 31) return;
+        if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 31) return;
         if (db.query("SELECT 1 FROM pragma_table_info('outlines') WHERE name='character_ids'").get()) {
           db.exec("ALTER TABLE outlines DROP COLUMN character_ids");
         }
         db.exec(CAST_SQL);
         db.exec("PRAGMA user_version = 31");
       }).immediate();
+      db.transaction(() => {
+        if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 32) return;
+        db.exec(ALIASES_SQL);
+        db.exec("PRAGMA user_version = 32");
+      }).immediate();
     } else {
+      db.exec("DROP TABLE IF EXISTS outline_character_aliases;");
       db.exec("DROP TABLE IF EXISTS chapter_characters; DROP TABLE IF EXISTS planned_characters; DROP TABLE IF EXISTS planned_character_names;");
       // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
       db.exec("DROP TABLE IF EXISTS workflow_instances;");
@@ -904,6 +919,7 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
     }
   }
 
+  db.exec(ALIASES_SQL);
   db.exec(CAST_SQL);
   db.exec(`
     CREATE TABLE IF NOT EXISTS novels (
