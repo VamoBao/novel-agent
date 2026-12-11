@@ -146,6 +146,7 @@
   - 现状（修复）　`saveOutlineInputSchemaFor` 和 `saveChaptersInputSchema` 独立校验名称唯一性，拒绝纯空白和首尾空白。首次执行 `context` 时检查当前版本全部幕及同幕章节，汇总冲突并在启动通知前中止。
   - 验证　定向 57 项通过，覆盖跨部重名、无伏笔、空白名称、改名后确认、不同幕同名章、归档版本和预检零调用。全量 1022 项通过，类型检查和 Lint 通过。
   - 遗留　仅保障新流程，不补检旧缓存。名称仍作绑定键，数据库无名称唯一约束，稳定标识见优化 3。未调用真实模型测量重试成功率。
+  - 验收（2026-12-11）　用户确认接受「旧缓存不补检」限制；定向 57 项、全量 1022 项、typecheck / lint 复跑通过，3a 关闭。
 - [ ] 缺陷 3b：登场名单的名字匹配增加近似确认，避免错字自动建出重复角色｜状态：未开始｜业务目的：已有角色名字写错一个字不应产生一张新的永久角色卡｜涉及模块：`workflows/agents/chapter-agent`、`workflows/agents/auto-character-agent`、`workflows/plan-act-chapters.ts`、客户端 `ViewCard`
   - 现状：章节规划的「本次规划新增角色」由逐章登场名单对角色库做 trim 全等 diff 派生（`workflows/agents/chapter-agent/index.ts:274-277` → `filterNewCharacters`），确认后经 `autoCreateCharacters` 入库（`workflows/plan-act-chapters.ts:257-295`）。已有角色的名字写错即被当作新角色：模型据一句 role 补齐整卡，入库后成为不可改、不可删的基准（见缺陷 1c）。
   - 后果：用户只能在确认视图的「本次规划新增角色」里靠肉眼发现错字，拒绝一次即整份规划重新生成。
