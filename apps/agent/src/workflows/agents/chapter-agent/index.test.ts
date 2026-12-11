@@ -26,6 +26,24 @@ const threeChapterPlan: ChapterPlan = chapterPlanSchema.parse({
 });
 
 describe("saveChaptersInputSchema", () => {
+  const withLastChapter = (name: string) => ({
+    ...planningBase,
+    chapters: planningBase.chapters.map((chapter, index) => index === 2 ? { ...chapter, name } : chapter),
+  });
+
+  test("无伏笔引用时仍拒绝同幕重名章", () => {
+    for (const name of ["第一章·雨夜", " 第一章·雨夜"]) {
+      expect(() => saveChaptersInputSchema.parse(withLastChapter(name))).toThrow("同一幕内章名不得重复");
+    }
+  });
+
+  test("独立章名拒绝纯空白及首尾空白，保留内部空格", () => {
+    for (const name of ["  ", "　破晓", "破晓\n"]) {
+      expect(() => saveChaptersInputSchema.parse(withLastChapter(name))).toThrow("空白");
+    }
+    expect(saveChaptersInputSchema.parse(withLastChapter("第三章 破晓")).chapters[2]?.name).toBe("第三章 破晓");
+  });
+
   test("规划（含逐章登场清单）与各清单均合规时通过", () => {
     const parsed = saveChaptersInputSchema.parse({
       ...threeChapterPlan,

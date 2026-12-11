@@ -1,12 +1,12 @@
 # 幕名 / 章名唯一性硬校验（缺陷 3a）设计规格
 
-- 状态：待实施（2026-12-11 落盘，代码未实施）
+- 状态：已完成（2026-12-11）
 - 关联：`apps/agent/src/workflows/PROGRESS.md` 缺陷 3a；优化 3（稳定标识）；缺陷 3b / 3c（角色名，暂缓）
 - 实施计划：[2026-12-11-act-chapter-name-uniqueness.md](../plans/2026-12-11-act-chapter-name-uniqueness.md)
 
 ## 1. 背景与问题
 
-### 1.1 3a 的触发链路
+### 1.1 3a 的触发链路（修复前）
 
 大纲 Agent 的 `save_outline` 入参 schema（`saveOutlineInputSchemaFor`，`apps/agent/src/workflows/agents/outline-agent/index.ts:77-107`）校验部 / 幕数量、三组清单的内部去重与伏笔引用的幕顺序，但**不校验幕名唯一**。幕名全书唯一只靠 system prompt（同文件 26 行）。`actOrderIndex`（70-74 行）只有在伏笔引用了某个幕名时才要求该名字恰好匹配一处；没有被伏笔引用的重名幕可以通过校验并进入确认门。
 
@@ -48,7 +48,7 @@
 - 不自动迁移存量重名章。
 - 不改客户端界面。
 
-## 3. 现状与根因
+## 3. 修复前的行为与根因
 
 ### 3.1 大纲入参
 
@@ -94,6 +94,8 @@ const hasChapters = outlineStore
 本次只修「新提交不再产生重名」与「存量重名在入口给可读错误」，不改这些下游的名称匹配逻辑；系统性替代见优化 3。
 
 ## 4. 设计
+
+两类工具都先检查节点名称。空字符串由基础 schema 拒绝，纯空白和首尾带空白的名称由工具拒绝，保留名称内部的空格。只在去重时调用 `trim()` 仍会让带空格的原名进入数据库，导致伏笔入库时按去掉空白的引用找不到节点。模型应改正名称并同步更新引用后再提交。
 
 ### 4.1 大纲入参 schema：幕名全书唯一
 
@@ -146,7 +148,7 @@ const hasChapters = outlineStore
 
 文件：`apps/agent/src/workflows/plan-act-chapters.ts`
 
-在 context 阶段把现有的 `listOutlineNodes(novelId, { currentOnly: true })` 提取为 `currentNodes`，在「本幕已有章节」检查之前调用一个纯函数（暂定 `duplicateOutlineNames`）：
+在 context 阶段把现有的 `listOutlineNodes(novelId, { currentOnly: true })` 提取为 `currentNodes`，在「本幕已有章节」检查之前调用一个纯函数（`duplicateOutlineNames`）：
 
 ```ts
 const currentNodes = outlineStore.listOutlineNodes(novelId, { currentOnly: true });
@@ -164,8 +166,8 @@ if (duplicates.acts.length > 0 || duplicates.chapters.length > 0) {
 
 错误消息示例：
 
-- 只有重名幕：`全书大纲中存在重名幕：「第一幕」（2 处）。章节规划无法确定目标幕，请先修正幕名或重新生成大纲。`
-- 只有重名章：`幕「第二幕」中存在重名章：「雨夜」（2 处）。章节规划无法安全引用，请先修正章名或重新生成大纲。`
+- 只有重名幕时提示 `全书大纲中存在重名幕「第一幕」。章节规划无法确定引用位置，请先修正名称或重新生成大纲。`
+- 只有重名章时提示 `幕「第二幕」中存在重名章「雨夜」。章节规划无法确定引用位置，请先修正名称或重新生成大纲。`
 - 两者都有：用「；」连接两段。
 
 要点：
@@ -195,7 +197,7 @@ if (duplicates.acts.length > 0 || duplicates.chapters.length > 0) {
 - shared `outlineSchema` 不改；唯一性只加在 agent 入参 schema。
 - `regen-outline` 复用 `saveOutlineInputSchemaFor`，无需单独迁移。
 - 不新增数据库约束，不做数据迁移；存量重名数据由入口预检兜住。
-- 旧 checkpoint 中的大纲 / 章节规划不受影响：入参 schema 只在新提交时生效，已确认的产物按原样恢复。
+- 只保障新流程。已提交的 context 仍按缓存恢复，预检只在执行 context 时生效。旧版本已失败的运行不补检，已确认方案不重新提问。后续增加改名入口时需复用名称规则并评估运行缓存。
 - `outlineSchemaFor` 是仅测试使用的计数辅助，保持不变。
 
 ## 5. 边界与错误处理
@@ -204,7 +206,7 @@ if (duplicates.acts.length > 0 || duplicates.chapters.length > 0) {
 | --- | --- |
 | 幕名仅空白差异（`第一幕` / `第一幕 `） | 视为重名，schema 拒绝 / 预检报错 |
 | 章名仅空白差异 | 视为重名（同一幕内） |
-| 空名字 | 由基础 schema 的 `min(1)` 拒绝，不进入唯一性判断 |
+| 空字符串、纯空白、首尾空白 | 新提交拒绝，包括没有重名、没有伏笔的情况 |
 | 重名幕在旧版本、已归档 | `currentOnly: true` 只看当前版本，不报 |
 | 不同幕之间的同名章 | 允许；预检按幕分组，不报 |
 | 目标幕已有重名章 | 预检先报「重名章」；若章名唯一，仍走现有「已有章节规划」拒绝 |
@@ -217,7 +219,7 @@ if (duplicates.acts.length > 0 || duplicates.chapters.length > 0) {
 
 1. `saveOutlineInputSchemaFor(4, 2).safeParse(...)` 对含重名幕（即使没有伏笔引用）的大纲失败，错误含「幕名必须全书唯一」；幕名唯一的大纲通过。
 2. `saveChaptersInputSchema.safeParse(...)` 对同一幕内重名章失败，错误含「同一幕内章名不得重复」；章名唯一的规划通过。
-3. 库内存在重名幕 / 同幕重名章时，`planActChapters` 在 context 阶段抛可读错误，`channel.notifies` 为 0，且没有模型调用。
+3. 库内存在重名幕 / 同幕重名章时，`planActChapters` 在 context 阶段抛可读错误，`channel.notifies` 和 `channel.calls` 为空。清空后检查 `agentPrompts` 长度为 0，直接验证没有模型调用。
 4. 现有 `outline-agent/index.test.ts:143-155` 的「未被伏笔引用的重名幕仍通过」断言改为「被拒绝」；其余现有测试不回归。
 5. `bun run typecheck`、`bun run lint`、`bun run test` 全绿。
 6. `apps/agent/src/workflows/PROGRESS.md`、`apps/agent/src/workflows/ARCHITECTURE.md`、`DECISIONS.md`、根 `PROGRESS.md` 与代码同步。
@@ -225,7 +227,7 @@ if (duplicates.acts.length > 0 || duplicates.chapters.length > 0) {
 ## 7. 验证方式
 
 - **单元 / 集成测试**：
-  - `outline-agent/index.test.ts`：bare duplicate act names rejected；foreshadow-referenced duplicate still rejected；whitespace variant optional.
+  - `outline-agent/index.test.ts`：bare duplicate act names rejected；foreshadow-referenced duplicate still rejected；blank and padded names rejected.
   - `chapter-agent/index.test.ts`：duplicate chapter names rejected。
   - `plan-act-chapters.test.ts`：duplicate act / duplicate chapter pre-check rejects with readable message, no notify, no model call.
 - **命令**：
@@ -258,7 +260,7 @@ if (duplicates.acts.length > 0 || duplicates.chapters.length > 0) {
 
 ## 10. 后续
 
-1. 实施本规格，关闭 3a。
+1. 后续增加改名操作时，同步检查名称唯一性、伏笔引用和进行中的规划。
 2. 单独评估优化 3：生成阶段由模型给幕 / 章分配短键，清单与绑定指令引用短键，入库时由代码解析为 ID；从根本上消除名称作关联键。
 3. 角色名问题（3b / 3c）按当前讨论暂缓，后续用「已有角色 ID 引用 + 新角色显式声明 + 近似名硬拒绝」的方案单独处理。
 4. 部名 / 文件路径冲突、数据库唯一约束按需另行评估。

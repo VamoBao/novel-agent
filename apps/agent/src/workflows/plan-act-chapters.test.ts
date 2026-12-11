@@ -408,6 +408,76 @@ describe("planActChapters（FakeChannel + mock LLM 集成）", () => {
     ).rejects.toThrow("旧数据");
   });
 
+  async function expectDuplicateRejection(world: Seeded, expected: RegExp) {
+    textScript = [];
+    agentPrompts = [];
+    const channel = new FakeChannel([]);
+    await expect(planActChapters({
+      ...world, novelId: NOVEL_ID, actNodeId: world.actNodes[0]!.id, channel,
+    })).rejects.toThrow(expected);
+    expect(agentPrompts).toHaveLength(0);
+    expect(channel.notifies).toHaveLength(0);
+    expect(channel.calls).toHaveLength(0);
+  }
+
+  test("当前大纲有重名幕，指出幕名且不启动 Agent", async () => {
+    const world = await seed();
+    world.outlineStore.addOutlineNode(NOVEL_ID, {
+      type: "act", parentId: world.partNodeId, name: "第1幕", sort: 99,
+    });
+    await expectDuplicateRejection(world, /重名幕.*「第1幕」.*重新生成大纲/);
+  });
+
+  test("其他幕内有重名章，按幕列出全部重名项且不启动 Agent", async () => {
+    const world = await seed();
+    world.outlineStore.saveChapters(NOVEL_ID, world.actNodes[1]!.id,
+      ["雨夜", "雨夜 ", "破晓", "破晓"].map(name => ({ name, summary: "剧情" })));
+    await expectDuplicateRejection(world, /第2幕.*重名章.*「雨夜」.*「破晓」/);
+  });
+
+  test("目标幕已有章节时优先报告重名，幕与章的冲突一起列出", async () => {
+    const world = await seed();
+    world.outlineStore.addOutlineNode(NOVEL_ID, {
+      type: "act", parentId: world.partNodeId, name: " 第2幕", sort: 99,
+    });
+    world.outlineStore.saveChapters(NOVEL_ID, world.actNodes[0]!.id,
+      ["雨夜", "雨夜"].map(name => ({ name, summary: "剧情" })));
+    await expectDuplicateRejection(world, /重名幕.*「第2幕」.*第1幕.*重名章.*「雨夜」/);
+  });
+
+  test("已归档的重名幕与当前不同幕间的同名章不影响新规划", async () => {
+    const world = await seed();
+    world.outlineStore.addOutlineNode(NOVEL_ID, {
+      type: "act", parentId: world.partNodeId, name: "第1幕", sort: 99,
+    });
+    const tree = world.outlineStore.saveOutlineTreeNewVersion(NOVEL_ID, [{
+      ...partsFixture[0]!, acts: [...partsFixture[0]!.acts, { ...partsFixture[0]!.acts[0]!, name: "第3幕" }],
+    }]);
+    const acts = tree.filter(n => n.node.type === "act");
+    for (const act of acts.slice(1)) {
+      world.outlineStore.saveChapters(NOVEL_ID, act.id, [{ name: "雨夜", summary: "剧情" }]);
+    }
+    textScript = [[[{ tool: "save_chapters", args: noNewCastFixture }]]];
+    const result = await planActChapters({
+      ...world, novelId: NOVEL_ID, actNodeId: acts[0]!.id, channel: new FakeChannel([true]),
+    });
+    expect(result.chapterCount).toBe(3);
+  });
+
+  test("章名重复或含首尾空白时不请求确认，改名后只确认并保存合法方案", async () => {
+    const world = await seed();
+    const actNodeId = world.actNodes[0]!.id;
+    const first = noNewCastFixture.chapters[0]!;
+    const channel = new FakeChannel([true]);
+    textScript = [["第一章·雨夜", " 来客", "来客"].map(name => [{
+      tool: "save_chapters", args: { ...noNewCastFixture, chapters: [first, { ...first, name }] },
+    }])];
+    await planActChapters({ ...world, novelId: NOVEL_ID, actNodeId, channel });
+    expect(channel.calls.map(call => call.method)).toEqual(["askConfirm"]);
+    expect(world.outlineStore.listOutlineNodes(NOVEL_ID).filter(n => n.node.parentId === actNodeId)
+      .map(n => n.node.name)).toEqual(["第一章·雨夜", "来客"]);
+  });
+
   test("幕已有章节规划：前置拒绝（修订流为后续需求），不再进入 Agent", async () => {
     const world = await seed();
     const target = world.actNodes[0]!;

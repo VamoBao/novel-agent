@@ -140,10 +140,30 @@ describe("saveOutlineInputSchemaFor", () => {
     })).toThrow();
   });
 
-  test("回收计划引用的埋设幕或回收幕重名时拒绝歧义", () => {
-    const duplicate = { ...fourActTwoPartOutline, parts: fourActTwoPartOutline.parts.map((part) => ({
-      ...part, acts: part.acts.map((item) => item.name === "第四幕" ? { ...item, name: "第二幕" } : item),
-    })), newCharacters: [], newLocations: [] };
+  const withLastAct = (name: string) => ({
+    ...submission,
+    parts: submission.parts.map((part) => ({
+      ...part, acts: part.acts.map((item) => item.name === "第四幕" ? { ...item, name } : item),
+    })),
+    newLocations: [], newForeshadows: [],
+  });
+
+  test("没有伏笔时，同部与跨部重名幕都被拒绝", () => {
+    for (const name of ["第三幕", "第二幕", "第二幕 "]) {
+      expect(() => saveOutlineInputSchemaFor(4, 2).parse(withLastAct(name))).toThrow("幕名必须全书唯一");
+    }
+  });
+
+  test("独立幕名拒绝纯空白及首尾空白，保留内部空格", () => {
+    const schema = saveOutlineInputSchemaFor(4, 2);
+    for (const name of ["　", " 第四幕", "第四幕\t"]) {
+      expect(() => schema.parse(withLastAct(name))).toThrow("空白");
+    }
+    expect(schema.parse(withLastAct("第四幕 终局")).parts[1]?.acts[1]?.name).toBe("第四幕 终局");
+  });
+
+  test("无论伏笔是否引用重名幕，均在确认前拒绝", () => {
+    const duplicate = withLastAct("第二幕");
     for (const foreshadow of [
       { ...outlineFs, recoverActNames: ["第二幕"] },
       { ...outlineFs, actName: "第二幕", recoverActNames: ["第三幕"] },
@@ -152,7 +172,7 @@ describe("saveOutlineInputSchemaFor", () => {
     }
     expect(() => saveOutlineInputSchemaFor(4, 2).parse({ ...duplicate,
       newForeshadows: [{ ...outlineFs, recoverActNames: ["第三幕"] }],
-    })).not.toThrow();
+    })).toThrow("幕名必须全书唯一");
   });
 
   test("伏笔清单内表面行为重复被拒绝", () => {

@@ -26,7 +26,7 @@ const SYSTEM_PROMPT = `你是一名资深小说编辑。你的任务：把给定
 2. 每章有章名与本章剧情概述（两三句话讲清本章发生的事件、出场角色与本章在幕中的作用）；
 3. 章节按时间与因果关系顺序推进，本幕的关键情节点必须全部覆盖、合理分配到具体章节，不留遗漏；
 4. 章章有推进：每章至少推进一个情节点或完成一次人物状态变化，不写原地踏步的章节；
-5. 章名贴合小说调性，概括本章核心事件或意象；本次规划的同一幕内章名不得重复，不能仅靠排序号区分同名章。提交前检查并改写重复的章名，newForeshadows / foreshadowBindings / foreshadowRecoverBindings 中的 chapterName 必须与最终章名完全一致；不同幕之间可以重名。
+5. 章名贴合小说调性，概括本章核心事件或意象；本次规划的同一幕内章名不得重复，章名不得含首尾空白，不能仅靠排序号区分同名章。提交前检查并改写重复的章名，newForeshadows / foreshadowBindings / foreshadowRecoverBindings 中的 chapterName 必须与最终章名完全一致；不同幕之间可以重名。
 
 角色梳理要求：
 1. 每章在 characters 中列出本章全部登场角色——角色库已有角色与新角色都要列：确认后各章登场角色的 ID 会绑定到章节点，正文生成时按绑定注入角色资料，遗漏即该角色资料缺席本章写作；
@@ -105,7 +105,15 @@ export const saveChaptersInputSchema = chapterPlanSchema.extend({
   newLocations: z
     .array(newLocationSchema)
     .refine((list) => new Set(list.map((l) => l.name)).size === list.length, "新增地点清单内名字不得重复"),
-});
+})
+  .refine(
+    (plan) => plan.chapters.every(chapter => chapter.name === chapter.name.trim()),
+    { path: ["chapters"], message: "章名不得为纯空白或含首尾空白" },
+  )
+  .refine(
+    (plan) => new Set(plan.chapters.map(chapter => chapter.name.trim())).size === plan.chapters.length,
+    { path: ["chapters"], message: "同一幕内章名不得重复" },
+  );
 
 /** 确认前的上下文校验：真实引用、既有任务覆盖以及伏笔登场/回收顺序。 */
 export function validateChapterForeshadowPlan(
@@ -266,7 +274,7 @@ export async function planChapters(
     inputSchema: saveChaptersInputSchema,
     execute: async (inputPlan) => {
       const parsed = saveChaptersInputSchema.safeParse(inputPlan);
-      if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请修订伏笔回收计划后重新提交" };
+      if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请按错误提示修订章节规划和相关引用后重新提交" };
       const errors = validateChapterForeshadowPlan(parsed.data, input, options);
       if (errors.length > 0) return { ok: false as const, error: errors.join("；"), note: "请补齐既有伏笔任务并修订非法引用后重新提交，不要请求用户确认无效方案" };
       const { newForeshadows, foreshadowBindings, foreshadowRecoverBindings, newLocations, ...plan } = parsed.data;

@@ -23,7 +23,7 @@ const SYSTEM_PROMPT = `你是一名资深小说编辑与故事结构师。你的
 - 全书分为若干部（part），每部是故事的一个宏观段落：有部名与本部梗概（概括该部在整体故事中的位置与作用）；
 - 每部包含若干幕（act），每幕有幕名、梗概与关键情节点；
 - 部数与总幕数必须与结构要求完全一致，每部至少 1 幕；各部包含几幕由你按剧情节奏与冲突推进决定。
-- 本次大纲的所有幕名必须全书唯一，跨部也不得重名；伏笔按幕名绑定，不能仅靠部名或排序号区分同名幕。提交前检查并改写重复的幕名，伏笔 actName / recoverActNames 必须与最终幕名完全一致。
+- 本次大纲的所有幕名必须全书唯一，跨部也不得重名，幕名不得含首尾空白；伏笔按幕名绑定，不能仅靠部名或排序号区分同名幕。提交前检查并改写重复的幕名，伏笔 actName / recoverActNames 必须与最终幕名完全一致。
 
 要求：
 1. 大纲必须围绕核心冲突组织（若已提供）：冲突的「由来」对应开端与铺垫，「对角色的影响」推动中段发展，「理想的解决结果」指向结局；
@@ -87,6 +87,17 @@ export function saveOutlineInputSchemaFor(actCount: number, partCount: number) {
         .array(newLocationSchema)
         .refine((list) => new Set(list.map((l) => l.name)).size === list.length, "新增地点清单内名字不得重复"),
     })
+    .refine(
+      (o) => o.parts.every(part => part.acts.every(act => act.name === act.name.trim())),
+      { path: ["parts"], message: "幕名不得为纯空白或含首尾空白" },
+    )
+    .refine(
+      (o) => {
+        const names = o.parts.flatMap(part => part.acts.map(act => act.name.trim()));
+        return new Set(names).size === names.length;
+      },
+      { path: ["parts"], message: "大纲中的幕名必须全书唯一（跨部也不得重名）" },
+    )
     .refine(
       (o) =>
         o.newForeshadows.every((f) => {
@@ -190,7 +201,7 @@ export async function createOutline(
     inputSchema: saveOutlineInputSchemaFor(actCount, partCount),
     execute: async (input) => {
       const parsed = saveOutlineInputSchemaFor(actCount, partCount).safeParse(input);
-      if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请修订大纲及伏笔回收幕计划后重新提交" };
+      if (!parsed.success) return { ok: false as const, error: parsed.error.message, note: "请按错误提示修订大纲和相关引用后重新提交" };
       const { newCharacters, newForeshadows, newLocations, ...outline } = parsed.data;
       const confirmed = await channel.askConfirm("以上大纲是否确认？", {
         default: true,

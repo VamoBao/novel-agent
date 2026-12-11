@@ -53,6 +53,49 @@ export interface PlanActChaptersResult {
   chapterCount: number;
 }
 
+function repeatedNames(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const name of names) {
+    const key = name.trim();
+    if (seen.has(key)) repeated.add(key);
+    seen.add(key);
+  }
+  return [...repeated];
+}
+
+/** 当前大纲的幕名按全书检查，章名按所属幕 ID 分组。 */
+export function duplicateOutlineNames(nodes: readonly StoredOutlineNode[]) {
+  const acts = nodes.filter(({ node }) => node.type === "act");
+  const chaptersByAct = new Map<string, string[]>();
+  for (const { node } of nodes) {
+    if (node.type !== "chapter" || node.parentId === null) continue;
+    const names = chaptersByAct.get(node.parentId) ?? [];
+    names.push(node.name);
+    chaptersByAct.set(node.parentId, names);
+  }
+  return {
+    acts: repeatedNames(acts.map(({ node }) => node.name)),
+    chapters: acts.flatMap(({ id, node }) => {
+      const names = repeatedNames(chaptersByAct.get(id) ?? []);
+      return names.length ? [{ actName: node.name, names }] : [];
+    }),
+  };
+}
+
+function assertUniqueOutlineNames(nodes: readonly StoredOutlineNode[]): void {
+  const { acts, chapters } = duplicateOutlineNames(nodes);
+  const quote = (names: string[]) => names.map(name => `「${name}」`).join("、");
+  const errors: string[] = [];
+  if (acts.length) errors.push(`全书大纲中存在重名幕${quote(acts)}`);
+  for (const { actName, names } of chapters) {
+    errors.push(`幕「${actName}」中存在重名章${quote(names)}`);
+  }
+  if (errors.length) {
+    throw new Error(`${errors.join("；")}。章节规划无法确定引用位置，请先修正名称或重新生成大纲。`);
+  }
+}
+
 /** 全书当前树按部→幕→章展开，ID 仅供 Agent 校验跨幕绑定使用。 */
 function fullOutlineContext(nodes: readonly StoredOutlineNode[]): NonNullable<PlanChaptersInput["fullOutline"]> {
   const ordered = (items: StoredOutlineNode[]) => items.sort((a, b) => a.node.sort - b.node.sort || a.id.localeCompare(b.id));
@@ -160,9 +203,9 @@ async function runPlan(
     }
 
     // 同一幕重复规划会被唯一索引拒绝（重新规划/修订流为后续需求），前置给出可读错误
-    const hasChapters = outlineStore
-      .listOutlineNodes(novelId, { currentOnly: true })
-      .some((n) => n.node.parentId === act.id && n.node.type === "chapter");
+    const currentNodes = outlineStore.listOutlineNodes(novelId, { currentOnly: true });
+    assertUniqueOutlineNames(currentNodes);
+    const hasChapters = currentNodes.some((n) => n.node.parentId === act.id && n.node.type === "chapter");
     if (hasChapters) {
       throw new Error(`幕「${act.node.name}」已有章节规划，重新规划（修订流）为后续需求`);
     }

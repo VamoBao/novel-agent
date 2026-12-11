@@ -6,14 +6,11 @@
 
 ## 进行中
 
-- 2026-12-11 [fix] 缺陷 3a：幕名 / 章名唯一性硬校验 + 章节规划入口预检（[设计规格](../../../../docs/superpowers/specs/2026-12-11-act-chapter-name-uniqueness-design.md)、[实施计划](../../../../docs/superpowers/plans/2026-12-11-act-chapter-name-uniqueness.md)）：状态「待开工（文档已落盘，代码未实施）」。完成判断条件：重名幕 / 同幕重名章无法通过各自入参校验；存量重名数据在章节规划入口得到可读错误且不进入 Agent 循环；typecheck / lint / test 全绿；PROGRESS / ARCHITECTURE / DECISIONS 同步。
-  - [ ] 任务 1：大纲入参幕名唯一 refine + 测试
-  - [ ] 任务 2：章节入参同幕章名唯一 refine + 测试
-  - [ ] 任务 3：章节规划入口预检 + 测试
-  - [ ] 任务 4：文档同步
-  - [ ] 任务 5：全量验证 + 原子提交
+- （当前无进行中需求。）
 
 ## 已完成
+
+- 2026-12-11 [fix] 缺陷 3a 已解决。新建和重生成大纲要求幕名全书唯一，章节规划要求同幕章名唯一。两类名称拒绝纯空白及首尾空白。规划入口发现当前大纲有重名时列出冲突，不调用模型。定向 57 项、全量 1022 项通过，类型检查和 Lint 通过。 详见[设计规格](../../../../docs/superpowers/specs/2026-12-11-act-chapter-name-uniqueness-design.md)和[实施计划](../../../../docs/superpowers/plans/2026-12-11-act-chapter-name-uniqueness.md)。
 
 - 2026-12-10 [feat] 世界观确认门与按反馈修订。`submit_worldview` 携带视图请作者确认（首次带整稿、可选字段必须显式给出，确认前 `worldviews` 零写入）；拒绝后返回按标点切分的反馈短句与草稿快照，模型经 `revise_worldview` 按字段批量修订（短句序号核对、禁忌序号加原文校验、整批成功或整批拒绝），再确认后由 `persist` 与阶段推进同事务入库。草稿由工具结果携带的快照重建（取版本号最大者），接纳凭据带格式标记，确认进行中的并行修改被拒，步数用尽时由代码兜底出确认卡。新增 `worldview-agent/revision.ts` 纯函数与三层用例（revision 24 项、create-novel 确认门 11 项含断点 A 与全链路 B、react-loop 断点 B~F、真实 SDK 并行守卫探针、客户端交互测试）；全量 1013 项、四工程 typecheck、lint 通过，Electron 目视与真实模型人工验收待补。设计规格与实现计划见 Git 历史。
 
@@ -23,12 +20,9 @@
 
 - 2026-12-01 [fix] 缺陷 5「润色复用旧根」修复（问题与方案见「流程审核登记」同名条目）：`runWorkflow` 新增 `reusePending`（默认 `true`），角色润色传 `false`——未传 `resumeRunId` 时不再接续「同 kind + 小说 + 目标」的未完成根，每次点击都是新根，只有显式恢复才复用既有根（`agents/workflow-runner.ts`、`workflows/agents/character-polish-agent/index.ts`）。schema 升 28：`idx_workflow_instances_root_target` 谓词加 `AND kind != 'polish-character'`，允许同小说并存多个未完成润色根；27→28 迁移段 DROP 后按基线 DDL 重建，语义只放宽不收紧（`state/db.ts`）。回归用例四处：中断后以新表单再点润色得到新 runId 且旧根 seedForm 不变、`reusePending: false` 不接续 / 缺省仍接续、v27 升 28 后润色根可并存而 create 仍唯一。AC：typecheck 4 工程 / lint / 全量 818 项（79 文件）通过；移除 `reusePending: false` 后新用例即失败，确认可复现缺陷。
 
-- 2026-11-30 [feat] 新建小说连续采集类型、视角和受众并进行一次汇总确认。修改类型时刷新候选，修改其余项保留同组草稿的其他字段。新确认和三项写入同事务，旧版运行可继续恢复。核心冲突支持重填确认。集成测试覆盖确认前后中止、关闭连接后恢复草稿、提交故障回滚和修改后入库。
-
-- 2026-11-27 [fix] 分层恢复审核修复（14 项，问题与修法见 Git 历史）：对 2026-11-26 分层恢复实现逐文件审核后逐项修复，每项独立提交并带回归用例（`5beb448`…）。要点——**F3** 建树/建章/地点/绑定/伏笔改 `runStageTx`，业务写与阶段推进同事务（此前中断后续恢复永久失败）；**F1** 伏笔细化循环整体作为一个阶段，`restart` 重进 + 每轮必须收敛（此前会死循环、饿死事件循环）；**F4** 角色入库进 `character.persist` 阶段（此前入库失败后已确认角色永久丢失）；**F7** 每次 ReAct 调用一个 `react-loop` 子实例、提示词未变才续跑（此前消息从不被读取）；**F5/F6/F8** 快照写失败与工具内用户中止都立即打断请求、CLI 的 EOF 接统一取消、SIGTERM 不再同步退出（此前 EOF 后模型空转到步数上限、根锁不释放）；复审追修 `be35135`——CLI 的 SIGINT 结束挂起的读行、工具中止保留上一完整轮次并在恢复时裁掉旧断点里的取消轮次、Electron 主动关闭 stdin 释放根锁、世界观只在 ReAct 调用成功后接纳，正文初稿 / 联合审校 / 修订传递同一取消信号并在保存前检查取消（中断的重生成保留旧正文）；**F2** 润色每次点击新请求 + 种子表单持久化 + `polish-result` 带 `runId` 且协议升 v5（此前同小说第二次润色返回旧结果、重试入口必报错）；**F9/F10/F11/F12** 根阶段指针、续跑消息回归、失败摘要与 `llm error` 归类、世界观描述持久化；**E1/C1** 内存库路径与死代码清理。AC：typecheck / lint 通过；全量真实失败集相对修复前无新增（环境类失败从 163 降至 114，另有 61 项因 E1 转绿）；新增/改动的测试文件在本机全绿。审核期间发现的已知限制见「已知 Bug」。
-
-
 ## 历史归档
+
+- 2026-11-27～2026-11-30 [归档摘要] 完成分层恢复审核的 14 项修复，新建小说改为连续收集创作条件后统一确认。详见 Git 历史。
 
 - 2026-12-09 [归档] 原「已知 Bug · 恢复边界」中「正文生成的审校/补丁/落盘恢复仍在待办」的判断：校审队列、补丁、落盘与最终稿已持久化并支持中断恢复，该判断已失效并从恢复边界移除；仅模型生成与 workflow 运行树接入仍待办（见 chapter-writing-agent 待办）。
 
@@ -147,15 +141,11 @@
   - 现状：`size` 阶段在生成前提问并缓存（`workflows/create-novel.ts:420-429`、`workflows/regen-outline.ts:131-140`），`saveOutlineInputSchemaFor` 强校验恰好 N 部 M 幕（`workflows/agents/outline-agent/index.ts:101-106`）。用户看过初稿后说「太多了，压成 3 幕」，模型受 schema 约束无法执行；阶段结果已缓存，恢复也不会重问。
   - 建议方向：确认门的反馈阶段允许改变结构（识别到数量变化意图时以 `restart` 重入 `size` 阶段），或提供「换幕数 / 部数重新生成」入口。
   - 完成判断条件：在大纲确认循环内可以改变幕数 / 部数并重新生成；重入 `size` 阶段后旧提案作废，恢复不产生重复建树。
-- [ ] 缺陷 3a：幕名 / 章名唯一性改为 schema 硬校验，数据类校验失败直接告知用户【已复现】｜状态：待开工（spec/实施计划已落盘 2026-12-11，代码未实施）｜业务目的：一份能通过确认门的大纲不应让后续章节规划无解｜涉及模块：`workflows/agents/outline-agent`、`workflows/agents/chapter-agent`、shared `outline.ts` / `chapter.ts`
-  - 规划文档（2026-12-11）：[设计规格](../../../../docs/superpowers/specs/2026-12-11-act-chapter-name-uniqueness-design.md)、[实施计划](../../../../docs/superpowers/plans/2026-12-11-act-chapter-name-uniqueness.md)；代码未实施。
-  - 现状：`saveOutlineInputSchemaFor`（`workflows/agents/outline-agent/index.ts:77-107`）校验部 / 幕数量、三组清单的内部去重与伏笔引用的幕顺序，但不校验幕名唯一；幕名全书唯一只靠 system prompt（同文件 26 行）。伏笔引用了重名幕时 `actOrderIndex`（70-74 行）返回 undefined 才会被拒绝，没有被伏笔引用的重名幕可以通过。
-  - 复现结果：两部各含「第一幕 / 第二幕」的大纲（2 部 4 幕、无伏笔）通过 `save_outline` 入参校验；入库后对「第一幕」「第二幕」任一幕做章节规划，`validateChapterForeshadowPlan` 在入口处即返回「全书大纲中的目标幕必须真实且名字唯一，无法验证歧义引用」（`workflows/agents/chapter-agent/index.ts:119-120`），与规划内容无关。只有一处重名时，未重名的幕不受影响。
-  - 后果：该错误经 `save_chapters` 的工具返回值交回模型（`workflows/agents/chapter-agent/index.ts:270-271`），模型无法通过修改规划修复，重试到步数耗尽后以 `ReactTerminalError`「章节 Agent 未能在 N 步内完成规划」失败。用户看到的错误与真实原因无关，重试必然再失败，唯一出路是整本重新生成大纲。多部大纲时这种命名并不违反 schema，是否常见取决于模型——未用真实模型验证。
-  - 同类隐患：同一幕内章名唯一同样只靠 prompt（`workflows/agents/chapter-agent/index.ts:29`），`chapterPlanSchema` 与 `saveChaptersInputSchema` 都不校验；章名是伏笔登场 / 回收绑定与正文文件路径的匹配键，重名章未被伏笔引用时可以入库。
-  - 建议方向：两个入参 schema 各增加名称唯一 refine（硬拒绝，模型可自行改名重试）；`validateChapterForeshadowPlan` 中针对库内数据、模型无法修复的错误改为直接抛可读错误给用户。
-  - 完成判断条件：重名幕 / 重名章无法通过各自的入参校验；存量含重名幕的库在章节规划入口得到指向真实原因的可读错误，而不是模型步数耗尽。
-  - 复现步骤：临时环境直接调用 `saveOutlineInputSchemaFor(4, 2).safeParse(outline)` 与 `validateChapterForeshadowPlan(plan, input, { unboundForeshadows: [], recoverableForeshadows: [] })`，`input.fullOutline` 按入库后的幕 ID 组装；不需要模型调用。审核时的脚本在仓库外 `/tmp/novel-agent-audit/verify-dup-acts.ts`（临时目录，可能已不存在）。
+- [x] 缺陷 3a 已解决（2026-12-11）。幕名全书唯一，章名同幕唯一，章节规划入口直接报告重名。
+  - 原因与复现　两部各有同名幕且无伏笔时，原大纲工具允许确认。规划目标幕时按名匹配多处，模型无权修改已有幕名，最终耗尽步数。同幕重名章在没有引用时也能入库。
+  - 现状（修复）　`saveOutlineInputSchemaFor` 和 `saveChaptersInputSchema` 独立校验名称唯一性，拒绝纯空白和首尾空白。首次执行 `context` 时检查当前版本全部幕及同幕章节，汇总冲突并在启动通知前中止。
+  - 验证　定向 57 项通过，覆盖跨部重名、无伏笔、空白名称、改名后确认、不同幕同名章、归档版本和预检零调用。全量 1022 项通过，类型检查和 Lint 通过。
+  - 遗留　仅保障新流程，不补检旧缓存。名称仍作绑定键，数据库无名称唯一约束，稳定标识见优化 3。未调用真实模型测量重试成功率。
 - [ ] 缺陷 3b：登场名单的名字匹配增加近似确认，避免错字自动建出重复角色｜状态：未开始｜业务目的：已有角色名字写错一个字不应产生一张新的永久角色卡｜涉及模块：`workflows/agents/chapter-agent`、`workflows/agents/auto-character-agent`、`workflows/plan-act-chapters.ts`、客户端 `ViewCard`
   - 现状：章节规划的「本次规划新增角色」由逐章登场名单对角色库做 trim 全等 diff 派生（`workflows/agents/chapter-agent/index.ts:274-277` → `filterNewCharacters`），确认后经 `autoCreateCharacters` 入库（`workflows/plan-act-chapters.ts:257-295`）。已有角色的名字写错即被当作新角色：模型据一句 role 补齐整卡，入库后成为不可改、不可删的基准（见缺陷 1c）。
   - 后果：用户只能在确认视图的「本次规划新增角色」里靠肉眼发现错字，拒绝一次即整份规划重新生成。
