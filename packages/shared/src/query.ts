@@ -10,6 +10,7 @@ import { outlineNodeTypeSchema } from "./outline-node";
 import { styleReferenceSchema } from "./style-reference";
 import { worldviewSchema } from "./worldview";
 import { novelCreationParamsSchema } from "./novel";
+import { plotDirectionSchema } from "./plot-direction";
 import { workflowInstanceSummarySchema } from "./workflow-instance";
 import {
   chapterLengthBoundSchema,
@@ -139,6 +140,10 @@ export const novelDetailSchema = z.object({
     ...novelWritingPrefsFields,
   }),
   worldview: worldviewSchema.nullable().describe("世界观，未确认为 null"),
+  plotDirection: plotDirectionSchema
+    .nullable()
+    .default(null)
+    .describe("剧情走向正式记录（只读）；历史未采集或未提交草稿为 null（结构树不显示该节点）"),
   characters: z.array(characterEntrySchema).describe("全部角色（按入库顺序）"),
   migrations: z
     .array(characterMigrationEntrySchema)

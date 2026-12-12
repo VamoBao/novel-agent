@@ -10,6 +10,7 @@ import {
 } from "./foreshadow";
 import { newCharacterSchema, outlineSchema } from "./outline";
 import { newLocationSchema } from "./location";
+import { plotDirectionSchema } from "./plot-direction";
 import { worldviewSchema } from "./worldview";
 
 /**
@@ -105,6 +106,12 @@ export const conflictViewSchema = z.object({
   conflict: coreConflictSchema,
 });
 
+/** 剧情走向确认提交后的只读成果（创建流程展示一次；结构树独立节点另有展示） */
+export const plotDirectionViewSchema = z.object({
+  kind: z.literal("plot-direction"),
+  direction: plotDirectionSchema,
+});
+
 export const novelBasicsViewSchema = z.object({
   kind: z.literal("novel-basics"),
   genre: z.string().min(1),
@@ -120,6 +127,7 @@ export const viewSchema = z.discriminatedUnion("kind", [
   worldviewViewSchema,
   chapterPlanViewSchema,
   conflictViewSchema,
+  plotDirectionViewSchema,
   novelBasicsViewSchema,
 ]);
 
@@ -132,4 +140,5 @@ export type WorldviewIgnoredFeedback = z.infer<typeof worldviewIgnoredFeedbackSc
 export type WorldviewUnaddressedFeedback = z.infer<typeof worldviewUnaddressedFeedbackSchema>;
 export type ChapterPlanView = z.infer<typeof chapterPlanViewSchema>;
 export type ConflictView = z.infer<typeof conflictViewSchema>;
+export type PlotDirectionView = z.infer<typeof plotDirectionViewSchema>;
 export type View = z.infer<typeof viewSchema>;

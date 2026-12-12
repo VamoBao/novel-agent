@@ -1,9 +1,19 @@
-import { clientMessageSchema, type Activity, type AgentMessage, type Ask, type Stage, type View } from "@novel/shared";
+import {
+  clientMessageSchema,
+  plotDirectionAnswerSchema,
+  type Activity,
+  type AgentMessage,
+  type Ask,
+  type PlotDirectionAnswer,
+  type PlotDirectionAsk,
+  type Stage,
+  type View,
+} from "@novel/shared";
 import { currentActivityId } from "./activity-scope";
 import { UserAbortedError } from "./aborted";
 import type { UiChannel } from "./channel";
 
-type PendingKind = "line" | "text" | "select" | "multi" | "confirm" | "int";
+type PendingKind = "line" | "text" | "select" | "multi" | "confirm" | "int" | "plot-direction";
 
 interface PendingEntry {
   kind: PendingKind;
@@ -166,6 +176,19 @@ export class ProtocolChannel implements UiChannel {
         typeof answer === "number" && Number.isInteger(answer) && answer >= opts.min && answer <= opts.max
           ? answer
           : undefined,
+    );
+  }
+
+  async askPlotDirection(ask: PlotDirectionAsk): Promise<PlotDirectionAnswer> {
+    return this.request(
+      "plot-direction",
+      () => ask,
+      (answer) => {
+        const parsed = plotDirectionAnswerSchema.safeParse(answer);
+        // 动作必须在本次请求允许范围内；不在范围内（过期或伪造）按无效应答重问
+        if (!parsed.success || !ask.actions.includes(parsed.data.action)) return undefined;
+        return parsed.data;
+      },
     );
   }
 

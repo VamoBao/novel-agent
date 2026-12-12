@@ -112,6 +112,7 @@ function makeDetail(
       chapterLengthMax: null,
     },
     worldview: null,
+    plotDirection: null,
     characters: [makeCharacter("c-1", "林恒"), makeCharacter("c-2", "萧无咎")],
     migrations: [],
     migrationVersions: [],

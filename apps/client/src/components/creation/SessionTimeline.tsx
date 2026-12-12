@@ -1,14 +1,40 @@
 import { BookOpen, Check, CircleAlert, MessageSquare, Sparkles, UserRound } from "lucide-react";
+import { PLOT_DIRECTION_MODE_LABELS, type PlotDirectionAnswer } from "@novel/shared";
 import type { SessionAnswer, SessionRequest, TimelineEntry } from "../../hooks/session-timeline";
 import { QuestionCard } from "../QuestionCard";
 import { ViewCard } from "../ViewCard";
 import { ActivityCard } from "./ActivityCard";
 import { CREATION_STEPS, creationNotice, creationStep, questionTitle } from "./creation-content";
 
+/** 剧情走向动作的只读摘要（历史回答卡与协议对象答案的可读呈现） */
+function describeAnswer(value: SessionAnswer): string | string[] {
+  if (typeof value === "object" && value !== null && !Array.isArray(value) && "action" in value) {
+    const answer = value as PlotDirectionAnswer;
+    switch (answer.action) {
+      case "saveDraft":
+        return `已暂存（关键帧 ${answer.form.keyFrames.length} 项）`;
+      case "switchMode":
+        return `切换方式：${PLOT_DIRECTION_MODE_LABELS[answer.mode]}`;
+      case "restore":
+        return "恢复润色前内容";
+      case "retry":
+        return "重试上次请求";
+      case "generate":
+        return `根据描述生成：${answer.description}`;
+      case "polish":
+        return `AI 润色（${answer.form.keyFrames.length} 个关键帧，${answer.form.constraints.length} 条约束）`;
+      case "submit":
+        return `已提交剧情走向（${answer.form.keyFrames.length} 个关键帧，${answer.form.constraints.length} 条约束）`;
+    }
+  }
+  if (typeof value === "boolean") return value ? "确认，继续下一步" : "我想调整一下";
+  if (value === "") return "暂时跳过";
+  if (typeof value === "number") return String(value);
+  return value;
+}
+
 function AnswerCard({ entry }: { entry: Extract<TimelineEntry, { kind: "request" }> }) {
-  const value = entry.answer;
-  const answer = typeof value === "boolean" ? value ? "确认，继续下一步" : "我想调整一下"
-    : value === "" ? "暂时跳过" : value;
+  const answer = describeAnswer(entry.answer ?? "");
   return <section className="creation-card answer-card" data-delivery={entry.deliveryError ? "failed" : "answered"}>
     <div className="creation-card-heading"><span className="creation-avatar user"><UserRound size={17} aria-hidden /></span>
       <span className="creation-card-label">你的回答</span><span className="creation-card-meta">{entry.deliveryError ? "发送失败" : "已提交"}</span></div>

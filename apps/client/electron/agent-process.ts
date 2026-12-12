@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { agentMessageSchema, PROTOCOL_VERSION, type AgentMessage, type AgentStartOptions } from "@novel/shared";
+import { agentMessageSchema, PROTOCOL_VERSION, type AgentMessage, type AgentStartOptions, type ClientAnswer } from "@novel/shared";
 import { terminateAgent } from "./terminate-agent";
 
 interface AgentProcessOptions {
@@ -107,7 +107,7 @@ export class AgentProcess {
     this.options.onMessage(message.data);
   }
 
-  respond(id: number, answer: string | string[] | boolean | number): void {
+  respond(id: number, answer: ClientAnswer): void {
     const stdin = this.child?.stdin;
     if (stdin?.writable) stdin.write(`${JSON.stringify({ type: "response", id, answer })}\n`);
   }

@@ -1,9 +1,10 @@
-import { characterLabel, characterUses } from "@novel/shared";
+import { characterLabel, characterUses, PLOT_DIRECTION_CONSTRAINT_KIND_LABELS } from "@novel/shared";
 import {
   BookOpen,
   ChevronRight,
   CircleCheck,
   ClipboardList,
+  Compass,
   FileText,
   Globe,
   Link,
@@ -109,6 +110,38 @@ export function ViewCard({ view }: { view: View }) {
             <dt>理想解决</dt>
             <dd>{view.conflict.idealResolution}</dd>
           </dl>
+        </section>
+      );
+    case "plot-direction":
+      return (
+        <section className="viewcard">
+          <h3>
+            <Compass className="ic" aria-hidden />
+            剧情走向（已确认，只读）
+          </h3>
+          <dl>
+            <dt>起始</dt>
+            <dd>{view.direction.opening}</dd>
+            <dt>整体走向</dt>
+            <dd>{view.direction.trajectory}</dd>
+            <dt>结局</dt>
+            <dd>{view.direction.ending}</dd>
+          </dl>
+          <p className="part-name">关键帧</p>
+          <ol className="worldview-taboos">
+            {view.direction.keyFrames.map((frame, index) => (
+              <li key={index}>
+                <span className="taboo-index" aria-hidden>{index + 1}</span>
+                <p>{frame}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="part-name">约束限制</p>
+          {view.direction.constraints.length > 0 ? view.direction.constraints.map((item, index) => (
+            <p key={index} className="plot">
+              [{PLOT_DIRECTION_CONSTRAINT_KIND_LABELS[item.kind]}] {item.text}
+            </p>
+          )) : <p className="dim">未设置约束</p>}
         </section>
       );
     case "outline":

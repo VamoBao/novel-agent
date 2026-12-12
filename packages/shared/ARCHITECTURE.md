@@ -16,7 +16,8 @@ packages/shared/src/     # @novel/shared：双端共享纯 zod 层——领域 s
                          #   侧与客户端设置页共用）/ worldview / character /
                          #   character-migration（迁移记录与入参/patch 契约 + 受控字段路径枚举 +
                          #   字段读写与值校验纯函数）/ location / foreshadow / style-reference /
-                         #   conflict / outline / chapter-plan / audience / outline-node）+
+                         #   conflict / plot-direction（剧情走向草稿与正式值、生成/润色结果、
+                         #   规范化与合并纯函数）/ outline / chapter-plan / audience / outline-node）+
                          #   outline-order（buildChapterOrder 全书章序纯函数，agent 迁移链校验与
                          #   客户端共用）+ 展示视图（views）+ stdio 协议消息（protocol）+
                          #   库查询结果契约（query），agent 与客户端共同引用，零运行时依赖
@@ -24,9 +25,9 @@ packages/shared/src/     # @novel/shared：双端共享纯 zod 层——领域 s
 
 ## 契约边界
 
-- **领域 schema**：`novel` / `worldview` / `character` / `character-migration` / `location` / `foreshadow` / `style-reference` / `conflict` / `outline` / `outline-node` / `chapter` / `chapter-plan` / `chapter-review` / `document` / `review` / `audience` / `workflow-instance` / `workflow-run` / `token-usage` / `activity`。agent 写入前按 schema 校验，客户端只读消费。
+- **领域 schema**：`novel` / `worldview` / `character` / `character-migration` / `location` / `foreshadow` / `style-reference` / `conflict` / `plot-direction`（剧情走向：草稿允许不完整，正式值 trim、关键帧有序、约束可空并拒绝同文正反要求；含生成与润色输出契约、按原序号合并纯函数）/ `outline` / `outline-node` / `chapter` / `chapter-plan` / `chapter-review` / `document` / `review` / `audience` / `workflow-instance` / `workflow-run` / `token-usage` / `activity`。agent 写入前按 schema 校验，客户端只读消费。
 - **纯函数**：`outline-order`（全书章序）、`writing-prefs`（两级偏好解析）、`model-provider`（provider 推断与默认地址）、`model-test`（连通性结果分类）、`character-migration`（字段路径与值校验）、`agent-bin`（spawn 命令解析）——两端复用同一实现，不复制规则。
-- **消息与视图**：`protocol`（stdio NDJSON 消息，当前 v8）、`views`（CLI / 协议展示视图；世界观确认视图带可选的本轮改动 `changes`、未采纳反馈 `ignored` 与兜底确认卡的仍未处理 `unaddressed`，用于「确认前展示、拒绝后按字段修订」的确认门）、`query`（库查询结果契约）。
+- **消息与视图**：`protocol`（stdio NDJSON 消息，当前 v9；`plot-direction` 阶段与表单应答为动作联合，基础四类应答保持原义）、`views`（CLI / 协议展示视图；世界观确认视图带可选的本轮改动 `changes`、未采纳反馈 `ignored` 与兜底确认卡的仍未处理 `unaddressed`，用于「确认前展示、拒绝后按字段修订」的确认门；剧情走向提交后另有只读成果视图）、`query`（库查询结果契约，小说详情顶层 `plotDirection` 缺省归一为 null）。
 - **依赖方向**：shared 不导入 `apps/*`；agent 与 client 经 `workspace:*` 引用。新增跨端字段先改 shared，再改两端消费方。
 - **兼容规则**：协议消息和查询结果只增不改语义；新增字段优先可选以兼容旧载荷；破坏性变更升 `PROTOCOL_VERSION`，并同步两端与测试。
 - **校验位置**：schema 是结构与边界的唯一来源，业务规则（如章节顺序、迁移链）留在 agent 编排或纯函数中，不写进展示层。

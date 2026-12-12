@@ -10,6 +10,7 @@ import type {
   CharacterEntry,
   CharacterMigrationEntry,
   CharacterMigrationPatch,
+  ClientAnswer,
   DocumentSaved,
   DocumentStatus,
   Foreshadow,
@@ -31,7 +32,7 @@ declare global {
     agent: {
       start: (options?: AgentStartOptions) => Promise<void>;
       stop: () => Promise<void>;
-      respond: (id: number, answer: string | string[] | boolean | number) => Promise<void>;
+      respond: (id: number, answer: ClientAnswer) => Promise<void>;
       onMessage: (callback: (message: AgentMessage) => void) => () => void;
       onExit: (callback: (code: number) => void) => () => void;
       listNovels: () => Promise<NovelListItem[]>;

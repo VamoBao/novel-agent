@@ -18,7 +18,7 @@ import { CharacterMigrationPanel } from "./CharacterMigrationPanel";
 import { ChapterRegenDialog } from "./ChapterRegenDialog";
 import { ForeshadowEditForm, recoveryLabel } from "./ForeshadowEditForm";
 import { StyleEditForm } from "./StyleEditForm";
-import { CharacterProfile, WorldviewProfile } from "./library/ReadOnlyProfiles";
+import { CharacterProfile, PlotDirectionProfile, WorldviewProfile } from "./library/ReadOnlyProfiles";
 import { NovelInfo } from "./library/NovelInfo";
 import { OutlineNodeCard } from "./OutlineNodeCard";
 import type { ChapterForeshadow } from "./OutlineNodeCard";
@@ -596,6 +596,12 @@ export function PreviewPane({
       </>
     ) : (
       <p className="pane-error">该节点内容未能加载（数据缺失）。</p>
+    );
+  } else if (selection.kind === "plot-direction") {
+    body = detail.plotDirection ? (
+      <PlotDirectionProfile direction={detail.plotDirection} />
+    ) : (
+      <p className="pane-error">剧情走向尚未确认（未提交草稿不会显示）。</p>
     );
   } else if (selection.kind === "character") {
     const entry = detail.characters.find((c) => c.id === selection.characterId);

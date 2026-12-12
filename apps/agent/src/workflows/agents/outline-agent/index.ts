@@ -150,7 +150,7 @@ export interface CreateOutlineOptions {
  * 缺失时 Agent 依据世界观、角色与书名自行把握。
  */
 export type OutlineContext = Pick<NovelParams, "worldview" | "characters"> &
-  Partial<Pick<NovelParams, "genre" | "narrativePov" | "audience" | "coreConflict">>;
+  Partial<Pick<NovelParams, "genre" | "narrativePov" | "audience" | "coreConflict" | "plotDirection">>;
 
 /** 确认视图格式化：已迁至 ui/cli-channel（renderView 的 outline/confirm 分支） */
 
@@ -228,13 +228,14 @@ export async function createOutline(
     },
   });
 
+  const { plotDirection, ...creationParams } = params;
   const result = await runLoop({
     activity: { channel, name: "大纲 Agent", input: `根据已确认的世界观、角色与创作条件生成 ${partCount} 部、${actCount} 幕大纲。` },
     system: SYSTEM_PROMPT,
     prompt: [
       identityPrompt,
       "本书角色目录：" + JSON.stringify(directory(characterStore, novelId)),
-      `创作参数如下（JSON）：\n${JSON.stringify(params, null, 2)}`,
+      `创作参数如下（JSON）：\n${JSON.stringify(creationParams, null, 2)}`,
       ...(params.genre != null &&
       params.narrativePov != null &&
       params.audience != null &&
@@ -243,6 +244,12 @@ export async function createOutline(
         : [
             "（注：类型/叙事视角/受众/核心冲突未提供，请基于世界观、角色与小说名自行把握调性与主线，不得虚构与世界观冲突的设定）",
           ]),
+      ...(plotDirection
+        ? [
+            `剧情走向（作者已确认，必须遵守）：\n${JSON.stringify(plotDirection, null, 2)}`,
+            "剧情走向要求：按「起始」开篇；主线服从「整体走向」；按顺序把「关键帧」落实到各幕（一个幕可以包含多个关键帧）；在「结局」指定的状态收尾。约束限制中「必须出现」的情节必须落实，「绝对不能出现」的情节不得安排。用户要求调整大纲时继续遵守这些条件；若发现某些条件无法兼容，应在提交确认前向作者说明。",
+          ]
+        : []),
       `大纲结构要求：恰好 ${partCount} 部、共 ${actCount} 幕（每部至少 1 幕），各部幕数按剧情节奏分配。`,
       ...(novelTitle
         ? [`小说已由用户命名为《${novelTitle}》，大纲的 title 字段必须使用该名称。`]

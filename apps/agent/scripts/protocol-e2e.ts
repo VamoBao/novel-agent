@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { Database } from "bun:sqlite";
-import { agentMessageSchema, type AgentMessage, type ClientMessage } from "@novel/shared";
+import { agentMessageSchema, type AgentMessage, type ClientAnswer, type ClientMessage } from "@novel/shared";
 
 /**
  * 协议端到端驱动器：spawn headless 入口，按规则自动应答全部提问，
@@ -66,7 +66,7 @@ function handleAgentMessage(message: AgentMessage): void {
     case "request": {
       stats.request += 1;
       const { id, ask } = message;
-      let answer: string | string[] | boolean | number;
+      let answer: ClientAnswer;
       switch (ask.type) {
         case "line":
         case "text":
@@ -83,6 +83,18 @@ function handleAgentMessage(message: AgentMessage): void {
           break;
         case "int":
           answer = ask.default;
+          break;
+        case "plot-direction":
+          answer = {
+            action: "submit",
+            form: {
+              opening: "停航通知贴出的早晨，女儿在旧船票上认出父亲的笔迹。",
+              trajectory: "她沿票根追查父亲最后一趟航程，从怀疑弃家出走到查明救人遇难。",
+              ending: "她接受父亲已死，接过船桨，送完最后一班客人。",
+              keyFrames: ["票根日期晚于报案日。"],
+              constraints: [{ kind: "must_not", text: "父亲复活" }],
+            },
+          };
           break;
       }
       console.log(`[e2e] request#${id} ${ask.type} → ${JSON.stringify(answer).slice(0, 80)}`);

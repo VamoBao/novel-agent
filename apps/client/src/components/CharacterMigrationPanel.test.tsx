@@ -65,6 +65,7 @@ const detail: NovelDetail = {
     chapterLengthMin: null, chapterLengthMax: null,
   },
   worldview: null,
+  plotDirection: null,
   characters: [character],
   migrations: [],
   migrationVersions: [],

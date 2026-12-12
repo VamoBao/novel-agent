@@ -10,6 +10,7 @@ import type {
   CharacterEntry,
   CharacterMigrationEntry,
   CharacterMigrationPatch,
+  ClientAnswer,
   DocumentSaved,
   DocumentStatus,
   Foreshadow,
@@ -35,7 +36,7 @@ contextBridge.exposeInMainWorld("agent", {
   start: (options?: AgentStartOptions): Promise<void> =>
     ipcRenderer.invoke("agent:start", options),
   stop: (): Promise<void> => ipcRenderer.invoke("agent:stop"),
-  respond: (id: number, answer: string | string[] | boolean | number): Promise<void> =>
+  respond: (id: number, answer: ClientAnswer): Promise<void> =>
     ipcRenderer.invoke("agent:respond", id, answer),
   onMessage: (callback: (message: AgentMessage) => void): (() => void) => {
     const listener = (_event: unknown, message: AgentMessage) => callback(message);

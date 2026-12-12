@@ -94,6 +94,31 @@ describe("ProtocolChannel", () => {
     await expect(pc).resolves.toEqual(["丙", "甲"]);
   });
 
+  test("askPlotDirection：载荷原样发出；动作不在允许范围或结构不合法重问", async () => {
+    const { channel, respond, requests } = harness();
+    const ask = {
+      type: "plot-direction" as const,
+      prompt: "填写剧情走向",
+      mode: "manual" as const,
+      form: { opening: "", trajectory: "", ending: "", keyFrames: [""], constraints: [] },
+      description: "",
+      original: null,
+      actions: ["saveDraft", "submit"] as const,
+    };
+    const promise = channel.askPlotDirection({
+      ...ask,
+      actions: [...ask.actions],
+    });
+    expect(requests()[0]).toMatchObject({ id: 1, ask: { type: "plot-direction", mode: "manual" } });
+    // 动作不在本次允许范围（polish 未开放）时按无效应答重问
+    respond(1, { action: "polish", form: ask.form });
+    // 合法提交结算
+    respond(2, { action: "submit", form: { ...ask.form, opening: "开端" } });
+    await expect(promise).resolves.toMatchObject({ action: "submit" });
+    expect(requests()).toHaveLength(2);
+    expect(requests().map((request) => request.id)).toEqual([1, 2]);
+  });
+
   test("并发提问：id 隔离，乱序应答正确结算", async () => {
     const { channel, respond, requests } = harness();
     const p1 = channel.askText("问题一");

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { ArrowRight, Check, CheckCheck, CornerDownLeft, PenLine } from "lucide-react";
 import type { SessionAnswer, SessionRequest } from "../../hooks/session-timeline";
 import { ViewCard } from "../ViewCard";
+import { PlotDirectionForm } from "./PlotDirectionForm";
 import { questionTitle } from "./creation-content";
 
 /** 工作台输入卡内部控件；request key 负责隔离逐题状态。 */
@@ -23,6 +24,8 @@ export function CreationQuestion({ request, onAnswer, autoFocus = true }: {
   const submitButton = (disabled: boolean, label = "继续") => <button type="submit" className="primary" disabled={disabled}>
     {label}<ArrowRight size={15} aria-hidden />
   </button>;
+
+  if (ask.type === "plot-direction") return <PlotDirectionForm request={{ ...request, ask }} onAnswer={onAnswer} autoFocus={autoFocus} />;
 
   if (ask.type === "confirm") return <section className="question workbench-question">
     {title}

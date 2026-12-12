@@ -10,10 +10,11 @@ describe("protocol schemas", () => {
   test("stage 枚举", () => {
     expect(stageSchema.parse("type")).toBe("type");
     expect(stageSchema.parse("pov")).toBe("pov");
+    expect(stageSchema.parse("plot-direction")).toBe("plot-direction");
     expect(stageSchema.safeParse("unknown").success).toBe(false);
   });
 
-  test("ask 六类提问载荷解析", () => {
+  test("ask 七类提问载荷解析", () => {
     expect(askSchema.parse({ type: "line", prompt: "问" })).toMatchObject({ type: "line" });
     expect(askSchema.parse({ type: "text", prompt: "问", optional: true })).toMatchObject({
       optional: true,
@@ -35,6 +36,20 @@ describe("protocol schemas", () => {
     expect(
       askSchema.parse({ type: "int", prompt: "问", min: 3, max: 20, default: 5 }),
     ).toMatchObject({ default: 5 });
+    const plotAsk = askSchema.parse({
+      type: "plot-direction",
+      prompt: "填写剧情走向",
+      mode: "manual",
+      form: { opening: "开端", trajectory: "", ending: "", keyFrames: ["帧"], constraints: [] },
+      description: "",
+      original: null,
+      actions: ["saveDraft", "polish", "submit"],
+      notice: "已暂存",
+    });
+    expect(plotAsk).toMatchObject({ type: "plot-direction", mode: "manual", notice: "已暂存" });
+    // 非法方式与非法动作被拒绝
+    expect(askSchema.safeParse({ ...plotAsk, mode: "auto" }).success).toBe(false);
+    expect(askSchema.safeParse({ ...plotAsk, actions: ["unknown"] }).success).toBe(false);
     expect(askSchema.safeParse({ type: "text", prompt: "问" }).success).toBe(false);
   });
 
@@ -176,12 +191,34 @@ describe("protocol schemas", () => {
     expect(agentMessageSchema.safeParse({ type: "workflow-run", novelId: "novel1" }).success).toBe(false);
   });
 
-  test("client 消息：response 四种 answer 类型", () => {
+  test("client 消息：基础四类与剧情走向动作联合", () => {
     for (const answer of ["文本", ["甲", "乙"], true, 5]) {
       expect(clientMessageSchema.parse({ type: "response", id: 1, answer })).toMatchObject({
         id: 1,
       });
     }
+    const form = { opening: "开端", trajectory: "走向", ending: "结局", keyFrames: ["帧"], constraints: [] };
+    for (const answer of [
+      { action: "saveDraft", form },
+      { action: "switchMode", mode: "generate" },
+      { action: "restore" },
+      { action: "retry" },
+      { action: "generate", description: "一段描述", form },
+      { action: "polish", form },
+      { action: "submit", form },
+    ]) {
+      expect(clientMessageSchema.parse({ type: "response", id: 2, answer })).toMatchObject({ id: 2 });
+    }
+    // 生成描述为空、动作未知、对象缺字段均被拒绝
+    expect(clientMessageSchema.safeParse({
+      type: "response", id: 1, answer: { action: "generate", description: "  ", form },
+    }).success).toBe(false);
+    expect(clientMessageSchema.safeParse({
+      type: "response", id: 1, answer: { action: "unknown" },
+    }).success).toBe(false);
+    expect(clientMessageSchema.safeParse({
+      type: "response", id: 1, answer: { action: "submit" },
+    }).success).toBe(false);
     expect(clientMessageSchema.safeParse({ type: "response", id: 1, answer: { x: 1 } }).success).toBe(
       false,
     );

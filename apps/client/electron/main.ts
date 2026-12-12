@@ -8,6 +8,7 @@ import { resolveAgentSpawnCommand } from "./agent-bin";
 import {
   characterEntrySchema,
   characterMigrationEntrySchema,
+  clientAnswerSchema,
   documentSavedSchema,
   documentStatusSchema,
   foreshadowEntrySchema,
@@ -25,6 +26,7 @@ import {
   type CharacterEntry,
   type CharacterMigrationEntry,
   type CharacterMigrationPatch,
+  type ClientAnswer,
   type DocumentSaved,
   type DocumentStatus,
   type Foreshadow,
@@ -403,8 +405,9 @@ ipcMain.handle("agent:start", async (_event, options?: AgentStartOptions) => {
   if (win) await agentProcess.start(options ?? { mode: "create" });
 });
 
-ipcMain.handle("agent:respond", (_event, id: number, answer: string | string[] | boolean | number) => {
-  agentProcess.respond(id, answer);
+ipcMain.handle("agent:respond", (_event, id: number, answer: ClientAnswer) => {
+  // 渲染进程不可信：应答载荷按共享 schema 复验后再写入子进程
+  agentProcess.respond(id, clientAnswerSchema.parse(answer));
 });
 
 // 中断 = 终止 agent 子进程（v1 无优雅取消协议；state 已增量落库）

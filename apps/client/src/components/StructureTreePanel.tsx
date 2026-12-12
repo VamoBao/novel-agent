@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Blocks, BookOpen, ChevronDown, ChevronRight, Feather, FileText, Gem, Globe, Info, Layers3, LoaderCircle, MapPin, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
+import { Blocks, BookOpen, ChevronDown, ChevronRight, Compass, Feather, FileText, Gem, Globe, Info, Layers3, LoaderCircle, MapPin, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { ForeshadowEntry, NovelDetail, OutlineNodeEntry } from "@novel/shared";
 
 export type Selection =
   | { kind: "novel-info" }
   | { kind: "worldview" }
+  | { kind: "plot-direction" }
   | { kind: "character"; characterId: string }
   | { kind: "outline"; outlineNodeId: string }
   | { kind: "foreshadow"; foreshadowId: string }
@@ -131,6 +132,10 @@ export function StructureTreePanel({ detail, loading, error, selection, onSelect
             active={selection?.kind === "foreshadow" && selection.foreshadowId === entry.id} onClick={() => onSelect({ kind: "foreshadow", foreshadowId: entry.id })} />)}
         </div>) : <TreeNode label="（暂无伏笔）" depth={1} muted />}
       </StructureGroup>
+      {detail.plotDirection ? <section className="structure-group structure-plot-direction" aria-label="剧情走向">
+        <TreeNode label="剧情走向" icon={<Compass className="ic" aria-hidden />} depth={0}
+          active={selection?.kind === "plot-direction"} onClick={() => onSelect({ kind: "plot-direction" })} />
+      </section> : null}
       <StructureGroup {...groupProps("大纲")} icon={<BookOpen className="ic" aria-hidden />} count={detail.outlineNodes.length}
         actions={detail.outlineNodes.length && onRegenOutline ? <button className="tree-group-btn" title="重新生成大纲（旧大纲与已生成章节将归档为历史版本）" aria-label="重新生成大纲" onClick={onRegenOutline}><RefreshCw className="ic-btn" aria-hidden /></button> : undefined}>
         {detail.outlineNodes.length ? renderOutlineNodes(detail.outlineNodes, null, 1, selection, onSelect, collapsed, (id) => toggle(setCollapsed, id))

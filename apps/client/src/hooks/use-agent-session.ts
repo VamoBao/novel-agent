@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { AgentMessage, AgentStartOptions, Stage, View } from "@novel/shared";
-import { initialTimeline, timelineReducer } from "./session-timeline";
+import { initialTimeline, timelineReducer, type SessionAnswer } from "./session-timeline";
 
 type RequestMsg = Extract<AgentMessage, { type: "request" }>;
 type Phase = "running" | "error";
@@ -143,7 +143,7 @@ export function useAgentSession({ startOptions, onFinished }: UseAgentSessionOpt
     // 订阅后启动；重试始终复用首次参数或收到的流程标识。
   }, []);
 
-  const answer = (id: number, value: string | string[] | boolean | number): void => {
+  const answer = (id: number, value: SessionAnswer): void => {
     // 同一次渲染中的双击、Enter+click 也只能提交首个待答问题一次。
     if (endedRef.current || requestsRef.current[0]?.id !== id) return;
     requestsRef.current = requestsRef.current.slice(1);

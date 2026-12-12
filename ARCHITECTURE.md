@@ -8,6 +8,10 @@ novel-agent 是 Bun workspace monorepo：Electron 客户端（`apps/client`）�
 
 [共享引用与协议](packages/shared/ARCHITECTURE.md#角色引用) → [三个规划入口](apps/agent/src/workflows/ARCHITECTURE.md#规划中的角色身份) → [SQLite v32](apps/agent/ARCHITECTURE.md#登场存储与恢复) → [确认与章卡](apps/client/ARCHITECTURE.md#角色归并与章卡)。正文与校审使用同一份有序名单。详见[缺陷 3b 规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md)。
 
+## 剧情走向（2026-12-12，实施中）
+
+新建小说在核心冲突与大纲之间增加必填的剧情走向步骤（起始 / 整体走向 / 结局 / 有序关键帧 / 约束限制）。作者可手动填写或根据描述生成，AI 结果可编辑、润色与撤回；确认后每书写入一份只读正式记录（SQLite v33 `plot_directions`），首次生成与重生成大纲都读取同一终稿，书库在「大纲」前提供独立只读节点。实现位于 shared `plot-direction` 契约、agent `plot-direction-agent` 子实例与 create 编排、协议 v9 表单应答、客户端 `PlotDirectionForm` 与 `PlotDirectionProfile`。设计见[规格](docs/superpowers/specs/2026-12-12-plot-direction-design.md)，T6 端到端与断点复验待继续。
+
 ## 文档目录
 
 | 文档 | 覆盖范围 |
@@ -48,8 +52,8 @@ Electron renderer ──IPC──▶ main / preload ──spawn + NDJSON stdio�
 
 ## 跨模块不变式
 
-- SQLite 单库，默认 `data/novel.db`（打包态 `userData/novel.db`），应用层 UUIDv7 主键；schema 当前 v30，变更只经 `state/db.ts` 迁移链。
-- stdio 为 NDJSON 行协议，`hello` 握手校验协议版本（当前 v7）；破坏性变更升 `PROTOCOL_VERSION` 并同步 shared / agent / client 与测试。
+- SQLite 单库，默认 `data/novel.db`（打包态 `userData/novel.db`），应用层 UUIDv7 主键；schema 当前 v33，变更只经 `state/db.ts` 迁移链。
+- stdio 为 NDJSON 行协议，`hello` 握手校验协议版本（当前 v9）；破坏性变更升 `PROTOCOL_VERSION` 并同步 shared / agent / client 与测试。
 - 模型三族（agent / writing / review）各自配置 provider 与连接三字段；优先级为客户端设置 > `.env` > 继承环境，写作与校审未配齐时回落 agent 模型。
 - 运行状态由 `workflow_instances` 承载（一次逻辑调用一行，父子按 `parent_id` 恢复），正文版本由 `documents` 修订链承载；阶段结果与副作用必须同事务提交。
 - 产物目录可配置：开发态用仓库 `data/` 与 `output/`，打包态用 `userData/` 下的库与输出目录。

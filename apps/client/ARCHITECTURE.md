@@ -127,6 +127,12 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - renderer `hooks/session-timeline.ts` 以稳定 key 保存阶段/通知/成果/请求与回答，以活动 id 原位更新调用；共享会话泵另保留旧 flow，供大纲重生成等旧页兼容。首个待答请求经 ref 同步领取防重复提交，发送失败、fatal/exit 会收尾未完成活动，重试清空旧执行、按已缓存 runId 恢复。
 - `CreationFlow` 为顶部状态 + 阶段导航 + 卡片流；`components/creation/` 承载专属输入控件、调用详情、文案映射和样式。调用详情默认折叠，按 request.activityId 关联等待输入状态；回答原位保留。用户翻看历史不强制跟随；960px 以下导航转横向步骤条。状态保存在当前页面会话，不承诺重新进入后的完整交互重放。
 
+### 剧情走向表单与只读节点（2026-12-12，实施中）
+
+- 协议 v9 新增 `plot-direction` 阶段与提问：`ask` 携带当前方式、草稿表单、描述、可恢复原稿、允许动作与暂存/中断提示；应答为 `saveDraft / switchMode / restore / retry / generate / polish / submit` 动作联合，主进程/preload 用 shared `clientAnswerSchema` 复验，不把对象塞进文本答案。
+- `components/creation/PlotDirectionForm.tsx` 在新建工作台内渲染五字段表单：三段多行文本、关键帧逐项增删与上下移、约束方向（必须出现 / 绝对不能出现）与内容、暂存、AI 生成、润色、恢复 AI 前内容、重试和确认提交。提交/润色前用 shared schema 本地预检并就地标注错误；切换方式、恢复或重新生成前若有未提交修改，先以卡内提示确认覆盖范围；提交后按钮锁防重复。`creation-content.ts` 与阶段导航加入步骤，`SessionTimeline` 把动作联合转为中文摘要，`ViewCard` 渲染提交后的只读成果。
+- 结构树在正式记录存在时、于「大纲」前显示独立只读「剧情走向」叶节点；`library/ReadOnlyProfiles.tsx` 的 `PlotDirectionProfile` 展示三段全文、编号关键帧和带文字方向的约束（无约束显示「未设置约束」）。未采集或未提交草稿不显示节点；不提供编辑、刷新生成、删除或写入 IPC。
+
 ### 章节规划卡片工作台（2026-11-11）
 
 - `ChapterPlanFlow` 沿用新建小说的顶部状态与卡片流，左侧为小说/部/幕资料和本次会话定位导航，主区按真实 timeline 展示输入、回答、成果、通知及 Agent/工具活动；单幕规划不套用新建小说多阶段路线。

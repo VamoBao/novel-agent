@@ -101,7 +101,7 @@ test.each(["finish", "return"])("书库恢复未完成流程并在%s后刷新详
     dom.agent.getNovelDetail = async () => {
       detailReads++;
       return {
-        novel, worldview: null, characters: [], migrations: [], migrationVersions: [],
+        novel, worldview: null, plotDirection: null, characters: [], migrations: [], migrationVersions: [],
         documents: [], foreshadows: [], locations: [], styleReferences: [],
         outlineNodes: [{ id: 'act', parentId: null, type: 'act', name: '渡河之夜',
           sort: 1, summary: '渡河', keyPlotPoints: null, characterIds: null }],

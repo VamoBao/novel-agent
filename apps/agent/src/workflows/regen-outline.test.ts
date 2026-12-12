@@ -13,6 +13,7 @@ import { CharacterStore } from "../state/character-store";
 import { OutlineStore } from "../state/outline-store";
 import { ForeshadowStore } from "../state/foreshadow-store";
 import { LocationStore } from "../state/location-store";
+import { PlotDirectionStore } from "../state/plot-direction-store";
 import { FakeChannel } from "../ui/fake-channel";
 import type { Character, NewCharacterOutline, NewLocation, OutlineNewForeshadow, Worldview } from "@novel/shared";
 
@@ -225,7 +226,33 @@ describe("regenerateOutline（FakeChannel + mock LLM 集成）", () => {
     expect(context).not.toHaveProperty("narrativePov");
     expect(context).not.toHaveProperty("audience");
     expect(context).not.toHaveProperty("coreConflict");
+    expect(context).not.toHaveProperty("plotDirection");
     expect(prompt).toContain("类型/叙事视角/受众/核心冲突未提供");
+    expect(prompt).not.toContain("剧情走向（作者已确认");
+  });
+
+  test("已有剧情走向时重生成注入同一份终稿：正文只出现一次，旧书无空注入", async () => {
+    const world = await seed();
+    const direction = {
+      opening: "停航通知贴出的早晨，女儿在旧船票上认出父亲的笔迹。",
+      trajectory: "她沿票根追查父亲最后一趟航程。",
+      ending: "她接过船桨，送完最后一班客人。",
+      keyFrames: ["票根日期晚于报案日。", "获救乘客交出救生哨。"],
+      constraints: [{ kind: "must_not" as const, text: "父亲复活" }],
+    };
+    new PlotDirectionStore(world.db).saveOnce(NOVEL_ID, direction);
+    textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3) }]]];
+    agentPrompts = [];
+    await regenerateOutline(optionsFor(world, new FakeChannel([3, 1, true])));
+    const prompt = agentPrompts[0] ?? "";
+    expect(prompt).toContain("剧情走向（作者已确认，必须遵守）");
+    expect(prompt).toContain(direction.opening);
+    expect(prompt).toContain("父亲复活");
+    expect(prompt).toContain("绝对不能出现");
+    // 剧情只注入一次：同一段起始文本在提示词中只出现一次
+    expect(prompt.split(direction.opening).length - 1).toBe(1);
+    const context = JSON.parse(prompt.split("创作参数如下（JSON）：\n")[1]!.split("\n\n")[0]!);
+    expect(context).not.toHaveProperty("plotDirection");
   });
 
   test("确认后新版本入库：旧树旧章降级归档，产物覆盖，description 回填", async () => {

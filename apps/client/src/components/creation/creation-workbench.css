@@ -75,6 +75,49 @@
 .answer-tags > span { padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--font-sm); }
 .creation-result-card > .viewcard, .answer-card > .viewcard { margin: 0; padding: 0; border: 0; box-shadow: none; border-radius: 0; }
 .workbench-question > .viewcard { background: var(--bg-sidebar); box-shadow: none; padding: 18px; margin-top: 16px; }
+.plot-direction-form .plot-field { margin-top: 18px; }
+.plot-direction-form .plot-field label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 8px; font-size: var(--font-sm); font-weight: 600; }
+.plot-direction-form .plot-field label em { color: var(--fg-subtle); font-size: var(--font-xs); font-style: normal; font-weight: 400; }
+.plot-direction-form .plot-field textarea { min-height: 84px; }
+.plot-direction-form .plot-field.invalid textarea,
+.plot-direction-form .plot-section.invalid textarea { border-color: var(--border-danger); background: var(--bg-danger-subtle); }
+.plot-direction-form .plot-field > .creation-input-error { margin: 6px 0 0; }
+.plot-mode-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: var(--radius-lg); background: var(--bg-sidebar); }
+.plot-mode-switch button { height: var(--control-h-sm); padding: 0 14px; border-radius: 999px; font-size: var(--font-sm); }
+.plot-mode-switch button.selected { background: var(--accent); border-color: var(--accent); color: var(--bg-panel); }
+.plot-mode-switch button:disabled:not(.selected) { opacity: .55; cursor: not-allowed; }
+.plot-mode-switch .creation-muted { margin-left: auto; }
+.plot-direction-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-md); background: var(--bg-accent-subtle); color: var(--accent-strong); font-size: var(--font-sm); line-height: 1.7; }
+.plot-confirm { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 12px 16px; border: 1px solid var(--border-warning); border-radius: var(--radius-md); background: var(--bg-warning-subtle); }
+.plot-confirm > svg { flex: none; margin-top: 2px; color: var(--warning, var(--accent)); }
+.plot-confirm p { flex: 1; margin: 0; font-size: var(--font-sm); line-height: 1.7; }
+.plot-confirm .row { flex: none; }
+.plot-field-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.plot-field-actions .creation-muted { display: inline-flex; align-items: center; gap: 6px; }
+.plot-section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-default); }
+.plot-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
+.plot-section-heading > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.plot-section-heading strong { font-size: var(--font-md); }
+.plot-section-heading span { color: var(--fg-muted); font-size: var(--font-xs); line-height: 1.7; }
+.plot-section-heading button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.plot-frame-list, .plot-constraint-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.plot-frame-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: start; gap: 10px; }
+.plot-frame-index { padding-top: 12px; color: var(--fg-subtle); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.plot-direction-form .plot-frame-row textarea { min-height: 58px; padding: 10px 12px; }
+.plot-row-actions { display: flex; align-items: center; gap: 2px; padding-top: 6px; }
+.plot-row-actions .icon-btn:disabled { opacity: .35; cursor: not-allowed; }
+.plot-constraint-row { display: grid; grid-template-columns: minmax(120px, 168px) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.plot-constraint-row select { height: var(--control-h-sm); background: var(--bg-sidebar); }
+.plot-constraint-row input { min-width: 0; background: var(--bg-sidebar); }
+.plot-empty-warning, .plot-empty-ok { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--font-xs); line-height: 1.7; }
+.plot-empty-warning { color: var(--danger); }
+.plot-empty-ok { color: var(--fg-subtle); }
+.plot-error-summary { display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; padding: 12px 16px; border: 1px solid var(--border-danger); border-radius: var(--radius-md); background: var(--bg-danger-subtle); color: var(--danger); }
+.plot-error-summary > svg { flex: none; margin-top: 2px; }
+.plot-error-summary strong { font-size: var(--font-sm); }
+.plot-error-summary ul { margin: 6px 0 0; padding-left: 18px; font-size: var(--font-xs); line-height: 1.8; }
+.plot-direction-actions { flex-wrap: wrap; }
+.plot-direction-actions > .row { flex-wrap: wrap; }
 .creation-notice { display: flex; align-items: flex-start; gap: 10px; padding: 13px 18px; box-shadow: none; }
 .creation-notice > svg { flex: none; color: var(--fg-subtle); margin-top: 3px; }
 .creation-notice p { margin: 0; white-space: pre-wrap; font-size: var(--font-sm); color: var(--fg-muted); line-height: 1.8; }
@@ -151,6 +194,13 @@
   .activity-duration { display: none; }
   .activity-details { padding: 16px; }
   .creation-card-meta { max-width: 45%; text-align: right; }
+  .plot-frame-row { grid-template-columns: 24px minmax(0, 1fr); }
+  .plot-row-actions { grid-column: 2; justify-content: flex-end; padding-top: 0; }
+  .plot-constraint-row { grid-template-columns: 1fr auto; }
+  .plot-constraint-row select { grid-column: 1 / -1; }
+  .plot-section-heading, .plot-field-actions { flex-direction: column; align-items: stretch; }
+  .plot-section-heading button, .plot-field-actions button { align-self: flex-end; }
+  .plot-mode-switch .creation-muted { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .creation-workbench *, .creation-workbench *::before, .creation-workbench *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

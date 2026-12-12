@@ -21,6 +21,8 @@ let textScript: ScriptedTurn[][] = [];
 let toolResults: { tool: string; result: unknown }[] = [];
 /** generateObject 脚本：按调用顺序返回 fixture（受众推断 → 核心冲突归一） */
 let objectScript: unknown[] = [];
+/** 大纲 Agent 等 generateText 调用的首条消息（断言提示词注入） */
+let textPrompts: string[] = [];
 
 type MockTool = { execute: (input: never, options: unknown) => Promise<unknown> };
 
@@ -29,7 +31,8 @@ const sdkModelMessageSchema = modelMessageSchema;
 mock.module("ai", () => ({
   modelMessageSchema: sdkModelMessageSchema,
   tool: (spec: unknown) => spec,
-  generateText: async ({ tools }: { tools: Record<string, MockTool> }) => {
+  generateText: async ({ tools, messages }: { tools: Record<string, MockTool>; messages: { content: string }[] }) => {
+    textPrompts.push(messages[0]?.content ?? "");
     // 脚本耗尽即抛错：任何计划外的 LLM 调用都会炸测试（「零 LLM 调用」断言的硬证明）
     const turns = textScript.shift();
     if (turns === undefined) {
@@ -112,6 +115,17 @@ const autoCard = {
   endingDirection: "被主角击败，宗门垄断瓦解",
 };
 
+/** 剧情走向：核心冲突确认后、大纲规模前的必填步骤（手动提交路径，零模型调用） */
+const PLOT_MODE = "手动填写";
+const plotDirectionFixture = {
+  opening: "停航通知贴出的早晨，女儿在旧船票上认出父亲的笔迹。",
+  trajectory: "她沿票根追查父亲最后一趟航程，从怀疑弃家出走到查明救人遇难。",
+  ending: "她接受父亲已死，接过船桨，送完最后一班客人。",
+  keyFrames: ["票根日期晚于报案日。", "获救乘客交出救生哨。"],
+  constraints: [{ kind: "must_not" as const, text: "父亲复活" }],
+};
+const plotSubmit = { action: "submit" as const, form: plotDirectionFixture };
+
 const outlineFixture = {
   title: "灵脉遗孤",
   logline: "散修少年夺回被宗门垄断的灵脉",
@@ -167,6 +181,7 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       { origin: "草稿由来", impact: "草稿影响", idealResolution: "草稿结局" },
       { origin: "宗门垄断灵脉", impact: "散修如草芥", idealResolution: "灵脉归于众生" },
     ];
+    textPrompts = [];
 
     // 先收集三项，再逐项修改；类型变化会刷新候选，单独修改受众复用候选。
     const channel = new FakeChannel([
@@ -190,6 +205,8 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       false,
       "宗门垄断灵脉，散修如草芥",
       true,
+      PLOT_MODE,
+      plotSubmit,
       5,
       1,
       true,
@@ -221,6 +238,7 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       "character-card",
       "conflict",
       "conflict",
+      "plot-direction",
       "outline",
       "outline",
     ]);
@@ -253,7 +271,17 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       coreConflict: { origin: "宗门垄断灵脉", impact: "散修如草芥", idealResolution: "灵脉归于众生" },
     });
     // 视角随完整参数进内存 state（大纲 Agent 上下文同源）
-    expect(state.params).toMatchObject({ genre: "仙侠", narrativePov: "第三人称限知" });
+    expect(state.params).toMatchObject({ genre: "仙侠", narrativePov: "第三人称限知", plotDirection: plotDirectionFixture });
+    // 剧情走向正式记录只入库一次
+    const { PlotDirectionStore } = await import("../state/plot-direction-store");
+    expect(new PlotDirectionStore(db).get(state.id)?.direction).toEqual(plotDirectionFixture);
+    expect(channel.views.at(-3)).toMatchObject({ kind: "plot-direction", direction: plotDirectionFixture });
+    // 首次生成大纲实际请求包含同份五字段与方向规则（只注入一次）
+    const outlinePrompt = textPrompts.find((prompt) => prompt.includes("创作参数如下")) ?? "";
+    expect(outlinePrompt).toContain("剧情走向（作者已确认，必须遵守）");
+    expect(outlinePrompt).toContain(plotDirectionFixture.ending);
+    expect(outlinePrompt).toContain("绝对不能出现");
+    expect(outlinePrompt.split(plotDirectionFixture.opening).length - 1).toBe(1);
     const worldviewStore = new WorldviewStore(db);
     expect(worldviewStore.getWorldview(state.id)?.worldview.taboos).toEqual(worldviewFixture.taboos);
     const characterStore = new CharacterStore(db);
@@ -334,6 +362,8 @@ describe("createNovel（FakeChannel + mock LLM 集成）", () => {
       "",
       "宗门垄断灵脉，散修如草芥",
       true,
+      PLOT_MODE,
+      plotSubmit,
       5,
       1,
       true,
@@ -503,7 +533,7 @@ test("世界观确认后重开库恢复：已确认主输入与世界观不重�
       [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
       [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [] } }]],
     ];
-    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true]);
+    const channel = new FakeChannel(["林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", true, PLOT_MODE, plotSubmit, 5, 1, true]);
     const state = await createNovel({ ...options(), resumeRunId: runId, channel });
     expect(state.id).toBe("create-resume-worldview");
     expect(state.status).toBe("outlined");
@@ -541,7 +571,7 @@ test("大纲确认后建卡失败：outlined 内存态仍可补完，完成后�
   try {
     await expect(createNovel({ ...options, onRun: (run: { id: string }) => { runId = run.id; }, channel: new FakeChannel([
       "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", true, "林恒",
-      ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true,
+      ...characterFields.map(() => true), true, "", "垄断灵脉", true, PLOT_MODE, plotSubmit, 5, 1, true,
     ]) })).rejects.toThrow("模拟中断");
     const nodeIds = options.outlineStore.listOutlineNodes(options.id).map((n) => n.id);
     textScript = [[[{ tool: "save_character", args: autoCard }]]];
@@ -598,7 +628,7 @@ test("建树事务内 novels 回填失败：整棵树回滚，恢复后只建一
       ...options, onRun: (run: { id: string }) => { runId = run.id; },
       channel: new FakeChannel([
         "", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", true, "林恒",
-        ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true,
+        ...characterFields.map(() => true), true, "", "垄断灵脉", true, PLOT_MODE, plotSubmit, 5, 1, true,
       ]),
     })).rejects.toThrow("模拟：建树后回填 novels 失败");
     expect(new OutlineStore(db).listOutlineNodes(options.id)).toHaveLength(0);
@@ -645,7 +675,7 @@ describe("交互角色同名保护", () => {
   }
   const start = ["", "仙侠", "第三人称限知", ["青年——成长"], "", true, "九州大陆", true];
   const confirmFields = characterFields.map(() => true);
-  const finish = ["", "垄断灵脉", true, 5, 1, true];
+  const finish = ["", "垄断灵脉", true, PLOT_MODE, plotSubmit, 5, 1, true];
   const outline = [[{ tool: "save_outline", args: {
     ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [],
   } }]];
@@ -767,6 +797,67 @@ describe("交互角色同名保护", () => {
   });
 });
 
+test("旧 create 根已有大纲结果且无剧情子实例：沿原路径收尾，不追问剧情走向", async () => {
+  const db = openDatabase(":memory:");
+  testDatabases.push(db);
+  const { MemoryNovelStateStore } = await import("../state/memory-store");
+  const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+  const { PlotDirectionStore } = await import("../state/plot-direction-store");
+  const novelStore = new NovelStore(db);
+  const worldviewStore = new WorldviewStore(db);
+  const characterStore = new CharacterStore(db);
+  const outlineStore = new OutlineStore(db);
+  const foreshadowStore = new ForeshadowStore(db);
+  const locationStore = new LocationStore(db);
+  const id = "legacy-create-outline";
+  novelStore.createNovel({ id, name: "旧书", genre: "仙侠", coreConflict: { origin: "垄断", impact: "压迫", idealResolution: "自由" } });
+  worldviewStore.saveWorldview(id, worldviewFixture);
+  const character = characterStore.addCharacter(id, {
+    basicInfo: { name: "林恒" },
+    core: { desire: "夺回灵脉", fear: "辜负同伴", narrativeRole: "主角" },
+    background: "散修少年",
+    creationPurpose: "承载主线",
+    endingDirection: "打破垄断",
+  }).character;
+  outlineStore.saveOutlineTree(id, [{ name: "旧部", summary: "旧部梗概", acts: [{ name: "旧幕", summary: "旧幕梗概", keyPlotPoints: ["旧点"] }] }]);
+
+  const instances = new WorkflowInstanceStore(db);
+  const root = instances.createRoot({ kind: "create", novelId: id });
+  const token = instances.acquireRoot(root.id);
+  const finalState = {
+    id, status: "outlined",
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+    outline: { title: "旧书", logline: "旧 logline", parts: [] },
+  };
+  instances.update(token, {
+    stage: "outline",
+    result: {
+      name: { novelName: "旧书" },
+      type: "仙侠",
+      pov: "第三人称限知",
+      // 旧版数组代表三项已逐项入库，恢复时直接继续后续阶段
+      audience: ["旧读者"],
+      worldview: worldviewFixture,
+      character: [character],
+      conflict: { origin: "垄断", impact: "压迫", idealResolution: "自由" },
+      outline: finalState,
+    },
+  });
+  instances.releaseRoot(root.id, token.token);
+
+  const channel = new FakeChannel([]);
+  const state = await createNovel({
+    id, channel, store: new MemoryNovelStateStore(), novelStore, worldviewStore,
+    characterStore, outlineStore, foreshadowStore, locationStore, resumeRunId: root.id,
+  });
+  expect(state.status).toBe("outlined");
+  expect(channel.calls).toEqual([]);
+  expect(channel.plotDirectionAsks).toEqual([]);
+  expect(new PlotDirectionStore(db).get(id)).toBeNull();
+  expect(instances.listChildren(root.id).some((child) => child.kind === "plot-direction")).toBe(false);
+  expect(instances.require(root.id).status).toBe("complete");
+});
+
 test("交互角色入库失败：恢复补写该角色，不重问已确认的卡", async () => {
   const dir = await mkdtemp(join(tmpdir(), "novel-create-char-persist-"));
   const db = openDatabase(join(dir, "test.db"));
@@ -812,13 +903,13 @@ test("交互角色入库失败：恢复补写该角色，不重问已确认的�
     textScript = [
       [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] } }]],
     ];
-    const channel = new FakeChannel(["", "垄断灵脉", true, 5, 1, true]);
+    const channel = new FakeChannel(["", "垄断灵脉", true, PLOT_MODE, plotSubmit, 5, 1, true]);
     const state = await createNovel({ ...options, resumeRunId: runId, channel });
     expect(state.status).toBe("outlined");
     expect(characterStore.listCharacters(options.id).map((c) => c.character.basicInfo.name)).toEqual(["林恒"]);
     // 已确认角色的问答不再出现：交互只剩「下一位角色」的空回车、冲突描述与幕数表单
     expect(channel.calls.map((call) => call.method)).toEqual([
-      "askText", "askText", "askConfirm", "askInt", "askInt", "askConfirm",
+      "askText", "askText", "askConfirm", "askSelect", "askPlotDirection", "askInt", "askInt", "askConfirm",
     ]);
   } finally {
     db.close();
@@ -862,7 +953,7 @@ test("世界观描述已提交后中断：恢复复用描述不重问，且根�
       [characterFields.map((f) => ({ tool: "save_field", args: f })), [{ tool: "submit_character", args: {} }]],
       [[{ tool: "save_outline", args: { ...outlineFixture, newCharacters: [], newForeshadows: [], newLocations: [] } }]],
     ];
-    const channel = new FakeChannel([true, "林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", true, 5, 1, true]);
+    const channel = new FakeChannel([true, "林恒", ...characterFields.map(() => true), true, "", "垄断灵脉", true, PLOT_MODE, plotSubmit, 5, 1, true]);
     const state = await createNovel({ ...options, resumeRunId: runId, channel });
     expect(state.status).toBe("outlined");
     expect(channel.calls.some((call) => call.prompt.includes("世界观构想"))).toBe(false);

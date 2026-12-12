@@ -1,6 +1,6 @@
 import type { Stage } from "@novel/shared";
 
-/** 新建小说全流程的七阶段（「章节」阶段属单幕章节规划会话，不经此进度条） */
+/** 新建小说全流程的八阶段（「章节」阶段属单幕章节规划会话，不经此进度条） */
 const STAGES: Stage[] = [
   "type",
   "pov",
@@ -8,6 +8,7 @@ const STAGES: Stage[] = [
   "worldview",
   "character",
   "conflict",
+  "plot-direction",
   "outline",
 ];
 const LABELS: Record<Stage, string> = {
@@ -17,6 +18,7 @@ const LABELS: Record<Stage, string> = {
   worldview: "世界观",
   character: "角色",
   conflict: "冲突",
+  "plot-direction": "剧情走向",
   outline: "大纲",
   chapter: "章节",
 };

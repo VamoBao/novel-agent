@@ -2,7 +2,7 @@
 
 ## 进行中
 
-暂无。
+- 2026-12-12 剧情走向实施中。SQLite v33 新增 `plot_directions`（每书一行只读正式记录，`PlotDirectionStore` 只提供按书读取与首次写入），查询详情顶层返回可空 `plotDirection`，整书删除同步清理。T2 定向测试通过；T6 全量复验待继续。
 
 ## 已完成
 

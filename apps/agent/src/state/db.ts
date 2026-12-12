@@ -14,7 +14,7 @@ export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
  *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 const ALIASES_SQL = `
   CREATE TABLE IF NOT EXISTS outline_character_aliases (
     novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
@@ -43,6 +43,16 @@ const CAST_SQL = `
     temp_id TEXT NOT NULL,
     character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     PRIMARY KEY(root_id, temp_id)
+  );
+`;
+
+/** 剧情走向（v33）：每本书最多一行，payload 为规范化的五字段 JSON；
+ *  只读生命周期——只允许首次写入，草稿与请求快照留在工作流实例行 */
+const CREATE_PLOT_DIRECTIONS_SQL = `
+  CREATE TABLE IF NOT EXISTS plot_directions (
+    novel_id TEXT PRIMARY KEY NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
   );
 `;
 
@@ -465,6 +475,9 @@ function migrateCharactersToMigrations(db: Database): void {
  *   outline_version 绑定全书大纲版本（未绑定草案可空）
  * - character_migration_versions：迁移记录的修订快照（每次编辑或状态变更前整行 JSON 归档，
  *   与角色卡历史表 character_versions 区分）
+ * - plot_directions：剧情走向（每本书最多一行，novel_id 主键；payload 为规范化的
+ *   五字段 JSON。只读生命周期——新建小说确认时首次写入，大纲与书库按书读取，
+ *   不提供事后编辑或覆盖更新）
  */
 /**
  * 10→11 数据迁移：documents 表正文改文件存储。
@@ -892,7 +905,15 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         db.exec(ALIASES_SQL);
         db.exec("PRAGMA user_version = 32");
       }).immediate();
+      // 32→33：剧情走向正式记录。新表与版本标记同事务；历史小说不回填（未采集为
+      // 无记录），删除小说按外键级联清理。表已存在时 CREATE IF NOT EXISTS 幂等。
+      db.transaction(() => {
+        if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 33) return;
+        db.exec(CREATE_PLOT_DIRECTIONS_SQL);
+        db.exec("PRAGMA user_version = 33");
+      }).immediate();
     } else {
+      db.exec("DROP TABLE IF EXISTS plot_directions;");
       db.exec("DROP TABLE IF EXISTS outline_character_aliases;");
       db.exec("DROP TABLE IF EXISTS chapter_characters; DROP TABLE IF EXISTS planned_characters; DROP TABLE IF EXISTS planned_character_names;");
       // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
@@ -1096,6 +1117,7 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
   );
   db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
   db.exec(CREATE_TOKEN_USAGE_SQL);
+  db.exec(CREATE_PLOT_DIRECTIONS_SQL);
   return db;
 }
 

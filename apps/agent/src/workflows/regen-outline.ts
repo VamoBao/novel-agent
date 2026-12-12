@@ -7,6 +7,7 @@ import { getDefaultCharacterStore, type CharacterStore } from "../state/characte
 import { getDefaultOutlineStore, type OutlineStore } from "../state/outline-store";
 import { getDefaultForeshadowStore, type ForeshadowStore } from "../state/foreshadow-store";
 import { getDefaultLocationStore, type LocationStore } from "../state/location-store";
+import { PlotDirectionStore } from "../state/plot-direction-store";
 import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { createOutline } from "./agents/outline-agent";
 import { autoCreateCharacters } from "./agents/auto-character-agent";
@@ -29,6 +30,8 @@ export interface RegenOutlineOptions {
   foreshadowStore?: ForeshadowStore;
   /** 地点持久化 store；缺省用默认 SQLite store（data/novel.db） */
   locationStore?: LocationStore;
+  /** 剧情走向持久化 store；缺省用默认 SQLite store（data/novel.db） */
+  plotDirectionStore?: PlotDirectionStore;
   /** 运行实例 store；缺省用默认连接（测试可替换） */
   instanceStore?: WorkflowInstanceStore;
   /** 恢复指定根运行 ID */
@@ -63,6 +66,7 @@ export async function regenerateOutline(options: RegenOutlineOptions): Promise<R
   const outlineStore = options.outlineStore ?? getDefaultOutlineStore();
   const foreshadowStore = options.foreshadowStore ?? getDefaultForeshadowStore();
   const locationStore = options.locationStore ?? getDefaultLocationStore();
+  const plotDirectionStore = options.plotDirectionStore ?? new PlotDirectionStore(novelStore.database);
   const instanceStore = options.instanceStore ?? new WorkflowInstanceStore(novelStore.database);
 
   if (!novelStore.getNovel(novelId)) throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
@@ -81,7 +85,7 @@ export async function regenerateOutline(options: RegenOutlineOptions): Promise<R
     },
     (context) => runRegen(context, {
       novelId, channel, novelStore, worldviewStore, characterStore,
-      outlineStore, foreshadowStore, locationStore,
+      outlineStore, foreshadowStore, locationStore, plotDirectionStore,
     }),
   );
   return run.result;
@@ -98,14 +102,15 @@ async function runRegen(
     outlineStore: OutlineStore;
     foreshadowStore: ForeshadowStore;
     locationStore: LocationStore;
+    plotDirectionStore: PlotDirectionStore;
   },
 ): Promise<RegenOutlineResult> {
   const {
     novelId, channel, novelStore, worldviewStore, characterStore,
-    outlineStore, foreshadowStore, locationStore,
+    outlineStore, foreshadowStore, locationStore, plotDirectionStore,
   } = options;
 
-  // 1. 载入上下文（校验前置条件 + 记录原部 ID 集合作为换版依据）
+  // 1. 载入上下文（校验前置条件 + 记录原部 ID 集合作为换版依据 + 剧情走向快照）
   const loaded = await context.runStage("load_context", {}, () => {
     const novel = novelStore.getNovel(novelId);
     if (!novel) throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
@@ -119,9 +124,11 @@ async function runRegen(
     }
     const initialPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
       .filter((n) => n.node.type === "part").map((n) => n.id).sort();
-    return { novel, storedWorldview, characters, initialPartIds };
+    // 剧情走向正式记录随本次上下文快照保存；历史未采集为 null（旧提示词零改动）
+    const plotDirection = plotDirectionStore.get(novelId)?.direction ?? null;
+    return { novel, storedWorldview, characters, initialPartIds, plotDirection };
   });
-  const { novel, storedWorldview, characters, initialPartIds } = loaded;
+  const { novel, storedWorldview, characters, initialPartIds, plotDirection } = loaded;
 
   channel.stage("outline");
   channel.notify(`🛠 大纲重新生成 Agent 启动（《${novel.name ?? "未命名小说"}》）…`);
@@ -150,6 +157,7 @@ async function runRegen(
           ...(novel.narrativePov !== null ? { narrativePov: novel.narrativePov } : {}),
           ...(novel.audience !== null ? { audience: novel.audience } : {}),
           ...(novel.coreConflict !== null ? { coreConflict: novel.coreConflict } : {}),
+          ...(plotDirection ? { plotDirection } : {}),
         },
         {
           novelTitle: novel.name ?? undefined,

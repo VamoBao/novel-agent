@@ -1,4 +1,10 @@
-import type { Activity, Stage, View } from "@novel/shared";
+import type {
+  Activity,
+  PlotDirectionAnswer,
+  PlotDirectionAsk,
+  Stage,
+  View,
+} from "@novel/shared";
 
 /**
  * 交互通道：agent 与用户之间的全部交互（提问、确认、展示）都经此接口，
@@ -34,6 +40,13 @@ export interface UiChannel {
 
   /** 是/否确认；view 会与提问原子绑定展示（字段摘要/角色卡/大纲等确认门） */
   askConfirm(prompt: string, opts?: { default?: boolean; view?: View }): Promise<boolean>;
+
+  /**
+   * 剧情走向表单：一次请求携带方式、当前表单、描述、可恢复原稿与允许动作，
+   * 返回动作联合（暂存 / 切换方式 / 恢复 / 重试 / 生成 / 润色 / 提交）。
+   * 无效或不在允许动作内的应答由通道重问，不进入业务层。
+   */
+  askPlotDirection(ask: PlotDirectionAsk): Promise<PlotDirectionAnswer>;
 
   /** 整数输入：范围校验，直接回车取默认值 */
   askInt(prompt: string, opts: { min: number; max: number; default: number }): Promise<number>;

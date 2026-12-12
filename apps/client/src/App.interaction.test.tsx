@@ -27,7 +27,7 @@ async function probe(body: string, env: Record<string, string> = {}): Promise<Re
     const detail = id => ({
       novel: { ...novels.find(n => n.id === id), genre: null, narrativePov: null, audience: null,
         coreConflict: null, chapterLengthMin: null, chapterLengthMax: null },
-      worldview: null, characters: [], migrations: [], migrationVersions: [], foreshadows: [],
+      worldview: null, plotDirection: null, characters: [], migrations: [], migrationVersions: [], foreshadows: [],
       outlineNodes: DOC_SCORE ? [{ id: 'ch-' + id, parentId: null, type: 'chapter', name: '第一章',
         sort: 1, summary: '剧情', keyPlotPoints: null, characterIds: null }] : [],
       documents: DOC_SCORE ? [{ id: 'doc-' + id, chapterId: 'ch-' + id, filePath: '/tmp/第一章.md',

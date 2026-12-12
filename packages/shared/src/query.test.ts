@@ -51,6 +51,24 @@ describe("小说详情的创作条件契约", () => {
     expect(withPov.novel.narrativePov).toBe("第三人称限知");
     expect(() => novelDetailSchema.parse({ ...emptyDetail, novel: { ...validListItem, narrativePov: "" } })).toThrow();
   });
+
+  test("剧情走向：旧载荷缺省为 null，携带时按五字段透传，草稿形态拒绝", () => {
+    expect(novelDetailSchema.parse(emptyDetail).plotDirection).toBeNull();
+    const plotDirection = {
+      opening: "停航通知贴出的早晨",
+      trajectory: "沿票根追查最后一趟航程",
+      ending: "接过船桨送完最后一班客人",
+      keyFrames: ["票根日期晚于报案日"],
+      constraints: [{ kind: "must_not" as const, text: "父亲复活" }],
+    };
+    expect(novelDetailSchema.parse({ ...emptyDetail, plotDirection }).plotDirection).toEqual(plotDirection);
+    expect(() =>
+      novelDetailSchema.parse({ ...emptyDetail, plotDirection: { ...plotDirection, keyFrames: [] } }),
+    ).toThrow();
+    expect(() =>
+      novelDetailSchema.parse({ ...emptyDetail, plotDirection: { opening: "", trajectory: "", ending: "", keyFrames: [""] } }),
+    ).toThrow();
+  });
 });
 
 const validCharacter = {

@@ -56,4 +56,29 @@ describe("FakeChannel", () => {
     expect(channel.notifies).toEqual(["进度"]);
     expect(channel.views.map((v) => v.kind)).toEqual(["worldview", "field-summary"]);
   });
+
+  test("剧情走向：动作联合按允许范围校验并记录提问快照", async () => {
+    const form = { opening: "开端", trajectory: "走向", ending: "结局", keyFrames: ["帧"], constraints: [] };
+    const ask = {
+      type: "plot-direction" as const,
+      prompt: "填写剧情走向",
+      mode: "manual" as const,
+      form,
+      description: "",
+      original: null,
+      actions: ["saveDraft", "submit"] as const,
+    };
+    const channel = new FakeChannel([{ action: "saveDraft", form }]);
+    expect(await channel.askPlotDirection({ ...ask, actions: [...ask.actions] }))
+      .toEqual({ action: "saveDraft", form });
+    expect(channel.plotDirectionAsks).toHaveLength(1);
+    expect(channel.calls.at(-1)?.method).toBe("askPlotDirection");
+
+    const disallowed = new FakeChannel([{ action: "polish", form }]);
+    await expect(disallowed.askPlotDirection({ ...ask, actions: [...ask.actions] }))
+      .rejects.toThrow("不在本次允许范围");
+    const invalid = new FakeChannel([{ action: "generate", description: "  ", form }]);
+    await expect(invalid.askPlotDirection({ ...ask, actions: ["generate"] }))
+      .rejects.toThrow("不合法");
+  });
 });

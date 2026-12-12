@@ -1,4 +1,4 @@
-import type { Character, NovelCreationParams, Outline, Worldview } from "@novel/shared";
+import type { Character, NovelCreationParams, Outline, PlotDirection, Worldview } from "@novel/shared";
 
 export type NovelStatus = "initializing" | "gathering" | "outlined";
 
@@ -7,6 +7,8 @@ export interface NovelParams extends NovelCreationParams {
   worldview: Worldview;
   /** 角色卡列表（内核/背景/创作目的/结局方向为固定属性；至少一名主角） */
   characters: Character[];
+  /** 剧情走向正式记录（历史未采集 / 旧会话省略；提供时注入大纲提示词） */
+  plotDirection?: PlotDirection;
 }
 
 /** 一本小说的完整创作状态（后续将以 id 为主键存入数据库） */

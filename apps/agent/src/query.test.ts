@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { ForeshadowStore } from "./state/foreshadow-store";
 import { LocationStore } from "./state/location-store";
 import { openDatabase } from "./state/db";
 import { NovelStore } from "./state/novel-store";
+import { PlotDirectionStore } from "./state/plot-direction-store";
 import { OutlineStore } from "./state/outline-store";
 import { WorldviewStore } from "./state/worldview-store";
 import { WorkflowInstanceStore } from "./state/workflow-instance-store";
@@ -1182,5 +1183,61 @@ describe("query CLI test-model（设置页模型连通性测试）", () => {
     const missingBaseUrl = await runCli(["test-model"], JSON.stringify({ provider: "openai", apiKey: "k", modelName: "m" }));
     expect(missingBaseUrl.status).toBe(1);
     expect(missingBaseUrl.stdout).toBe("");
+  });
+});
+
+describe("query CLI 剧情走向（详情只读契约）", () => {
+  const direction = {
+    opening: "停航通知贴出的早晨",
+    trajectory: "沿票根追查最后一趟航程",
+    ending: "接过船桨送完最后一班客人",
+    keyFrames: ["票根日期晚于报案日", "获救乘客交出救生哨"],
+    constraints: [{ kind: "must_not" as const, text: "父亲复活" }],
+  };
+
+  /** Windows 上 SQLite 关闭后文件句柄偶尔延迟释放：带重试清理，仍被占用则不阻塞测试 */
+  const cleanup = async (dir: string): Promise<void> => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+    }
+  };
+
+  test("未采集为 null；写入正式记录后详情顶层携带完整五字段", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "plot-detail-"));
+    try {
+      const db = openDatabase(join(dir, "test.db"));
+      try {
+        const novel = new NovelStore(db).createNovel({ name: "渡口" });
+        expect(buildNovelDetail(db, novel.id).plotDirection).toBeNull();
+        new PlotDirectionStore(db).saveOnce(novel.id, direction);
+        expect(buildNovelDetail(db, novel.id).plotDirection).toEqual(direction);
+        // 跨书隔离：另一本小说仍为 null
+        const other = new NovelStore(db).createNovel({ name: "另一本" });
+        expect(buildNovelDetail(db, other.id).plotDirection).toBeNull();
+      } finally {
+        db.close();
+      }
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  test("删除小说清理正式记录", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "plot-delete-"));
+    try {
+      const db = openDatabase(join(dir, "test.db"));
+      try {
+        const novel = new NovelStore(db).createNovel({ name: "渡口" });
+        new PlotDirectionStore(db).saveOnce(novel.id, direction);
+        deleteNovel(db, novel.id);
+        expect(db.query("SELECT * FROM plot_directions").all()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await cleanup(dir);
+    }
   });
 });

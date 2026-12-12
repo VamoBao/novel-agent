@@ -1,14 +1,20 @@
 import { chapterIssueSchema } from "./chapter-review";
 import { z } from "zod";
 import { characterSchema } from "./character";
+import {
+  plotDirectionDraftSchema,
+  plotDirectionModeSchema,
+  type PlotDirectionMode,
+} from "./plot-direction";
 import { reviewReportSchema, reviewStageResultSchema } from "./review";
 import { viewSchema } from "./views";
 import { activitySchema } from "./activity";
 
 /** stdio JSON 行协议版本；hello 时不一致由 client 拒绝继续 */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
-/** 创作流程阶段（client 侧 StageBar 进度展示用）；pov 为叙事视角步骤（类型之后），chapter 为单幕章节规划会话阶段，不进新建小说全流程 */
+/** 创作流程阶段（client 侧阶段导航与进度展示用）；plot-direction 为剧情走向步骤
+ *  （核心冲突之后、大纲之前），chapter 为单幕章节规划会话阶段，不进新建小说全流程 */
 export const stageSchema = z.enum([
   "type",
   "pov",
@@ -16,6 +22,7 @@ export const stageSchema = z.enum([
   "worldview",
   "character",
   "conflict",
+  "plot-direction",
   "outline",
   "chapter",
 ]);
@@ -71,8 +78,70 @@ export const askSchema = z.discriminatedUnion("type", [
     max: z.number().int(),
     default: z.number().int(),
   }),
+  z.object({
+    type: z.literal("plot-direction"),
+    prompt: z.string(),
+    /** 当前方式（切换方式后由服务端在下一请求中更新） */
+    mode: plotDirectionModeSchema,
+    /** 当前完整表单快照（草稿，允许不完整） */
+    form: plotDirectionDraftSchema,
+    /** 「根据描述生成」的输入描述（手动方式下可为空） */
+    description: z.string(),
+    /** 最近一次 AI 操作前的原稿（可恢复；无快照为 null） */
+    original: plotDirectionDraftSchema.nullable(),
+    /** 本次请求允许的动作；服务端按当前状态收窄 */
+    actions: z.array(
+      z.enum(["saveDraft", "switchMode", "restore", "retry", "generate", "polish", "submit"]),
+    ),
+    /** 暂存回执或上次中断提示 */
+    notice: z.string().optional(),
+  }),
 ]);
 export type Ask = z.infer<typeof askSchema>;
+/** 剧情走向提问载荷（UiChannel.askPlotDirection 入参，含 prompt 与可行动作） */
+export type PlotDirectionAsk = Extract<Ask, { type: "plot-direction" }>;
+
+/** 剧情走向表单应答：动作联合；生成携带描述，润色与提交必须携带完整表单 */
+export const plotDirectionActionSchema = z.enum([
+  "saveDraft",
+  "switchMode",
+  "restore",
+  "retry",
+  "generate",
+  "polish",
+  "submit",
+]);
+export type PlotDirectionAction = z.infer<typeof plotDirectionActionSchema>;
+
+export const plotDirectionAnswerSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("saveDraft"),
+    form: plotDirectionDraftSchema,
+  }),
+  z.strictObject({
+    action: z.literal("switchMode"),
+    mode: plotDirectionModeSchema,
+  }),
+  z.strictObject({ action: z.literal("restore") }),
+  z.strictObject({ action: z.literal("retry") }),
+  z.strictObject({
+    action: z.literal("generate"),
+    description: z.string().trim().min(1, "生成描述不能为空"),
+    form: plotDirectionDraftSchema,
+  }),
+  z.strictObject({
+    action: z.literal("polish"),
+    form: plotDirectionDraftSchema,
+  }),
+  z.strictObject({
+    action: z.literal("submit"),
+    form: plotDirectionDraftSchema,
+  }),
+]);
+export type PlotDirectionAnswer = z.infer<typeof plotDirectionAnswerSchema>;
+
+/** 剧情走向方式对应的界面文案（客户端与 CLI 共用） */
+export type { PlotDirectionMode };
 
 /** agent → client 消息（每行一个 JSON 对象）；run_finished 为一次会话正常结束（新建创作 / 单幕章节规划 / 大纲重生成 / 角色润色） */
 export const agentMessageSchema = z.discriminatedUnion("type", [
@@ -118,12 +187,22 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
 ]);
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
 
+/** 应答载荷：基础四类 + 剧情走向动作联合（不把对象塞进文本答案） */
+export const clientAnswerSchema = z.union([
+  z.string(),
+  z.array(z.string()),
+  z.boolean(),
+  z.number(),
+  plotDirectionAnswerSchema,
+]);
+export type ClientAnswer = z.infer<typeof clientAnswerSchema>;
+
 /** client → agent 消息（answer 类型须与对应 request 的提问类型匹配） */
 export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("response"),
     id: z.number().int(),
-    answer: z.union([z.string(), z.array(z.string()), z.boolean(), z.number()]),
+    answer: clientAnswerSchema,
   }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

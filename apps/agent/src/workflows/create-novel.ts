@@ -5,7 +5,7 @@ import { model } from "../providers/agent-model";
 import type { UiChannel } from "../ui/channel";
 import {
   NARRATIVE_POVS, NOVEL_GENRES, audienceSuggestionSchema, coreConflictSchema,
-  type AudienceSuggestion, type Character, type View,
+  type AudienceSuggestion, type Character, type PlotDirection, type View,
 } from "@novel/shared";
 import type { NovelParams, NovelState, NovelStateStore } from "../state/types";
 import { generateNovelId } from "../state/id";
@@ -16,6 +16,7 @@ import { getDefaultNovelStore, type NovelStore } from "../state/novel-store";
 import { getDefaultOutlineStore, type OutlineStore } from "../state/outline-store";
 import { getDefaultForeshadowStore, type ForeshadowStore } from "../state/foreshadow-store";
 import { getDefaultLocationStore, type LocationStore } from "../state/location-store";
+import { PlotDirectionStore } from "../state/plot-direction-store";
 import { WorkflowInstanceStore } from "../state/workflow-instance-store";
 import { collectWorldview } from "./agents/worldview-agent";
 import { runAgentActivity } from "../agents/activity";
@@ -23,6 +24,7 @@ import { currentAbortSignal } from "../agents/cancellation";
 import { confirmReplacementName, createCharacter } from "./agents/character-agent";
 import { LOOP_CALL_KEY } from "./agents/loop-runner";
 import { createOutline } from "./agents/outline-agent";
+import { runPlotDirectionChild } from "./agents/plot-direction-agent";
 import { autoCreateCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
 import { filterNewLocations, plantNewLocations } from "./location-intake";
@@ -49,6 +51,8 @@ export interface CreateNovelOptions {
   foreshadowStore?: ForeshadowStore;
   /** 地点持久化 store；缺省用默认 SQLite store（data/novel.db） */
   locationStore?: LocationStore;
+  /** 剧情走向持久化 store；缺省用默认 SQLite store（data/novel.db） */
+  plotDirectionStore?: PlotDirectionStore;
   /** 运行实例 store；缺省用默认连接（测试可替换） */
   instanceStore?: WorkflowInstanceStore;
   /** 恢复指定根运行 ID（客户端恢复卡片 / headless resume） */
@@ -76,6 +80,7 @@ export async function createNovel(options: CreateNovelOptions): Promise<NovelSta
   const outlineStore = options.outlineStore ?? getDefaultOutlineStore();
   const foreshadowStore = options.foreshadowStore ?? getDefaultForeshadowStore();
   const locationStore = options.locationStore ?? getDefaultLocationStore();
+  const plotDirectionStore = options.plotDirectionStore ?? new PlotDirectionStore(novelStore.database);
   const instanceStore = options.instanceStore ?? new WorkflowInstanceStore(novelStore.database);
 
   // 恢复时小说 ID 由运行行给出；新发起时生成。
@@ -117,7 +122,7 @@ export async function createNovel(options: CreateNovelOptions): Promise<NovelSta
     },
     (context) => runCreate(context, {
       id, channel, stateStore, characterStore, worldviewStore, novelStore,
-      outlineStore, foreshadowStore, locationStore, existing,
+      outlineStore, foreshadowStore, locationStore, plotDirectionStore, existing,
     }),
   );
   return run.result;
@@ -133,6 +138,7 @@ interface CreateStageOptions {
   outlineStore: OutlineStore;
   foreshadowStore: ForeshadowStore;
   locationStore: LocationStore;
+  plotDirectionStore: PlotDirectionStore;
   existing: NovelState | undefined;
 }
 
@@ -140,7 +146,7 @@ interface CreateStageOptions {
 async function runCreate(context: WorkflowContext, options: CreateStageOptions): Promise<NovelState> {
   const {
     id, channel, stateStore, characterStore, worldviewStore, novelStore,
-    outlineStore, foreshadowStore, locationStore, existing,
+    outlineStore, foreshadowStore, locationStore, plotDirectionStore, existing,
   } = options;
 
   // 内存 state 进程重启后必然缺失：进入任何阶段前先按运行行重建
@@ -174,7 +180,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
 
   // 5. 世界观（独立 ReAct 子实例）
   channel.stage("worldview");
-  channel.notify("\n【2/4】世界观设定");
+  channel.notify("\n【2/5】世界观设定");
   // 初始描述、多轮收集、确认与入库都在 worldview 子实例内：描述作为 description 阶段产物提交，
   // 恢复时复用已提交的描述（不重复重问）；submit_worldview 携带视图请作者确认，拒绝时经
   // revise_worldview 按反馈逐字段修订；确认成功后由 persist 阶段与入库同事务收尾
@@ -197,7 +203,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
 
   // 6. 角色设定（每位角色一个子实例，逐字段确认，至少一名主角）
   channel.stage("character");
-  channel.notify("\n【3/4】角色设定");
+  channel.notify("\n【3/5】角色设定");
   // 先进入 character 阶段：角色子节点按「父当前阶段」定位调用位置，
   // 阶段指针不推进会让所有角色挂到上一阶段下（恢复时找不到）。
   // 该阶段产物是角色名单，恢复时直接复用，不再逐个询问。
@@ -207,7 +213,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
 
   // 7. 核心冲突（自由文本 → schema 归一化）
   channel.stage("conflict");
-  channel.notify("\n【4/4】核心冲突");
+  channel.notify("\n【4/5】核心冲突");
   await context.runStage("conflict", {}, async () => {
     let prompt = "请描述核心冲突（由来 / 对角色的影响 / 理想的解决结果，写个大概即可）> ";
     const genre = novelStore.getNovel(id)?.genre ?? "未设置";
@@ -227,7 +233,16 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
     }
   }, (value) => { novelStore.updateNovel(id, { coreConflict: value }); });
 
-  // 8. 大纲：根在 outline 阶段内挂大纲子实例（阶段指针与实际执行位置一致，
+  // 8. 剧情走向（核心冲突之后、大纲之前；独立可恢复子实例）。
+  // 旧会话分流：已有大纲子实例或大纲阶段结果的根沿原路径继续，不强制补录；
+  // 其余未完成根按新规则进入剧情步骤（不能只看根当前 stage，缓存重放会移动指针）。
+  channel.stage("plot-direction");
+  const plotDirection = await ensurePlotDirection(context, {
+    id, channel, novelStore, worldviewStore, plotDirectionStore,
+  });
+  const hasPlotDirection = plotDirection !== undefined;
+
+  // 9. 大纲：根在 outline 阶段内挂大纲子实例（阶段指针与实际执行位置一致，
   // 恢复列表展示的阶段即真实位置）
   channel.stage("outline");
   // 恢复时可能已在书库编辑过小说信息，以库内现值为准。
@@ -236,7 +251,10 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   const { genre, narrativePov, audience, coreConflict } = saved;
   // 包含确认期间从书库手动新增的角色，与大纲工具 list_characters 同源。
   const characters = characterStore.listCharacters(id).map(row => row.character);
-  const params: NovelParams = { genre, narrativePov, audience, coreConflict, worldview, characters };
+  const params: NovelParams = {
+    genre, narrativePov, audience, coreConflict, worldview, characters,
+    ...(hasPlotDirection ? { plotDirection } : {}),
+  };
   await stateStore.update(id, { status: "gathering", params });
 
   return context.runStage("outline", {}, () =>
@@ -411,10 +429,61 @@ async function runCharacterStage(
   return characters;
 }
 
+/**
+ * 剧情走向阶段：新根进入独立子实例；旧根（已有大纲子实例或大纲结果且从未
+ * 创建剧情子实例）沿原路径继续，不强制补录。阶段结果与正式记录必须一致：
+ * 有交付凭据却缺正式行时报数据不一致，不拿检查点冒充。
+ */
+async function ensurePlotDirection(
+  context: WorkflowContext,
+  options: {
+    id: string;
+    channel: UiChannel;
+    novelStore: NovelStore;
+    worldviewStore: WorldviewStore;
+    plotDirectionStore: PlotDirectionStore;
+  },
+): Promise<PlotDirection | undefined> {
+  const delivered = context.stageResult<{ novelId: string }>("plot_direction");
+  const formal = options.plotDirectionStore.get(options.id);
+  if (delivered && !formal) {
+    throw new Error("数据不一致：已有剧情走向阶段交付凭据，但缺少正式记录");
+  }
+  if (delivered && formal) return formal.direction;
+
+  const children = context.store.listChildren(context.id);
+  const hasPlotChild = children.some((child) => child.kind === "plot-direction");
+  const legacy = !hasPlotChild
+    && (children.some((child) => child.kind === "outline")
+      || context.stageResult("outline") !== undefined);
+  if (legacy) {
+    // 旧会话：剧情走向未采集（可能为 null），大纲按原逻辑继续
+    return formal?.direction;
+  }
+
+  options.channel.notify("\n【5/5】剧情走向");
+  await context.runStage("plot_direction", {}, () =>
+    context.runChild(
+      { callKey: "plot-direction", kind: "plot-direction" },
+      (child) => runPlotDirectionChild(child, {
+        channel: options.channel,
+        novelId: options.id,
+        novelStore: options.novelStore,
+        worldviewStore: options.worldviewStore,
+        plotDirectionStore: options.plotDirectionStore,
+      }),
+    ));
+  const stored = options.plotDirectionStore.get(options.id);
+  if (!stored) {
+    throw new Error("剧情走向已确认但缺少正式记录，无法继续大纲");
+  }
+  return stored.direction;
+}
+
 /** 大纲阶段：数量 → 大纲子实例（提案、建树、地点、角色、伏笔）→ 收尾 state。 */
 async function finishOutlineStage(
   context: WorkflowContext,
-  options: Omit<CreateStageOptions, "existing"> & {
+  options: Omit<CreateStageOptions, "existing" | "plotDirectionStore"> & {
     params: NovelParams;
     novelName: string | undefined;
   },

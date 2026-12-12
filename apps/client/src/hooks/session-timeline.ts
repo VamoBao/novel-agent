@@ -1,7 +1,7 @@
-import type { Activity, AgentMessage, Stage, View } from "@novel/shared";
+import type { Activity, AgentMessage, ClientAnswer, Stage, View } from "@novel/shared";
 
 export type SessionRequest = Extract<AgentMessage, { type: "request" }>;
-export type SessionAnswer = string | string[] | boolean | number;
+export type SessionAnswer = ClientAnswer;
 interface EntryBase { key: number; stage: Stage | null }
 export type TimelineEntry = EntryBase & (
   | { kind: "notify"; text: string; tone?: "error" }

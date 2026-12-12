@@ -6,7 +6,7 @@
 
 ## 进行中
 
-暂无。
+- 2026-12-12 剧情走向实施中。create 在核心冲突与大纲之间挂 `plot-direction` 子实例（`mode → compose → persist`），支持手动提交、按描述生成、受限润色、暂存与请求/候选检查点恢复；正式记录写入 SQLite v33 `plot_directions`，首次与重生成大纲注入同一终稿，旧会话按持久化证据分流。T4 定向测试通过；T6 断点矩阵与入口复验待继续。[设计规格](../../../../docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [实现计划](../../../../docs/superpowers/plans/2026-12-12-plot-direction.md)
 
 ## 已完成
 

@@ -51,7 +51,7 @@ test.each(["outline", "chapter", "preview", "legacy-preview"] as const)(
           ...(scenario === 'preview' ? {recoverActNodeIds: ['act2', 'act3']} : {})};
         const node = (id, parentId, type, name, sort) => ({id, parentId, type, name, sort,
           summary: '概述', keyPlotPoints: [], characterIds: null});
-        const detail = {novel: {id: 'novel'}, worldview: null, characters: [], migrations: [], migrationVersions: [],
+        const detail = {novel: {id: 'novel'}, worldview: null, plotDirection: null, characters: [], migrations: [], migrationVersions: [],
           documents: [], foreshadows: [entry], locations: [], styleReferences: [], outlineNodes: [
             node('part', null, 'part', '上部', 1), node('act1', 'part', 'act', '埋设幕', 1),
             node('act2', 'part', 'act', '释疑幕', 2), node('act3', 'part', 'act', '终局幕', 3),

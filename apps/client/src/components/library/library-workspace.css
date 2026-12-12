@@ -206,6 +206,17 @@
 .worldview-rules li { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
 .worldview-rules li > span { color: var(--accent); font-size: var(--font-xs); font-variant-numeric: tabular-nums; margin-top: 3px; }
 .worldview-rules li > p { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; }
+.profile-text { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plot-direction-frames { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.plot-direction-frames li { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
+.plot-direction-frames li > span { color: var(--accent); font-size: var(--font-xs); font-variant-numeric: tabular-nums; margin-top: 3px; }
+.plot-direction-frames li > p { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plot-direction-constraints { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.plot-direction-constraints li { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
+.plot-direction-constraints li > p { margin: 0; font-size: var(--font-md); line-height: 1.8; overflow-wrap: anywhere; }
+.plot-constraint-kind { flex: none; padding: 2px 8px; border-radius: 999px; font-size: var(--font-xs); line-height: 1.7; white-space: nowrap; }
+.plot-constraint-kind.must { color: var(--success); background: var(--bg-success-subtle); }
+.plot-constraint-kind.must_not { color: var(--danger); background: var(--bg-danger-subtle); }
 .browse-app .preview .browse-empty { min-height: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 44px 28px; text-align: center; }
 .browse-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; margin-bottom: 20px; background: var(--bg-accent-subtle); color: var(--accent); border-radius: 20px; }
 .browse-empty h2 { font-size: var(--font-xl); font-weight: 600; line-height: 1.7; margin: 0 0 10px; }

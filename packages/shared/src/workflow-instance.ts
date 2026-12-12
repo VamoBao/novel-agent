@@ -11,7 +11,7 @@ import { z } from "zod";
  * owner_token 等）留在 agent 侧 state 层，不进客户端载荷。
  */
 
-/** 实例种类：根四类 + 子八类。kind 决定输入、阶段枚举、合法边与结果 schema。 */
+/** 实例种类：根四类 + 子九类。kind 决定输入、阶段枚举、合法边与结果 schema。 */
 export const workflowKindSchema = z.enum([
   // 根
   "create",
@@ -21,6 +21,7 @@ export const workflowKindSchema = z.enum([
   // 子
   "worldview",
   "character",
+  "plot-direction",
   "outline",
   "chapter-plan",
   "auto-characters",
@@ -57,7 +58,7 @@ export type WorkflowFailureReason = z.infer<typeof workflowFailureReasonSchema>;
  * 由 checkpoint 直接复用。complete 时保留最后阶段。
  */
 export const WORKFLOW_STAGES: Record<WorkflowKind, readonly string[]> = {
-  create: ["name", "type", "pov", "audience", "confirm_basics", "worldview", "character", "conflict", "outline"],
+  create: ["name", "type", "pov", "audience", "confirm_basics", "worldview", "character", "conflict", "plot_direction", "outline"],
   "plan-chapters": [
     "context",
     "plan",
@@ -72,6 +73,7 @@ export const WORKFLOW_STAGES: Record<WorkflowKind, readonly string[]> = {
   "polish-character": ["validate_form", "polish", "store_result"],
   worldview: ["description", "collect", "persist"],
   character: ["description", "build_card", "persist"],
+  "plot-direction": ["mode", "compose", "persist"],
   outline: ["size", "propose", "save_tree", "locations", "auto_characters", "foreshadows"],
   "chapter-plan": ["prepare", "propose", "accept"],
   "auto-characters": ["resolve_names", "fill_cards", "summarize"],
@@ -84,12 +86,13 @@ export const WORKFLOW_STAGES: Record<WorkflowKind, readonly string[]> = {
  * 创建子实例时校验，kind 不符即拒绝（防止任意嵌套）。
  */
 export const WORKFLOW_CHILD_KINDS: Record<WorkflowKind, readonly WorkflowKind[]> = {
-  create: ["worldview", "character", "outline"],
+  create: ["worldview", "character", "plot-direction", "outline"],
   "plan-chapters": ["chapter-plan", "auto-characters", "refine-recoveries"],
   "regen-outline": ["outline"],
   "polish-character": [],
   worldview: ["react-loop"],
   character: ["react-loop"],
+  "plot-direction": [],
   outline: ["react-loop", "auto-characters"],
   "chapter-plan": ["react-loop"],
   "auto-characters": ["react-loop"],

@@ -53,6 +53,7 @@ import { DocumentStore } from "./state/document-store";
 import { ForeshadowStore, type StoredForeshadow } from "./state/foreshadow-store";
 import { LocationStore } from "./state/location-store";
 import { StyleReferenceStore } from "./state/style-reference-store";
+import { PlotDirectionStore } from "./state/plot-direction-store";
 import { queryTokenUsage } from "./state/token-usage-store";
 import { OUTPUT_DIR, outlineFilePath } from "./output/outline-writer";
 import { readDocumentArtifact, removeDocumentArtifact } from "./output/document-writer";
@@ -125,6 +126,8 @@ export function buildNovelDetail(
     throw new Error(`小说不存在：${novelId}`);
   }
   const worldview = new WorldviewStore(db).getWorldview(novelId)?.worldview ?? null;
+  // 剧情走向正式记录（只读）：未采集为 null；损坏时显式报错，不拿检查点冒充
+  const plotDirection = new PlotDirectionStore(db).get(novelId)?.direction ?? null;
   const characters = new CharacterStore(db)
     .listCharacters(novelId)
     .map((stored) => toCharacterEntry(stored));
@@ -189,6 +192,7 @@ export function buildNovelDetail(
       chapterLengthMax: novel.chapterLengthMax,
     },
     worldview,
+    plotDirection,
     characters,
     migrations,
     migrationVersions,

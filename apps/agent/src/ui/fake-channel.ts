@@ -1,12 +1,25 @@
-import type { Activity, Stage, View } from "@novel/shared";
+import {
+  plotDirectionAnswerSchema,
+  type Activity,
+  type PlotDirectionAnswer,
+  type PlotDirectionAsk,
+  type Stage,
+  type View,
+} from "@novel/shared";
 import { UserAbortedError } from "./aborted";
 import type { UiChannel } from "./channel";
 
 /** 脚本化应答：任意 ask* 按 FIFO 顺序消费；null 模拟通道关闭（askLine 得 null，其余抛 UserAbortedError） */
-export type ScriptedAnswer = string | string[] | boolean | number | null;
+export type ScriptedAnswer =
+  | string
+  | string[]
+  | boolean
+  | number
+  | PlotDirectionAnswer
+  | null;
 
 export interface FakeChannelCall {
-  method: "askLine" | "askText" | "askSelect" | "askMultiSelect" | "askConfirm" | "askInt";
+  method: "askLine" | "askText" | "askSelect" | "askMultiSelect" | "askConfirm" | "askInt" | "askPlotDirection";
   prompt: string;
 }
 
@@ -20,6 +33,8 @@ export class FakeChannel implements UiChannel {
   readonly notifies: string[] = [];
   readonly stages: Stage[] = [];
   readonly activities: Activity[] = [];
+  /** 剧情走向提问快照（断言表单/方式/允许动作） */
+  readonly plotDirectionAsks: PlotDirectionAsk[] = [];
 
   activity(activity: Activity): void {
     this.activities.push(activity);
@@ -101,6 +116,21 @@ export class FakeChannel implements UiChannel {
       );
     }
     return answer;
+  }
+
+  async askPlotDirection(ask: PlotDirectionAsk): Promise<PlotDirectionAnswer> {
+    this.calls.push({ method: "askPlotDirection", prompt: ask.prompt });
+    this.plotDirectionAsks.push(structuredClone(ask));
+    const answer = this.take();
+    if (answer === null) throw new UserAbortedError();
+    const parsed = plotDirectionAnswerSchema.safeParse(answer);
+    if (!parsed.success) {
+      throw new Error(`FakeChannel：剧情走向应答不合法（${parsed.error.issues[0]?.message ?? "未知错误"}）`);
+    }
+    if (!ask.actions.includes(parsed.data.action)) {
+      throw new Error(`FakeChannel：剧情走向动作 ${parsed.data.action} 不在本次允许范围内`);
+    }
+    return parsed.data;
   }
 
   notify(text: string): void {

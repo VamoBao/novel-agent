@@ -1,7 +1,7 @@
-import { Compass, Flag, Globe, Heart, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
+import { Compass, Flag, Globe, Heart, ListOrdered, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Character, Worldview } from "@novel/shared";
+import { PLOT_DIRECTION_CONSTRAINT_KIND_LABELS, type Character, type PlotDirection, type Worldview } from "@novel/shared";
 
 function ProfileSection({ title, icon: Icon, note, children }: {
   title: string; icon: LucideIcon; note?: string; children: ReactNode;
@@ -62,6 +62,48 @@ export function WorldviewProfile({ worldview }: { worldview: Worldview }) {
       <ol className="worldview-rules">{worldview.taboos.map((taboo, index) =>
         <li key={index}><span aria-hidden>{String(index + 1).padStart(2, "0")}</span><p>{taboo}</p></li>,
       )}</ol>
+    </ProfileSection>
+  </>;
+}
+
+/** 剧情走向只读预览：起始 / 整体走向 / 结局全文、编号关键帧与带文字方向的约束 */
+export function PlotDirectionProfile({ direction }: { direction: PlotDirection }) {
+  return <>
+    <section className="viewcard profile-identity" aria-label="剧情走向">
+      <span className="profile-avatar"><Compass size={25} aria-hidden /></span>
+      <div className="profile-identity-content">
+        <p className="profile-eyebrow">全书走向</p>
+        <h3>剧情走向</h3>
+        <div className="profile-tags">
+          <span>起始 → 转折 → 结局</span>
+          <span>{direction.keyFrames.length} 个关键帧</span>
+        </div>
+      </div>
+      <span className="profile-readonly"><LockKeyhole size={12} aria-hidden />只读</span>
+    </section>
+    <ProfileSection title="起始" icon={Flag}>
+      <p className="profile-text">{direction.opening}</p>
+    </ProfileSection>
+    <ProfileSection title="整体走向" icon={Compass}>
+      <p className="profile-text">{direction.trajectory}</p>
+    </ProfileSection>
+    <ProfileSection title="结局" icon={Flag}>
+      <p className="profile-text">{direction.ending}</p>
+    </ProfileSection>
+    <ProfileSection title="关键帧" icon={ListOrdered} note="按故事顺序落实到大纲各幕；一个关键帧可以跨多幕。">
+      <ol className="plot-direction-frames">{direction.keyFrames.map((frame, index) =>
+        <li key={index}><span aria-hidden>{String(index + 1).padStart(2, "0")}</span><p>{frame}</p></li>,
+      )}</ol>
+    </ProfileSection>
+    <ProfileSection title="约束限制" icon={ShieldCheck}>
+      {direction.constraints.length > 0 ? (
+        <ul className="plot-direction-constraints">{direction.constraints.map((item, index) =>
+          <li key={index}>
+            <span className={`plot-constraint-kind ${item.kind}`}>{PLOT_DIRECTION_CONSTRAINT_KIND_LABELS[item.kind]}</span>
+            <p>{item.text}</p>
+          </li>,
+        )}</ul>
+      ) : <p className="profile-note">未设置约束</p>}
     </ProfileSection>
   </>;
 }

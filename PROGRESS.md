@@ -6,7 +6,7 @@
 
 ## 进行中
 
-暂无。
+- 2026-12-12 剧情走向实施中。T1–T5 主体已实现：shared 五字段契约与规范化、SQLite v33 `plot_directions`、协议 v9 表单应答、剧情子 Agent（手动 / AI 生成 / 受限润色 / 检查点恢复）、create 阶段挂接与旧会话分流、首次与重生成大纲注入、书库只读节点。类型检查与 Lint 通过，新增定向测试通过；T6 端到端断点矩阵、Electron 视觉验收与模块文档归并待继续。设计与计划见 [规格](docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [实施计划](docs/superpowers/plans/2026-12-12-plot-direction.md)。
 
 ## 待办
 

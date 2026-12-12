@@ -6,6 +6,7 @@ export const CREATION_STEPS: { stage: Stage | null; label: string; description: 
   { stage: "worldview", label: "世界观", description: "搭建故事发生的世界，让想象有迹可循。" },
   { stage: "character", label: "角色设定", description: "从主角开始，赋予每个人物欲望、困境与方向。" },
   { stage: "conflict", label: "核心冲突", description: "找到推动人物行动、让故事持续向前的力量。" },
+  { stage: "plot-direction", label: "剧情走向", description: "定下故事从哪里开始、经历哪些转折、最后停在哪里。" },
   { stage: "outline", label: "故事大纲", description: "把世界、人物与冲突，编织成完整的故事脉络。" },
 ];
 

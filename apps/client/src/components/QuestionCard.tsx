@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { PenLine } from "lucide-react";
-import type { AgentMessage, Ask } from "@novel/shared";
+import type { AgentMessage, Ask, ClientAnswer } from "@novel/shared";
 import { ViewCard } from "./ViewCard";
 import { CreationQuestion } from "./creation/CreationQuestion";
 
 type RequestMsg = Extract<AgentMessage, { type: "request" }>;
-type Answer = string | string[] | boolean | number;
+type Answer = ClientAnswer;
 
 /** 当前待答问题卡：按 ask 类型切换输入控件；confirm 的内嵌视图渲染在提问上方 */
 export function QuestionCard({
@@ -23,7 +23,7 @@ export function QuestionCard({
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
 
-  if (appearance === "workbench") return <CreationQuestion key={request.id} request={request} onAnswer={onAnswer} autoFocus={autoFocus} />;
+  if (appearance === "workbench" || ask.type === "plot-direction") return <CreationQuestion key={request.id} request={request} onAnswer={onAnswer} autoFocus={autoFocus} />;
 
   switch (ask.type) {
     case "line":
