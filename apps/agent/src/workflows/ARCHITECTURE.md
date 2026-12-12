@@ -189,6 +189,8 @@ apps/agent/src/workflows/
 
 首次生成大纲由 create 在剧情阶段交付后读取正式记录，随 `NovelParams.plotDirection` 注入；重生成在 `regen-outline` 的 `load_context` 一并缓存同书正式值，恢复使用该次快照。两入口共用 `OutlineContext.plotDirection`，未采集时省略字段与专属指令，保持旧提示词。
 
+验收分三层：`plot-direction-agent/index.test.ts` 覆盖单连接的 compose 循环、输入快照与检查点；`plot-direction-recovery.test.ts` 跨连接覆盖 R1–R10、旧会话兼容、交付凭据缺正式行与并发接管；`plot-direction-entry.test.ts` 用真实 CLI / headless 进程验证手填提交，并以本地 HTTP 模型替身验证脚本化生成后作者改写入库。
+
 ## subAgent 协作协议（确认门四 Agent 共性，auto-character-agent 例外见末条）
 
 - **执行活动（2026-11-09）**：世界观、角色、大纲、自动角色补全入口传 activity 配置给通用 ReAct 运行器；createNovel 的受众分析与冲突归一化经 runAgentActivity 报告单轮模型活动。UiChannel 可选 activity 出口仅用于观察，确认门和原有消息缓存/落库语义保持；协议 v3、工具 ALS 提问归属与客户端工作台说明见根 ARCHITECTURE.md「新建小说卡片工作台」。

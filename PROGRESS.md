@@ -6,13 +6,15 @@
 
 ## 进行中
 
-- 2026-12-12 剧情走向实施中。T1–T5 主体已实现：shared 五字段契约与规范化、SQLite v33 `plot_directions`、协议 v9 表单应答、剧情子 Agent（手动 / AI 生成 / 受限润色 / 检查点恢复）、create 阶段挂接与旧会话分流、首次与重生成大纲注入、书库只读节点。类型检查与 Lint 通过，新增定向测试通过；T6 端到端断点矩阵、Electron 视觉验收与模块文档归并待继续。设计与计划见 [规格](docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [实施计划](docs/superpowers/plans/2026-12-12-plot-direction.md)。
+（暂无）
 
 ## 待办
 
 - [ ] 2026-12-08 确认当前正文生成及校审 Agent 的各步骤是否均已入库，核对断点持久化覆盖情况以支撑中断后的恢复执行（涉及 `apps/agent/src/workflows/agents/chapter-writing-agent/`、`apps/agent/src/state/chapter-review-store.ts` 等；同步登记于 [正文 Agent 进度](apps/agent/src/workflows/agents/chapter-writing-agent/PROGRESS.md)）。
 
 ## 已完成
+
+- 2026-12-12 [feat] 剧情走向已完成（A1–A5；A6 的客户端组件与生产构建通过，Electron 真实窗口视觉待补）。新建小说在核心冲突与大纲之间新增必填步骤：shared 五字段契约与规范化、SQLite v33 `plot_directions` 每书一行只读正式记录、协议 v9 动作联合、剧情子 Agent（手动 / 生成 / 受限润色 / editing·requesting·review 检查点）、create 阶段挂接与旧会话分流、首次与重生成大纲注入、Electron 表单与书库只读节点。T6 新增跨连接断点矩阵 `plot-direction-recovery.test.ts`（20 项覆盖 R1–R10、旧会话兼容与交付缺正式行）和入口复验 `plot-direction-entry.test.ts`（真实 CLI 手填、headless 手填、本地 HTTP 模型替身生成后改写）。类型检查、Lint、客户端生产构建通过；全量 1102 项中 1101 通过，唯一失败为 Linux / Bun 1.4.5 下既有的 headless 收尾退出用例（已在基线 `1cd31bc` 复现，与本次无关）。Electron 浅暗 / 宽窄真实窗口视觉验收因环境缺少 `libglib-2.0.so.0` 与 X11 未执行，真实线上模型未访问。设计与验收记录见 [规格](docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [实施计划](docs/superpowers/plans/2026-12-12-plot-direction.md)。
 
 - 2026-12-11 [fix] 缺陷 3b 已解决（A1–A6）。三个规划入口按库内 ID 和声明引用角色，作者可归并。v31 按根实例恢复补卡，整幕原子绑定，章卡、正文、校审与修复使用逐章作用。旧章保留正文，缺名单禁止生成。类型检查、Lint 和全量 1026 项测试通过。脚本化规划与 SQLite 覆盖归并、冲突、升级、回滚和恢复。真实 SDK 采用模拟 HTTP，未访问线上模型。Electron 组件在 480 与 1100 像素宽的浅暗主题下检查。 [设计规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md) · [实施计划](docs/superpowers/plans/2026-12-11-chapter-character-identity.md)
   - 2026-12-11 复审修复。v32 按大纲版本保存作者归并的身份，章节规划、正文和校审按需读取。冲突改名经作者复核后同步规划文本，恢复沿用已批准的决定。三个入口按实际结果通报新建和复用。定向 217 项、全量 1032 项通过，类型检查和 Lint 通过。使用脚本化模型与 SQLite 验证无伏笔归并、换版隔离、改名回滚与续跑、混合建卡统计和 v31 升级。
@@ -23,9 +25,10 @@
 
 - 2026-12-10 [docs] 清理已实现的设计规格与过期文档：删除 `docs/superpowers/` 下 58 份已全部落地的 specs / plans，以及一次性排查记录 `docs/macos-window-move.md`；README、DECISIONS、根与模块 PROGRESS、workflows 与 client 架构文档中的失效链接统一改为「见 Git 历史」，保留原有验收数字与决策背景。仅文档变更，未改代码。
 
-- 2026-12-10 [feat] 世界观确认门与按反馈修订（复杂需求，设计规格与实现计划见 Git 历史，决策见 DECISIONS）。世界观入库前必经作者确认：`submit_worldview` 首次携带整稿、可选字段必须显式给出，确认即写带格式标记的接纳凭据，写库仍在 `persist` 阶段与阶段推进同事务；拒绝时按标点切分反馈短句，模型经 `revise_worldview` 按字段批量修订（整批成功或整批拒绝，禁忌按序号加原文定位），提交前核对每个短句被处理或标为无需修改，确认卡逐处列出响应的短句、字段与新旧值及未采纳项；入库后不再重复展示。草稿由工具结果携带的快照重建（取版本号最大者），确认进行中的并行修改与重复提交被拒，步数用尽时由代码兜底出确认卡。任务 1~7 完成；全量 1013 项（90 文件）、四工程 typecheck、lint 通过；Electron 浅暗与宽窄目视检查未在本机执行，真实模型人工验收待进行。遗留：`runReactAgent` 未设 `toolCallConcurrency`，角色 Agent 的写字段与终态工具存在同类并发窗口（已登记后续建议）。
 
 ## 历史归档
+
+- 2026-12-10 [归档摘要] 世界观确认门与按反馈修订落地：`submit_worldview` 首次携带整稿并必填可选键，确认后写带格式标记的接纳凭据；拒绝时按标点短句反馈、经 `revise_worldview` 整批修订，提交前核对短句处理情况，步数用尽由代码兜底确认卡。当时全量 1013 项、四工程 typecheck / lint 通过，Electron 目视与真实模型人工验收未执行。完整记录见 Git 历史。
 
 - 2026-12-09 [归档摘要] 根架构改为索引，模块文档分层维护。正文校审过程改为单行步骤条和独立问题清单，保留问题详情与修复历史。详见 Git 历史。
 

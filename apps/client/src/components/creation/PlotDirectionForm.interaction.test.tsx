@@ -48,7 +48,10 @@ test("剧情走向表单：空表单阻止提交、暂存可保存草稿、生�
     const constraints=box.querySelectorAll('.plot-constraint-row').length;
     await clickText('确认提交');
     const submitted=submitSent.at(-1);
-    const result={noticeShown,blocked,errorShown,draft,generateBlocked,overwritePrompted,generate,frames,constraints,submitted};
+    // 提交锁：同一请求内重复点击不再发送第二次
+    await clickText('确认提交');
+    const doubleSubmit=submitSent.length;
+    const result={noticeShown,blocked,errorShown,draft,generateBlocked,overwritePrompted,generate,frames,constraints,submitted,doubleSubmit};
     await act(async()=>root.unmount());await dom.happyDOM.close();
     process.stdout.write(JSON.stringify(result));
   `;
@@ -77,6 +80,7 @@ test("剧情走向表单：空表单阻止提交、暂存可保存草稿、生�
   });
   expect(result.frames).toBe(2);
   expect(result.constraints).toBe(1);
+  expect(result.doubleSubmit).toBe(1);
   expect(result.submitted).toMatchObject({
     id: 4,
     value: {

@@ -8,9 +8,9 @@ novel-agent 是 Bun workspace monorepo：Electron 客户端（`apps/client`）�
 
 [共享引用与协议](packages/shared/ARCHITECTURE.md#角色引用) → [三个规划入口](apps/agent/src/workflows/ARCHITECTURE.md#规划中的角色身份) → [SQLite v32](apps/agent/ARCHITECTURE.md#登场存储与恢复) → [确认与章卡](apps/client/ARCHITECTURE.md#角色归并与章卡)。正文与校审使用同一份有序名单。详见[缺陷 3b 规格](docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md)。
 
-## 剧情走向（2026-12-12，实施中）
+## 剧情走向（2026-12-12，已完成）
 
-新建小说在核心冲突与大纲之间增加必填的剧情走向步骤（起始 / 整体走向 / 结局 / 有序关键帧 / 约束限制）。作者可手动填写或根据描述生成，AI 结果可编辑、润色与撤回；确认后每书写入一份只读正式记录（SQLite v33 `plot_directions`），首次生成与重生成大纲都读取同一终稿，书库在「大纲」前提供独立只读节点。实现位于 shared `plot-direction` 契约、agent `plot-direction-agent` 子实例与 create 编排、协议 v9 表单应答、客户端 `PlotDirectionForm` 与 `PlotDirectionProfile`。设计见[规格](docs/superpowers/specs/2026-12-12-plot-direction-design.md)，T6 端到端与断点复验待继续。
+新建小说在核心冲突与大纲之间增加必填的剧情走向步骤（起始 / 整体走向 / 结局 / 有序关键帧 / 约束限制）。作者可手动填写或根据描述生成，AI 结果可编辑、润色与撤回；确认后每书写入一份只读正式记录（SQLite v33 `plot_directions`），首次生成与重生成大纲都读取同一终稿，书库在「大纲」前提供独立只读节点。实现位于 shared `plot-direction` 契约、agent `plot-direction-agent` 子实例与 create 编排、协议 v9 表单应答、客户端 `PlotDirectionForm` 与 `PlotDirectionProfile`。R1–R10 跨连接断点矩阵与 CLI / headless 入口复验见[实现计划](docs/superpowers/plans/2026-12-12-plot-direction.md)。
 
 ## 文档目录
 

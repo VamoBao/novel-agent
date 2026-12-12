@@ -1,6 +1,6 @@
 # 剧情走向设计规格
 
-2026-12-12 · 实施中（T1–T5 主体完成，T6 验收待继续） · [实现计划与任务包](../plans/2026-12-12-plot-direction.md) · [工作流架构](../../../apps/agent/src/workflows/ARCHITECTURE.md)
+2026-12-12 · 已完成（T1–T6；A6 的 Electron 视觉验收待补，详见实现计划验收记录） · [实现计划与任务包](../plans/2026-12-12-plot-direction.md) · [工作流架构](../../../apps/agent/src/workflows/ARCHITECTURE.md)
 
 ## 1. 作者要完成什么
 
@@ -134,3 +134,7 @@
 | A4 | 新库及 v32 升级正确，旧书、未开始大纲及已进入大纲的历史会话分别通过兼容用例，删除整书清理记录 |
 | A5 | 首次与重生成实际模型输入含同份五字段与方向规则，旧书无空注入。大纲确认、修订与版本切换回归通过 |
 | A6 | 书库独立节点只读，未提交不可见。CLI、协议、Electron 表单及只读预览通过交互、浅暗主题与宽窄窗口验收 |
+
+## 10. 验收记录（2026-12-12）
+
+R1–R10 由 `apps/agent/src/workflows/plot-direction-recovery.test.ts` 以「关闭连接 → 重开同一文件库 → 原根恢复」方式逐窗口覆盖，并补旧会话兼容与「有交付凭据但缺正式行」断言；CLI / headless 手填与脚本化模型生成后改写见 `apps/agent/src/workflows/plot-direction-entry.test.ts`。A1–A5 通过；A6 的客户端组件交互与生产构建通过，Electron 浅暗 / 暗色与 900/1600/640 宽度的真实窗口验收因运行环境缺少 `libglib-2.0.so.0` 与 X11 未执行。全量测试、既有环境失败与未做项见[实现计划验收记录](../plans/2026-12-12-plot-direction.md#t6-验收记录)。
