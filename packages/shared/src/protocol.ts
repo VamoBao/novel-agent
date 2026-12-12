@@ -11,7 +11,7 @@ import { viewSchema } from "./views";
 import { activitySchema } from "./activity";
 
 /** stdio JSON 行协议版本；hello 时不一致由 client 拒绝继续 */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 /** 创作流程阶段（client 侧阶段导航与进度展示用）；plot-direction 为剧情走向步骤
  *  （核心冲突之后、大纲之前），chapter 为单幕章节规划会话阶段，不进新建小说全流程 */
@@ -117,6 +117,7 @@ export const plotDirectionAnswerSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("saveDraft"),
     form: plotDirectionDraftSchema,
+    description: z.string(),
   }),
   z.strictObject({
     action: z.literal("switchMode"),
@@ -132,6 +133,7 @@ export const plotDirectionAnswerSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("polish"),
     form: plotDirectionDraftSchema,
+    description: z.string().optional(),
   }),
   z.strictObject({
     action: z.literal("submit"),

@@ -23,7 +23,7 @@ import { model } from "../../../providers/agent-model";
 import type { UiChannel } from "../../../ui/channel";
 import { currentAbortSignal, currentCancellation } from "../../../agents/cancellation";
 import { runAgentActivity } from "../../../agents/activity";
-import type { WorkflowContext } from "../../../agents/workflow-context";
+import { ModelOutputError, type WorkflowContext } from "../../../agents/workflow-context";
 import type { NovelStore } from "../../../state/novel-store";
 import type { WorldviewStore } from "../../../state/worldview-store";
 import type { PlotDirectionStore } from "../../../state/plot-direction-store";
@@ -101,16 +101,15 @@ export async function runPlotDirectionChild(
     return mode;
   });
 
-  await child.runStage<PlotDirection>("compose", {}, () => composePlotDirection(child, options, initialMode));
-
-  return child.runStageTx("persist", {}, () => {
-    const direction = child.stageResult<PlotDirection>("compose");
-    if (!direction) throw new Error("剧情走向终稿缺失，无法入库");
-    const saved = options.plotDirectionStore.saveOnce(options.novelId, direction);
-    // 入库后展示一次只读成果（缓存阶段不重复展示）
-    options.channel.present({ kind: "plot-direction", direction: saved.direction });
+  const direction = await child.runStage<PlotDirection>("compose", {}, () => composePlotDirection(child, options, initialMode));
+  const alreadySaved = child.stageResult("persist") !== undefined;
+  const delivery = child.runStageTx("persist", {}, () => {
+    options.plotDirectionStore.saveOnce(options.novelId, direction);
     return { novelId: options.novelId };
   });
+  // 等正式记录和阶段结果一起提交后再展示，命中缓存不重复发送。
+  if (!alreadySaved) options.channel.present({ kind: "plot-direction", direction });
+  return delivery;
 }
 
 /** 当前检查点；缺失返回 undefined，损坏显式报错（不拿猜测值恢复） */
@@ -250,7 +249,7 @@ async function composePlotDirection(
       }
       if (answer.action === "saveDraft") {
         mode = pending.mode;
-        description = pending.description;
+        description = answer.description;
         original = pending.original;
         form = structuredClone(answer.form);
         writeCheckpoint(child, editingCheckpoint({ mode, form, description, original, operation: pending.operation }));
@@ -285,6 +284,7 @@ async function composePlotDirection(
     switch (answer.action) {
       case "saveDraft": {
         form = structuredClone(answer.form);
+        description = answer.description;
         writeCheckpoint(child, editingCheckpoint({ mode, form, description, original, operation }));
         notice = "已暂存。";
         break;
@@ -311,9 +311,9 @@ async function composePlotDirection(
         operation += 1;
         const request = {
           action: "generate" as const,
-          form: structuredClone(form),
+          form: structuredClone(answer.form),
           description: answer.description,
-          original: structuredClone(form),
+          original: structuredClone(answer.form),
           snapshot,
         };
         writeCheckpoint(child, {
@@ -341,6 +341,7 @@ async function composePlotDirection(
           break;
         }
         const snapshot = loadSnapshot(options);
+        description = answer.description ?? description;
         operation += 1;
         const request = {
           action: "polish" as const,
@@ -400,17 +401,23 @@ async function performRequest(
     return plotDirectionSchema.parse(generated);
   }
   const original = plotDirectionSchema.parse(request.form);
-  const output = await runAgentActivity(
+  return runAgentActivity(
     { channel: options.channel, name: "润色剧情走向", input: `润色当前剧情走向（${original.keyFrames.length} 个关键帧）` },
-    async () => (await generateObject({
-      model,
-      system: POLISH_SYSTEM_PROMPT,
-      prompt: polishPrompt(original, request.snapshot),
-      schema: plotDirectionPolishOutputSchema,
-      abortSignal: currentAbortSignal(),
-    })).object,
+    async () => {
+      const { object } = await generateObject({
+        model,
+        system: POLISH_SYSTEM_PROMPT,
+        prompt: polishPrompt(original, request.snapshot),
+        schema: plotDirectionPolishOutputSchema,
+        abortSignal: currentAbortSignal(),
+      });
+      try {
+        return applyPlotDirectionPolish(original, object);
+      } catch (cause) {
+        throw new ModelOutputError(cause instanceof Error ? cause.message : "润色结果不符合原稿要求", { cause });
+      }
+    },
   );
-  return applyPlotDirectionPolish(original, output);
 }
 
 /** 阶段结果读取（父级在子实例完成后读取完整终稿；不入库时用于校验） */

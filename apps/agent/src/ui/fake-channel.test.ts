@@ -68,9 +68,9 @@ describe("FakeChannel", () => {
       original: null,
       actions: ["saveDraft", "submit"] as const,
     };
-    const channel = new FakeChannel([{ action: "saveDraft", form }]);
+    const channel = new FakeChannel([{ action: "saveDraft", form, description: "" }]);
     expect(await channel.askPlotDirection({ ...ask, actions: [...ask.actions] }))
-      .toEqual({ action: "saveDraft", form });
+      .toEqual({ action: "saveDraft", form, description: "" });
     expect(channel.plotDirectionAsks).toHaveLength(1);
     expect(channel.calls.at(-1)?.method).toBe("askPlotDirection");
 

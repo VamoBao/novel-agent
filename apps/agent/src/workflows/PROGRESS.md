@@ -10,7 +10,8 @@
 
 ## 已完成
 
-- 2026-12-12 [feat] 剧情走向完成（A1–A5；A6 组件与构建通过、真实窗口视觉待补）。create 在核心冲突与大纲之间挂 `plot-direction` 子实例（`mode → compose → persist`），支持手动提交、按描述生成、受限润色、暂存与请求 / 候选检查点恢复；正式记录写入 SQLite v33 `plot_directions`，首次与重生成大纲注入同一终稿，旧会话按持久化证据分流。T6 新增 `plot-direction-recovery.test.ts`（20 项）以关库重开逐窗口覆盖 R1–R10、旧会话兼容与「有交付凭据缺正式行」，新增 `plot-direction-entry.test.ts`（3 项）用真实 CLI / headless 进程验证手填提交与脚本化模型生成后改写；全量 1102 项中 1101 通过，唯一失败为基线已有的 Linux headless 收尾退出用例。Electron 视觉验收因环境缺少图形库未执行。设计与验收记录见[规格](../../../../docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [计划](../../../../docs/superpowers/plans/2026-12-12-plot-direction.md)。
+- 2026-12-12 [feat] 剧情走向完成（A1–A5；A6 组件与构建通过、首轮未验证窗口）。create 在核心冲突与大纲之间挂 `plot-direction` 子实例（`mode → compose → persist`），支持手动提交、按描述生成、受限润色、暂存与请求 / 候选检查点恢复；正式记录写入 SQLite v33 `plot_directions`，首次与重生成大纲注入同一终稿，旧会话按持久化证据分流。T6 新增 `plot-direction-recovery.test.ts`（20 项）以关库重开逐窗口覆盖 R1–R10、旧会话兼容与「有交付凭据缺正式行」，新增 `plot-direction-entry.test.ts`（3 项）用真实 CLI / headless 进程验证手填提交与脚本化模型生成后改写；全量 1102 项中 1101 通过，唯一失败为基线已有的 Linux headless 收尾退出用例。Electron 视觉验收因环境缺少图形库未执行。设计与验收记录见[规格](../../../../docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [计划](../../../../docs/superpowers/plans/2026-12-12-plot-direction.md)。
+  - 2026-12-12 [fix] R2、R3 验证描述与草稿跨连接恢复，重新生成和撤回使用当次表单。润色读入约束，R9 验证缺帧时活动失败、父子失败分类及原稿恢复。R6 验证事务回滚不展示成果，重试成功只展示一次。定向测试通过。
 
 - 2026-12-11 [fix] 缺陷 3b 已解决（A1–A6）。三个规划入口按库内 ID 和声明引用角色，作者可归并。v31 按根实例恢复补卡，整幕原子绑定，章卡、正文、校审与修复使用逐章作用。旧章保留正文，缺名单禁止生成。类型检查、Lint 和全量 1026 项测试通过。脚本化规划与 SQLite 覆盖归并、冲突、升级、回滚和恢复。真实 SDK 采用模拟 HTTP，未访问线上模型。Electron 组件在 480 与 1100 像素宽的浅暗主题下检查。 [设计规格](../../../../docs/superpowers/specs/2026-12-11-chapter-character-identity-design.md) · [实施计划](../../../../docs/superpowers/plans/2026-12-11-chapter-character-identity.md)
   - 2026-12-11 复审修复。v32 按大纲版本保存作者归并的身份，章节规划、正文和校审按需读取。冲突改名经作者复核后同步规划文本，恢复沿用已批准的决定。三个入口按实际结果通报新建和复用。定向 217 项、全量 1032 项通过，类型检查和 Lint 通过。使用脚本化模型与 SQLite 验证无伏笔归并、换版隔离、改名回滚与续跑、混合建卡统计和 v31 升级。

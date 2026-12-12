@@ -291,6 +291,8 @@ apps/agent/src/
 
 ## 运行恢复接缝
 
+剧情走向的 CLI 暂存与协议 v10 应答一并传递描述和表单。切换方式、撤回或重试会丢弃未暂存输入时，CLI 先征求确认。模型响应通过 SDK 校验后若仍违反业务约束，工作流以 `ModelOutputError` 标记 `llm error`。
+
 运行实例存储、阶段原语、根调度与取消语义的完整设计在 [工作流架构](src/workflows/ARCHITECTURE.md) 的「Workflow 与 Agent 循环分层恢复」节，此处只记与 agent 运行时直接相关的边界：
 
 - `WorkflowInstanceStore` 与 `NovelStore.database` 共用同一 SQLite 连接。25→26 迁移在 immediate 事务内建 `workflow_instances` 并删除 `workflow_runs` / `workflow_steps` / `agent_message_traces`，旧运行记录全部舍弃、业务数据保留。

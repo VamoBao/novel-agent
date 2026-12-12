@@ -12,11 +12,11 @@ function describeAnswer(value: SessionAnswer): string | string[] {
     const answer = value as PlotDirectionAnswer;
     switch (answer.action) {
       case "saveDraft":
-        return `已暂存（关键帧 ${answer.form.keyFrames.length} 项）`;
+        return `请求暂存（关键帧 ${answer.form.keyFrames.length} 项）`;
       case "switchMode":
         return `切换方式：${PLOT_DIRECTION_MODE_LABELS[answer.mode]}`;
       case "restore":
-        return "恢复润色前内容";
+        return "恢复上次 AI 操作前的内容";
       case "retry":
         return "重试上次请求";
       case "generate":

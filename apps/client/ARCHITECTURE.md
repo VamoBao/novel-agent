@@ -129,8 +129,8 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 ### 剧情走向表单与只读节点（2026-12-12，已完成）
 
-- 协议 v9 新增 `plot-direction` 阶段与提问：`ask` 携带当前方式、草稿表单、描述、可恢复原稿、允许动作与暂存/中断提示；应答为 `saveDraft / switchMode / restore / retry / generate / polish / submit` 动作联合，主进程/preload 用 shared `clientAnswerSchema` 复验，不把对象塞进文本答案。
-- `components/creation/PlotDirectionForm.tsx` 在新建工作台内渲染五字段表单：三段多行文本、关键帧逐项增删与上下移、约束方向（必须出现 / 绝对不能出现）与内容、暂存、AI 生成、润色、恢复 AI 前内容、重试和确认提交。提交/润色前用 shared schema 本地预检并就地标注错误；切换方式、恢复或重新生成前若有未提交修改，先以卡内提示确认覆盖范围；提交后按钮锁防重复。`creation-content.ts` 与阶段导航加入步骤，`SessionTimeline` 把动作联合转为中文摘要，`ViewCard` 渲染提交后的只读成果。
+- 协议 v10 沿用 `plot-direction` 阶段与提问：`ask` 携带当前方式、草稿表单、描述、可恢复原稿、允许动作与暂存/中断提示；应答为 `saveDraft / switchMode / restore / retry / generate / polish / submit` 动作联合，暂存同时传递描述和草稿，润色携带当前描述。主进程/preload 用 shared `clientAnswerSchema` 复验，不把对象塞进文本答案。
+- `components/creation/PlotDirectionForm.tsx` 在新建工作台内渲染五字段表单：三段多行文本、关键帧和约束可逐项增删与上下移，约束方向与内容一起移动、暂存、AI 生成、润色、恢复 AI 前内容、重试和确认提交。提交/润色前用 shared schema 本地预检并就地标注错误；切换方式、恢复、重试或重新生成前若有未提交修改，先以卡内提示确认覆盖范围；提交后按钮锁防重复。`creation-content.ts` 与阶段导航加入步骤，`SessionTimeline` 把动作联合转为中文摘要，`ViewCard` 渲染提交后的只读成果。
 - 结构树在正式记录存在时、于「大纲」前显示独立只读「剧情走向」叶节点；`library/ReadOnlyProfiles.tsx` 的 `PlotDirectionProfile` 展示三段全文、编号关键帧和带文字方向的约束（无约束显示「未设置约束」）。未采集或未提交草稿不显示节点；不提供编辑、刷新生成、删除或写入 IPC。
 
 ### 章节规划卡片工作台（2026-11-11）

@@ -40,6 +40,20 @@ test("剧情走向表单：空表单阻止提交、暂存可保存草稿、生�
     const generate=generateSent.at(-1);
     await act(async()=>root.unmount());
 
+    root=createRoot(box);
+    const ordered={...full,constraints:[...full.constraints,{kind:'must',text:'查明真相'}]};
+    await act(async()=>root.render(createElement(PlotDirectionForm,{request:{id:3,ask:{type:'plot-direction',prompt:'填写剧情走向',mode:'generate',form:ordered,description:'原描述',original:null,actions:['saveDraft','switchMode','generate','polish','submit']}},onAnswer:(id,value)=>sent.push({id,value})})));
+    const desc=box.querySelector('textarea');
+    await act(async()=>{Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype,'value').set.call(desc,'新描述');desc.dispatchEvent(new dom.Event('input',{bubbles:true}));});
+    const move=(name)=>box.querySelector('[aria-label="'+name+'"]');
+    const edgesDisabled=move('上移约束 1').disabled&&move('下移约束 2').disabled;
+    await act(async()=>move('下移约束 1').click());
+    const firstAfterMove=move('约束 1 内容').value;
+    await act(async()=>move('上移约束 2').click());
+    await clickText('暂存');
+    const saved=sent.at(-1).value;
+    await act(async()=>root.unmount());
+
     box.textContent='';
     const submitSent=[];
     root=createRoot(box);
@@ -51,7 +65,7 @@ test("剧情走向表单：空表单阻止提交、暂存可保存草稿、生�
     // 提交锁：同一请求内重复点击不再发送第二次
     await clickText('确认提交');
     const doubleSubmit=submitSent.length;
-    const result={noticeShown,blocked,errorShown,draft,generateBlocked,overwritePrompted,generate,frames,constraints,submitted,doubleSubmit};
+    const result={noticeShown,blocked,errorShown,draft,generateBlocked,overwritePrompted,generate,frames,constraints,submitted,doubleSubmit,edgesDisabled,firstAfterMove,saved};
     await act(async()=>root.unmount());await dom.happyDOM.close();
     process.stdout.write(JSON.stringify(result));
   `;
@@ -73,6 +87,12 @@ test("剧情走向表单：空表单阻止提交、暂存可保存草稿、生�
   expect(result.errorShown).toBe(true);
   expect(result.draft).toMatchObject({ id: 1, value: { action: "saveDraft" } });
   expect(result.generateBlocked).toBe(true);
+  expect(result.edgesDisabled).toBe(true);
+  expect(result.firstAfterMove).toBe("查明真相");
+  expect(result.saved).toMatchObject({
+    action: "saveDraft", description: "新描述",
+    form: { constraints: [{ kind: "must_not", text: "父亲复活" }, { kind: "must", text: "查明真相" }] },
+  });
   expect(result.overwritePrompted).toBe(true);
   expect(result.generate).toMatchObject({
     id: 2,

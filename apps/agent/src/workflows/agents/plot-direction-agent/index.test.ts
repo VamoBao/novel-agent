@@ -142,7 +142,7 @@ describe("runPlotDirectionChild", () => {
     const draft = { ...structuredClone(direction), trajectory: "" };
     env.channel = new FakeChannel([
       "手动填写",
-      { action: "saveDraft", form: draft },
+      { action: "saveDraft", form: draft, description: "" },
       { action: "switchMode", mode: "generate" },
       submit,
     ]);
@@ -180,6 +180,28 @@ describe("runPlotDirectionChild", () => {
     env.db.close();
   });
 
+  test("重新生成使用未暂存的最新表单，恢复原稿也取这一次的输入", async () => {
+    const env = await setup();
+    const edited = { ...direction, ending: "女儿把船桨交给了学徒", keyFrames: ["认出老船工"] };
+    generateObjectCalls = [];
+    generateObjectScript = [direction, { ...direction, ending: "另一个结局" }];
+    env.channel = new FakeChannel([
+      "根据描述生成",
+      { action: "generate", description: "渡口", form: { ...direction, ending: "" } },
+      { action: "generate", description: "改写渡口故事", form: edited },
+      { action: "restore" },
+      { action: "submit", form: edited },
+    ]);
+    await runPlotDirectionChild(env.context(), agentOptions(env));
+    expect(generateObjectCalls).toHaveLength(2);
+    expect(generateObjectCalls[1]!.prompt).toContain(edited.ending);
+    expect(generateObjectCalls[1]!.prompt).toContain(edited.keyFrames[0]!);
+    expect(env.channel.plotDirectionAsks[2]!.original).toEqual(edited);
+    expect(env.channel.plotDirectionAsks[3]!.form).toEqual(edited);
+    expect(env.plotDirectionStore.get(NOVEL_ID)?.direction).toEqual(edited);
+    env.db.close();
+  });
+
   test("润色：以当次表单为准，守护帧顺序与数量，约束从原稿只读保留", async () => {
     const env = await setup();
     generateObjectCalls = [];
@@ -208,6 +230,8 @@ describe("runPlotDirectionChild", () => {
     expect(generateObjectCalls).toHaveLength(1);
     expect(generateObjectCalls[0]!.prompt).toContain(direction.keyFrames[0]!);
     expect(generateObjectCalls[0]!.prompt).toContain(direction.keyFrames[1]!);
+    expect(generateObjectCalls[0]!.prompt).toContain(direction.constraints[0]!.text);
+    expect(generateObjectCalls[0]!.prompt).toContain("must_not");
     expect(env.channel.plotDirectionAsks[1]!.form.keyFrames).toEqual([
       "润色后的第一帧。",
       "润色后的第二帧。",

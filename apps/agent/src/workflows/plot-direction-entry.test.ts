@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
+import type { PlotDirection } from "@novel/shared";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -102,7 +103,7 @@ function seedPlotStage(db: Database, mode: "manual" | "generate" = "manual"): st
 function assertPersisted(
   db: Database,
   rootId: string,
-  expected: typeof direction = direction,
+  expected: PlotDirection = direction,
 ): void {
   const plotDirectionStore = new PlotDirectionStore(db);
   expect(plotDirectionStore.get(NOVEL_ID)?.direction).toEqual(expected);
@@ -173,6 +174,9 @@ test("CLI 手填直接提交：真实进程经管道 stdin 完成剧情走向并
   const script = [
     "1", // 编辑起始
     direction.opening,
+    "7", // 切换填写方式
+    "2", // 根据描述生成
+    "n", // 取消丢弃，继续编辑同一份表单
     "2", // 编辑整体走向
     direction.trajectory,
     "3", // 编辑结局
@@ -188,7 +192,9 @@ test("CLI 手填直接提交：真实进程经管道 stdin 完成剧情走向并
     "1", // 添加约束
     "2", // 绝对不能出现
     direction.constraints[0]!.text,
-    "4", // 返回
+    "1", "1", "查明真相", // 第二条为必须出现
+    "4", "2", // 上移第二条
+    "6", // 返回
     "9", // 确认提交
   ];
   const proc = Bun.spawn(
@@ -217,12 +223,16 @@ test("CLI 手填直接提交：真实进程经管道 stdin 完成剧情走向并
   expect(exit).toBe(0);
   expect(err).toBe("");
   expect(out).toContain("✅ 剧情走向已确认（只读）");
+  expect(out).toContain("切换填写方式会丢弃未暂存的修改");
   expect(out).toContain(direction.opening);
   expect(out).not.toContain("❌");
 
   const reopened = openDatabase(dbPath);
   try {
-    assertPersisted(reopened, rootId);
+    assertPersisted(reopened, rootId, {
+      ...direction,
+      constraints: [{ kind: "must", text: "查明真相" }, ...direction.constraints],
+    });
   } finally {
     reopened.close();
   }

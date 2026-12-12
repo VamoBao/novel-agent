@@ -29,6 +29,7 @@ type PlotRequest = SessionRequest & { ask: Extract<SessionRequest["ask"], { type
 type ConfirmIntent =
   | { kind: "switchMode"; mode: PlotDirectionMode }
   | { kind: "restore" }
+  | { kind: "retry" }
   | { kind: "generate" };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -93,13 +94,13 @@ export function PlotDirectionForm({ request, onAnswer, autoFocus = true }: {
       keyFrames: current.keyFrames.map((frame, i) => (i === index ? text : frame)),
     }));
   };
-  const moveFrame = (index: number, delta: -1 | 1): void => {
+  const moveItem = (field: "keyFrames" | "constraints", index: number, delta: -1 | 1): void => {
     setForm((current) => {
       const target = index + delta;
-      if (target < 0 || target >= current.keyFrames.length) return current;
-      const frames = [...current.keyFrames];
-      [frames[index], frames[target]] = [frames[target]!, frames[index]!];
-      return { ...current, keyFrames: frames };
+      if (target < 0 || target >= current[field].length) return current;
+      const items = [...current[field]];
+      [items[index], items[target]] = [items[target]!, items[index]!];
+      return { ...current, [field]: items };
     });
   };
   const setConstraint = (index: number, patch: Partial<{ kind: PlotDirectionConstraintKind; text: string }>): void => {
@@ -115,8 +116,8 @@ export function PlotDirectionForm({ request, onAnswer, autoFocus = true }: {
       send({ action: "switchMode", mode: intent.mode });
       return;
     }
-    if (intent.kind === "restore") {
-      send({ action: "restore" });
+    if (intent.kind === "restore" || intent.kind === "retry") {
+      send({ action: intent.kind });
       return;
     }
     const trimmed = description.trim();
@@ -151,10 +152,10 @@ export function PlotDirectionForm({ request, onAnswer, autoFocus = true }: {
     {pending ? <div className="plot-confirm" role="alert">
       <CircleAlert size={16} aria-hidden />
       <p>{pending.kind === "switchMode"
-        ? `切换为「${PLOT_DIRECTION_MODE_LABELS[pending.mode]}」会丢弃当前未提交的修改，已暂存的内容会保留。`
-        : pending.kind === "restore"
-          ? "恢复润色前内容会覆盖当前表单里的修改。"
-          : "重新生成会覆盖当前表单里的修改。"}</p>
+        ? `切换为「${PLOT_DIRECTION_MODE_LABELS[pending.mode]}」会丢弃当前未暂存的修改，已暂存的内容会保留。`
+        : pending.kind === "retry" ? "重试将使用上次请求的内容，丢弃当前未暂存的修改。"
+        : pending.kind === "restore" ? "恢复上次 AI 操作前的内容会覆盖当前表单里的修改。"
+        : "生成结果将替换当前表单，可恢复生成前的内容。"}</p>
       <div className="row">
         <button type="button" onClick={() => setPending(null)}>取消</button>
         <button type="button" className="primary" onClick={() => run(pending)}>确认</button>
@@ -217,9 +218,9 @@ export function PlotDirectionForm({ request, onAnswer, autoFocus = true }: {
             onChange={(event) => setFrame(index, event.target.value)} />
           <div className="plot-row-actions">
             <button type="button" className="icon-btn" title="上移" aria-label={`上移关键帧 ${index + 1}`}
-              disabled={index === 0} onClick={() => moveFrame(index, -1)}><ArrowUp className="ic-btn" aria-hidden /></button>
+              disabled={index === 0} onClick={() => moveItem("keyFrames", index, -1)}><ArrowUp className="ic-btn" aria-hidden /></button>
             <button type="button" className="icon-btn" title="下移" aria-label={`下移关键帧 ${index + 1}`}
-              disabled={index === form.keyFrames.length - 1} onClick={() => moveFrame(index, 1)}><ArrowDown className="ic-btn" aria-hidden /></button>
+              disabled={index === form.keyFrames.length - 1} onClick={() => moveItem("keyFrames", index, 1)}><ArrowDown className="ic-btn" aria-hidden /></button>
             <button type="button" className="icon-btn" title="删除" aria-label={`删除关键帧 ${index + 1}`}
               onClick={() => update({ keyFrames: form.keyFrames.filter((_, i) => i !== index) })}><Trash2 className="ic-btn" aria-hidden /></button>
           </div>
@@ -245,9 +246,15 @@ export function PlotDirectionForm({ request, onAnswer, autoFocus = true }: {
           </select>
           <input aria-label={`约束 ${index + 1} 内容`} value={item.text} placeholder="例如：父亲复活"
             onChange={(event) => setConstraint(index, { text: event.target.value })} />
-          <button type="button" className="icon-btn" title="删除" aria-label={`删除约束 ${index + 1}`}
-            onClick={() => update({ constraints: form.constraints.filter((_, i) => i !== index) })}>
-            <Trash2 className="ic-btn" aria-hidden /></button>
+          <div className="plot-row-actions">
+            <button type="button" className="icon-btn" title="上移" aria-label={`上移约束 ${index + 1}`}
+              disabled={index === 0} onClick={() => moveItem("constraints", index, -1)}><ArrowUp className="ic-btn" aria-hidden /></button>
+            <button type="button" className="icon-btn" title="下移" aria-label={`下移约束 ${index + 1}`}
+              disabled={index === form.constraints.length - 1} onClick={() => moveItem("constraints", index, 1)}><ArrowDown className="ic-btn" aria-hidden /></button>
+            <button type="button" className="icon-btn" title="删除" aria-label={`删除约束 ${index + 1}`}
+              onClick={() => update({ constraints: form.constraints.filter((_, i) => i !== index) })}>
+              <Trash2 className="ic-btn" aria-hidden /></button>
+          </div>
         </li>)}
       </ul>
       {hasFieldErrors("constraints") ? <p className="creation-input-error">{fieldErrors("constraints").join("；")}</p> : null}
@@ -262,12 +269,12 @@ export function PlotDirectionForm({ request, onAnswer, autoFocus = true }: {
       <span className="creation-muted keyboard-hint"><CornerDownLeft size={13} aria-hidden />提交后只能查看，生成与重生成大纲都会使用这份剧情走向</span>
       <div className="row">
         {actions.has("restore") && ask.original ? <button type="button" onClick={() => requestIntent({ kind: "restore" })}>
-          <Undo2 size={15} aria-hidden />恢复润色前内容</button> : null}
-        {actions.has("retry") ? <button type="button" onClick={() => send({ action: "retry" })}>
+          <Undo2 size={15} aria-hidden />恢复上次 AI 操作前的内容</button> : null}
+        {actions.has("retry") ? <button type="button" onClick={() => requestIntent({ kind: "retry" })}>
           <RefreshCw size={15} aria-hidden />重试上次请求</button> : null}
-        {actions.has("saveDraft") ? <button type="button" className="ghost" onClick={() => send({ action: "saveDraft", form })}>
+        {actions.has("saveDraft") ? <button type="button" className="ghost" onClick={() => send({ action: "saveDraft", form, description })}>
           <PenLine size={15} aria-hidden />暂存</button> : null}
-        {actions.has("polish") ? <button type="button" onClick={() => { if (validate()) send({ action: "polish", form }); }}>
+        {actions.has("polish") ? <button type="button" onClick={() => { if (validate()) send({ action: "polish", form, description }); }}>
           <Sparkles size={15} aria-hidden />AI 润色</button> : null}
         {actions.has("submit") ? <button type="button" className="primary" onClick={() => { if (validate()) send({ action: "submit", form }); }}>
           <Check size={15} aria-hidden />确认提交<ArrowRight size={15} aria-hidden /></button> : null}

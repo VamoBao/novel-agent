@@ -346,6 +346,9 @@ function formatPlotDirectionResult(direction: PlotDirection): string {
 async function askPlotDirectionCli(ask: PlotDirectionAsk): Promise<PlotDirectionAnswer> {
   const form = structuredClone(ask.form);
   let description = ask.description;
+  const confirmDiscard = async (action: string) =>
+    (description === ask.description && JSON.stringify(form) === JSON.stringify(ask.form))
+    || confirmLine(`${action}会丢弃未暂存的修改，是否继续？`, false);
   if (ask.notice) console.log(`\n${ask.notice}`);
   for (;;) {
     console.log(`\n${formatPlotDirectionDraft(ask.mode, form, description)}`);
@@ -356,9 +359,10 @@ async function askPlotDirectionCli(ask: PlotDirectionAsk): Promise<PlotDirection
       { label: "管理关键帧", action: "keyFrames" },
       { label: "管理约束限制", action: "constraints" },
     ];
-    if (ask.actions.includes("generate")) options.push({ label: "修改描述并生成剧情走向", action: "generate" });
+    if (ask.mode === "generate") options.push({ label: "编辑剧情描述", action: "description" });
+    if (ask.actions.includes("generate")) options.push({ label: "生成剧情走向", action: "generate" });
     if (ask.actions.includes("polish")) options.push({ label: "AI 润色", action: "polish" });
-    if (ask.actions.includes("restore")) options.push({ label: "恢复润色前内容", action: "restore" });
+    if (ask.actions.includes("restore")) options.push({ label: "恢复上次 AI 操作前的内容", action: "restore" });
     if (ask.actions.includes("retry")) options.push({ label: "重试上次请求", action: "retry" });
     if (ask.actions.includes("switchMode")) options.push({ label: "切换填写方式", action: "switchMode" });
     if (ask.actions.includes("saveDraft")) options.push({ label: "暂存（保存当前填写）", action: "saveDraft" });
@@ -382,24 +386,34 @@ async function askPlotDirectionCli(ask: PlotDirectionAsk): Promise<PlotDirection
       case "constraints":
         await manageConstraints(form);
         break;
+      case "description":
+        description = await askOptional("剧情描述（回车清空）> ");
+        break;
       case "generate": {
-        description = await askRequired("请描述你想写的剧情走向（开局、结局、事件顺序与禁令）> ");
+        if (!description.trim()) description = await askRequired("请描述你想写的剧情走向（开局、结局、事件顺序与禁令）> ");
+        if (JSON.stringify(form) !== JSON.stringify(ask.form)
+          && !await confirmLine("生成结果将替换当前表单，可恢复生成前的内容。是否继续？", false)) break;
         return { action: "generate", description, form };
       }
       case "polish":
         if (!plotDirectionErrors(form, "润色")) break;
-        return { action: "polish", form };
+        return { action: "polish", form, description };
       case "submit":
         if (!plotDirectionErrors(form, "提交")) break;
         return { action: "submit", form };
       case "restore":
+        if (!await confirmDiscard("恢复原稿")) break;
         return { action: "restore" };
       case "retry":
+        if (!await confirmDiscard("重试上次请求")) break;
         return { action: "retry" };
-      case "switchMode":
-        return { action: "switchMode", mode: await selectPlotDirectionMode() };
+      case "switchMode": {
+        const mode = await selectPlotDirectionMode();
+        if (mode === ask.mode || !await confirmDiscard("切换填写方式")) break;
+        return { action: "switchMode", mode };
+      }
       case "saveDraft":
-        return { action: "saveDraft", form };
+        return { action: "saveDraft", form, description };
       default:
         break;
     }
@@ -455,6 +469,7 @@ async function manageConstraints(form: PlotDirectionDraft): Promise<void> {
     });
     const options = ["添加约束"];
     if (form.constraints.length > 0) options.push("编辑约束", "删除约束");
+    if (form.constraints.length > 1) options.push("上移约束", "下移约束");
     options.push("返回");
     const picked = await selectLine("约束操作", options);
     if (picked === "返回") return;
@@ -471,6 +486,13 @@ async function manageConstraints(form: PlotDirectionDraft): Promise<void> {
     }) - 1;
     if (picked === "删除约束") {
       form.constraints.splice(index, 1);
+      continue;
+    }
+    if (picked === "上移约束" || picked === "下移约束") {
+      const target = index + (picked === "上移约束" ? -1 : 1);
+      if (target >= 0 && target < form.constraints.length) {
+        [form.constraints[index], form.constraints[target]] = [form.constraints[target]!, form.constraints[index]!];
+      }
       continue;
     }
     const current = form.constraints[index]!;

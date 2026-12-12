@@ -199,15 +199,15 @@ describe("protocol schemas", () => {
     }
     const form = { opening: "开端", trajectory: "走向", ending: "结局", keyFrames: ["帧"], constraints: [] };
     for (const answer of [
-      { action: "saveDraft", form },
+      { action: "saveDraft", form, description: "暂存的描述" },
       { action: "switchMode", mode: "generate" },
       { action: "restore" },
       { action: "retry" },
       { action: "generate", description: "一段描述", form },
       { action: "polish", form },
       { action: "submit", form },
-    ]) {
-      expect(clientMessageSchema.parse({ type: "response", id: 2, answer })).toMatchObject({ id: 2 });
+    ] as const) {
+      expect(clientMessageSchema.parse({ type: "response", id: 2, answer })).toEqual({ type: "response", id: 2, answer });
     }
     // 生成描述为空、动作未知、对象缺字段均被拒绝
     expect(clientMessageSchema.safeParse({

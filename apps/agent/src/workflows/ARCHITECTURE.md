@@ -185,6 +185,8 @@ apps/agent/src/workflows/
 
 ## 剧情走向子 Agent（2026-12-12）
 
+生成、重试与撤回以作者点击生成时提交的表单为准，暂存时同步保存描述。润色将约束作为只读资料，原帧数量和序号在活动结束前校验，不符时活动失败并保留请求快照。仅当正式记录及 persist 结果提交成功后才发送只读成果，恢复已提交阶段不重复发送。
+
 `agents/plot-direction-agent/` 负责 create 的 `plot_direction` 阶段：`prompts.ts` 组装生成/润色系统规则与同书四类设定快照（类型、受众、核心冲突、完整世界观），`index.ts` 执行 `mode → compose → persist`。每次 AI 操作是一次 `generateObject` 单轮请求（不启动 ReAct、不自行改设定或调用大纲工具），经 `runAgentActivity` 展示真实活动；生成输出完整五字段，润色输出按原序号的关键帧并由 `applyPlotDirectionPolish` 校验数量/序号后合回原稿，约束由程序从原稿原样保留。compose 的检查点整体替换：editing 保存方式/描述/草稿，requesting 保存模型请求前快照（恢复时只提供重试或返回编辑，不自动重发），review 保存合法候选与操作前原稿（恢复零模型调用）；operation 单调递增拒绝迟到结果，检查点写入前 `assertOwned` 校验根执行权。persist 与阶段推进同事务写 `plot_directions`，相同终稿幂等复用、冲突拒绝覆盖。
 
 首次生成大纲由 create 在剧情阶段交付后读取正式记录，随 `NovelParams.plotDirection` 注入；重生成在 `regen-outline` 的 `load_context` 一并缓存同书正式值，恢复使用该次快照。两入口共用 `OutlineContext.plotDirection`，未采集时省略字段与专属指令，保持旧提示词。

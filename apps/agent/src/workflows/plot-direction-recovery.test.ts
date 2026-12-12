@@ -386,11 +386,12 @@ describe("R1–R2：冲突与剧情子实例边界", () => {
 
     resetLlm();
     stores = buildStores(openDatabase(path));
-    let channel = new FakeChannel(["手动填写", { action: "saveDraft", form: draft }, null]);
+    const description = "渡口最后一天\n父亲失踪的真相";
+    let channel = new FakeChannel(["根据描述生成", { action: "saveDraft", form: draft, description }, null]);
     await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: rootId }))
       .rejects.toBeInstanceOf(UserAbortedError);
     expect(stores.instances.require(plotChildren(stores, rootId)[0]!.id).checkpoint).toMatchObject({
-      state: "editing", mode: "manual", form: draft, operation: 0,
+      state: "editing", mode: "generate", form: draft, description, operation: 0,
     });
     stores.db.close();
 
@@ -400,7 +401,8 @@ describe("R1–R2：冲突与剧情子实例边界", () => {
       .rejects.toBeInstanceOf(UserAbortedError);
     expect(channel.calls.some((call) => call.method === "askSelect")).toBe(false);
     expect(channel.plotDirectionAsks[0]!.form).toEqual(draft);
-    expect(channel.plotDirectionAsks[0]!.mode).toBe("manual");
+    expect(channel.plotDirectionAsks[0]!.mode).toBe("generate");
+    expect(channel.plotDirectionAsks[0]!.description).toBe(description);
     expect(formal(stores)?.direction).toEqual(direction);
     expect(generateObjectCalls).toHaveLength(0);
     stores.db.close();
@@ -429,7 +431,7 @@ describe("R3–R4：请求与候选检查点", () => {
     expect(generateObjectCalls).toHaveLength(1);
     expect(stores.instances.require(rootId)).toMatchObject({ status: "failure", reason: "llm error" });
     const child = plotChildren(stores, rootId)[0]!;
-    expect(child.checkpoint).toMatchObject({ state: "requesting", operation: 1 });
+    expect(child.checkpoint).toMatchObject({ state: "requesting", operation: 1, form: draft, original: draft });
     expect(child.reason).toBe("llm error");
     expect(formal(stores)).toBeNull();
     stores.db.close();
@@ -443,6 +445,8 @@ describe("R3–R4：请求与候选检查点", () => {
       .rejects.toBeInstanceOf(UserAbortedError);
     expect(channel.plotDirectionAsks[0]!.actions).toEqual(["retry", "saveDraft", "switchMode"]);
     expect(channel.plotDirectionAsks[0]!.notice).toContain("上次请求没有保存结果");
+    expect(channel.plotDirectionAsks[0]!.form).toEqual(draft);
+    expect(channel.plotDirectionAsks[1]!.original).toEqual(draft);
     expect(generateObjectCalls).toHaveLength(1);
     expect(formal(stores)?.direction).toEqual(direction);
     stores.db.close();
@@ -482,10 +486,11 @@ describe("R3–R4：请求与候选检查点", () => {
     // 恢复：退回编辑（保存草稿）后走正常提交；不会自动重发模型
     resetLlm();
     stores = buildStores(openDatabase(path));
-    channel = new FakeChannel([{ action: "saveDraft", form: draft }, submit, null]);
+    channel = new FakeChannel([{ action: "saveDraft", form: draft, description: "重写的描述" }, submit, null]);
     await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: rootId }))
       .rejects.toBeInstanceOf(UserAbortedError);
     expect(channel.plotDirectionAsks[0]!.actions).toEqual(["retry", "saveDraft", "switchMode"]);
+    expect(channel.plotDirectionAsks[1]!.description).toBe("重写的描述");
     expect(generateObjectCalls).toHaveLength(0);
     expect(formal(stores)?.direction).toEqual(direction);
     stores.db.close();
@@ -688,6 +693,7 @@ describe("R5–R6：compose / persist 事务边界", () => {
     let channel = new FakeChannel(["手动填写", submit]);
     await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: rootId }))
       .rejects.toThrow("事务提交前失败");
+    expect(channel.views.some((view) => view.kind === "plot-direction")).toBe(false);
     expect(formal(stores)).toBeNull();
     expect(plotChildren(stores, rootId)[0]!.result).toMatchObject({ compose: direction });
     expect((plotChildren(stores, rootId)[0]!.result as Record<string, unknown>).persist).toBeUndefined();
@@ -699,6 +705,7 @@ describe("R5–R6：compose / persist 事务边界", () => {
     await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: rootId }))
       .rejects.toBeInstanceOf(UserAbortedError);
     expect(stores.db.query("SELECT count(*) AS count FROM plot_directions").get()).toEqual({ count: 1 });
+    expect(channel.views.filter((view) => view.kind === "plot-direction")).toHaveLength(1);
     expect(formal(stores)?.direction).toEqual(direction);
     expect(generateObjectCalls).toHaveLength(0);
     stores.db.close();
@@ -944,6 +951,34 @@ describe("R7–R8：子交付、根消费与大纲边界", () => {
 });
 
 describe("R9–R10：失败分类、取消与并发接管", () => {
+  test("R9 润色缺帧时活动失败，父子行均标记 llm error，重开后可取回原稿", async () => {
+    const path = await tempPath();
+    let stores = buildStores(openDatabase(path));
+    const root = seedRoot(stores, seedNovel(stores));
+    resetLlm();
+    generateObjectScript = [{
+      opening: "起始", trajectory: "走向", ending: "结局", keyFrames: [{ index: 1, text: "少一帧" }],
+    }];
+    let channel = new FakeChannel(["手动填写", { action: "polish", form: direction }]);
+    await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: root }))
+      .rejects.toThrow("关键帧数量不符");
+    expect(channel.activities.filter((a) => a.name === "润色剧情走向").map((a) => a.status))
+      .toEqual(["running", "failed"]);
+    expect(stores.instances.require(root).reason).toBe("llm error");
+    expect(plotChildren(stores, root)[0]!.reason).toBe("llm error");
+    expect(formal(stores)).toBeNull();
+    stores.db.close();
+
+    resetLlm();
+    stores = buildStores(openDatabase(path));
+    channel = new FakeChannel([null]);
+    await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: root }))
+      .rejects.toBeInstanceOf(UserAbortedError);
+    expect(channel.plotDirectionAsks[0]!.form).toEqual(direction);
+    expect(generateObjectCalls).toHaveLength(0);
+    stores.db.close();
+  });
+
   test("R9 模型失败归 llm error；存储失败归 workflow error；取消保持 pending 且无 reason", async () => {
     const path = await tempPath();
     let stores = buildStores(openDatabase(path));
@@ -970,7 +1005,7 @@ describe("R9–R10：失败分类、取消与并发接管", () => {
     // 取消：从请求态返回编辑后停止 → pending + 无 reason + 锁已释放
     resetLlm();
     stores = buildStores(openDatabase(path));
-    channel = new FakeChannel([{ action: "saveDraft", form: draft }, null]);
+    channel = new FakeChannel([{ action: "saveDraft", form: draft, description: "" }, null]);
     await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: root }))
       .rejects.toBeInstanceOf(UserAbortedError);
     expect(stores.instances.require(root)).toMatchObject({

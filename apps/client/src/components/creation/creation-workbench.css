@@ -109,6 +109,7 @@
 .plot-constraint-row { display: grid; grid-template-columns: minmax(120px, 168px) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .plot-constraint-row select { height: var(--control-h-sm); background: var(--bg-sidebar); }
 .plot-constraint-row input { min-width: 0; background: var(--bg-sidebar); }
+.plot-constraint-row .plot-row-actions { padding-top: 0; }
 .plot-empty-warning, .plot-empty-ok { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--font-xs); line-height: 1.7; }
 .plot-empty-warning { color: var(--danger); }
 .plot-empty-ok { color: var(--fg-subtle); }
@@ -196,8 +197,9 @@
   .creation-card-meta { max-width: 45%; text-align: right; }
   .plot-frame-row { grid-template-columns: 24px minmax(0, 1fr); }
   .plot-row-actions { grid-column: 2; justify-content: flex-end; padding-top: 0; }
-  .plot-constraint-row { grid-template-columns: 1fr auto; }
-  .plot-constraint-row select { grid-column: 1 / -1; }
+  .plot-constraint-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .plot-constraint-row input { grid-column: 1 / -1; grid-row: 2; }
+  .plot-constraint-row .plot-row-actions { grid-row: 1; }
   .plot-section-heading, .plot-field-actions { flex-direction: column; align-items: stretch; }
   .plot-section-heading button, .plot-field-actions button { align-self: flex-end; }
   .plot-mode-switch .creation-muted { margin-left: 0; }

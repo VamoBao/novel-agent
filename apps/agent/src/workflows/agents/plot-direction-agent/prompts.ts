@@ -47,7 +47,7 @@ export const POLISH_SYSTEM_PROMPT = `你是一名小说编辑，负责在不改�
 输出要求：
 1. opening / trajectory / ending 为润色后的完整文本。
 2. keyFrames 按原关键帧序号逐项返回：index 为原序号（从 1 起），每个序号恰好出现一次，text 为润色后的内容；不得增加、删除、调换或合并关键帧。
-3. 不要返回约束限制——约束由程序从原稿原样保留。
+3. 严格遵守原稿的只读约束 constraints。must 表示必须出现，must_not 表示绝对不能出现。不得补写与约束冲突的情节，不要在输出中返回约束列表。
 4. 不要输出 JSON 之外的说明文字。`;
 
 /** 根据描述生成的模型输入（用户文本与系统规则分开传入） */
@@ -80,6 +80,7 @@ export function polishPrompt(
         opening: original.opening,
         trajectory: original.trajectory,
         ending: original.ending,
+        constraints: original.constraints,
         keyFrames: original.keyFrames.map((text, index) => ({ index: index + 1, text })),
       },
       null,

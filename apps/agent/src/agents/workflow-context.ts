@@ -391,13 +391,16 @@ export function currentWorkflowContext(): WorkflowContext | undefined {
   return contextStorage.getStore();
 }
 
+/** SDK 结构校验通过后，模型返回值仍可能违反业务约束。 */
+export class ModelOutputError extends Error {}
+
 /**
  * ReAct 循环未达成终态的专用错误：模型在步数预算内没交出合法终态结果。
  *
  * 归为 llm error（模型侧问题）而非 workflow error（程序侧问题），
  * 与设计文档的状态机分类一致。
  */
-export class ReactTerminalError extends Error {
+export class ReactTerminalError extends ModelOutputError {
   constructor(message: string) {
     super(message);
     this.name = "ReactTerminalError";
@@ -412,7 +415,7 @@ export class ReactTerminalError extends Error {
  */
 export function classifyFailure(error: unknown): WorkflowFailureReason {
   if (error instanceof UserAbortedError) throw error;
-  if (error instanceof ReactTerminalError) return "llm error";
+  if (error instanceof ModelOutputError) return "llm error";
   if (isLlmError(error)) return "llm error";
   return "workflow error";
 }
