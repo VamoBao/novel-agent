@@ -1,3 +1,5 @@
+import type { RegenExpectation } from "@novel/shared";
+import { outlineTask, usesCurrentPlot } from "../state/plot-task";
 import { planningRevision } from "./planning-revision";
 import { checkProposal, resolver } from "./identity";
 import type { UiChannel } from "../ui/channel";
@@ -36,6 +38,7 @@ export interface RegenOutlineOptions {
   instanceStore?: WorkflowInstanceStore;
   /** 恢复指定根运行 ID */
   resumeRunId?: string;
+  expected?: RegenExpectation;
   /** 根实例就绪回调 */
   onRun?: WorkflowRunNotice;
   /** 外部取消信号 */
@@ -55,7 +58,7 @@ export interface RegenOutlineResult {
  * 大纲重新生成工作流（客户端「大纲」刷新入口）。
  *
  * 分层恢复（v26）：`regen-outline` 根实例两个阶段 load_context → outline。
- * outline 阶段挂一个 `outline` 子实例，其 save_tree 阶段在事务内核对原部 ID 集合
+ * 保持旧调用位置，在 load_context 下挂 `outline` 子实例，save_tree 同事务核对剧情版本、原部集合
  * 后换版：旧树与旧章整体归档、新树 max+1 成为当前版本。一次恢复只升一版。
  */
 export async function regenerateOutline(options: RegenOutlineOptions): Promise<RegenOutlineResult> {
@@ -71,11 +74,33 @@ export async function regenerateOutline(options: RegenOutlineOptions): Promise<R
 
   if (!novelStore.getNovel(novelId)) throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
 
+  const expected = options.expected;
+  const checkExpected = () => {
+    if (expected && (expected.plotVersion !== (plotDirectionStore.get(novelId)?.version ?? null)
+      || expected.outlineVersion !== plotDirectionStore.outlineVersion(novelId))) {
+      throw new Error("剧情走向或大纲版本已变更，请返回书库重新确认");
+    }
+  };
   const run = await runWorkflow(
     {
       store: instanceStore,
       novelId,
       kind: "regen-outline",
+      beforeClaim() {
+        checkExpected();
+        const pending = instanceStore.findPendingRoot("regen-outline", novelId, null);
+        if (expected?.replaceRunId && (options.resumeRunId || pending?.id !== expected.replaceRunId)) {
+          throw new Error("重生成任务已变化，请刷新后重新确认");
+        }
+        if (!pending || (options.resumeRunId && options.resumeRunId !== pending.id)) return;
+        const task = outlineTask(instanceStore, pending, plotDirectionStore.get(novelId));
+        if (task.action === "replace") {
+          if (expected?.replaceRunId !== task.id) throw new Error("剧情走向已更新，请返回书库确认替换旧提案");
+          instanceStore.supersedeRegen(pending.id);
+        } else if (expected?.replaceRunId) {
+          throw new Error("任务已变化，无法替换，请返回书库");
+        }
+      },
       channel,
       ...(options.resumeRunId === undefined
         ? {}
@@ -84,7 +109,7 @@ export async function regenerateOutline(options: RegenOutlineOptions): Promise<R
       ...(options.cancellation === undefined ? {} : { cancellation: options.cancellation }),
     },
     (context) => runRegen(context, {
-      novelId, channel, novelStore, worldviewStore, characterStore,
+      novelId, channel, novelStore, worldviewStore, characterStore, checkExpected,
       outlineStore, foreshadowStore, locationStore, plotDirectionStore,
     }),
   );
@@ -95,6 +120,7 @@ async function runRegen(
   context: WorkflowContext,
   options: {
     novelId: string;
+    checkExpected: () => void;
     channel: UiChannel;
     novelStore: NovelStore;
     worldviewStore: WorldviewStore;
@@ -111,7 +137,8 @@ async function runRegen(
   } = options;
 
   // 1. 载入上下文（校验前置条件 + 记录原部 ID 集合作为换版依据 + 剧情走向快照）
-  const loaded = await context.runStage("load_context", {}, () => {
+  const loaded = context.runStageTx("load_context", {}, () => {
+    options.checkExpected();
     const novel = novelStore.getNovel(novelId);
     if (!novel) throw new Error(`小说不存在，无法重新生成大纲：${novelId}`);
     const storedWorldview = worldviewStore.getWorldview(novelId);
@@ -125,12 +152,21 @@ async function runRegen(
     const initialPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
       .filter((n) => n.node.type === "part").map((n) => n.id).sort();
     // 剧情走向正式记录随本次上下文快照保存；历史未采集为 null（旧提示词零改动）
-    const plotDirection = plotDirectionStore.get(novelId)?.direction ?? null;
-    return { novel, storedWorldview, characters, initialPartIds, plotDirection };
+    const plot = plotDirectionStore.get(novelId);
+    return { novel, storedWorldview, characters, initialPartIds,
+      plotDirection: plot?.direction ?? null, plotVersion: plot?.version ?? null,
+      outlineVersion: plotDirectionStore.outlineVersion(novelId) };
   });
   const { novel, storedWorldview, characters, initialPartIds, plotDirection } = loaded;
 
+  const plotVersion = plotDirection ? loaded.plotVersion ?? 1 : null;
+  const checkPlot = () => {
+    if (!usesCurrentPlot(loaded, plotDirectionStore.get(novelId))) {
+      throw new Error("剧情走向已更新，未替换大纲。请返回书库按最新剧情重新生成");
+    }
+  };
   channel.stage("outline");
+  if (plotVersion !== null) channel.notify(`本次大纲采用剧情走向第 ${plotVersion} 版。`);
   channel.notify(`🛠 大纲重新生成 Agent 启动（《${novel.name ?? "未命名小说"}》）…`);
 
   // 2. 大纲子实例：数量表单 + 提案 + 换版建树 + 地点/角色/伏笔收尾
@@ -148,6 +184,7 @@ async function runRegen(
           return { actCount, partCount };
         });
 
+      if (!child.stageResult("save_tree")) checkPlot();
       const accepted = await child.runStage("propose", {}, () => createOutline(
         // 创作条件逐项入库；历史小说未采集的字段省略，沿用 Agent 的缺省策略。
         {
@@ -177,12 +214,16 @@ async function runRegen(
       // 换版、novels 回填与「记录新版 ID」同一事务：核对原部集合后一次提交——
       // 任一步失败整体回滚，恢复只升一版
       const treeNodes = child.runStageTx("save_tree", {}, () => {
+        checkPlot();
         const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
           .filter((n) => n.node.type === "part").map((n) => n.id).sort();
         if (JSON.stringify(currentPartIds) !== JSON.stringify(initialPartIds)) {
           throw new Error("大纲版本已变更，无法将旧任务保存到新版大纲");
         }
         const nodes = outlineStore.saveOutlineTreeNewVersion(novelId, outline.parts);
+        plotDirectionStore.bind(novelId, nodes[0]!.node.version, plotVersion === null
+          ? { origin: "none", plotVersion: null }
+          : { origin: "generated", plotVersion });
         // 大纲只入库不落 JSON 产物；theme 随 logline 一并回填 novels 行
         characterStore.saveOutlineAliases(novelId, nodes[0]!.node.version, proposal.aliases ?? []);
         novelStore.updateNovel(novelId, {
@@ -196,6 +237,10 @@ async function runRegen(
           actTotal: nodes.filter((n) => n.node.type === "act").length,
         };
       });
+      const source = plotDirectionStore.source(novelId, treeNodes.version);
+      if (source.origin === "generated" && source.plotVersion !== plotVersion) {
+        throw new Error("已入库大纲的剧情版本与任务快照不一致");
+      }
       channel.notify(
         `🗂 新版大纲已入库（第 ${treeNodes.version} 版：${treeNodes.partTotal} 部 / ${treeNodes.actTotal} 幕）；旧大纲与已生成章节已归档为历史版本`,
       );

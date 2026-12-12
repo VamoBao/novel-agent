@@ -1,7 +1,7 @@
 import { describeAgentModelConfigError, resolveAgentModelConfig } from "./providers/agent-model";
 import { startTokenUsageRecording } from "./token-usage";
 import * as path from "node:path";
-import { characterSchema, PROTOCOL_VERSION, type AgentMessage, type Character } from "@novel/shared";
+import { regenExpectationSchema, type RegenExpectation, characterSchema, PROTOCOL_VERSION, type AgentMessage, type Character } from "@novel/shared";
 import { createNovel, planActChapters, polishCharacter, regenerateOutline, writeChapter, resumeWorkflow } from "./workflows";
 import type { WorkflowRunNotice } from "./agents/workflow-runner";
 import { SessionCancellation } from "./agents/cancellation";
@@ -15,7 +15,7 @@ import { OUTPUT_DIR } from "./output/outline-writer";
  * 数据路径由宿主经环境变量传入绝对路径（NOVEL_DB_PATH / NOVEL_OUTPUT_DIR），hello 回显校验。
  * 会话模式经 argv 选择；三条创作主流程经 workflow-run 消息回传恢复标识：
  * 无参 = 新建小说全流程；`plan-chapters <novelId> <actNodeId>` = 既有小说单幕章节规划；
- * `regen-outline <novelId>` = 既有小说大纲重新生成（新版本入库，旧版本归档）；
+ * `regen-outline <novelId> [expectedJson]` = 既有小说大纲重新生成（新版本入库，旧版本归档）；
  * `resume <runId>` = 按已保存的模式、小说与目标继续未完成主流程；
  * `polish-character <novelId> [characterId] <formJson>` = 角色 AI 润色（编辑流传角色 ID，
  * 新建流缺省；formJson 为表单当前值 JSON——argv 传参，结果经 polish-result 消息回传）；
@@ -32,7 +32,7 @@ type Session =
   | { kind: "create" }
   | { kind: "resume"; runId: string }
   | { kind: "plan-chapters"; novelId: string; actNodeId: string }
-  | { kind: "regen-outline"; novelId: string }
+  | { kind: "regen-outline"; novelId: string; expected?: RegenExpectation }
   | { kind: "polish-character"; novelId: string; characterId?: string; formJson: string }
   | { kind: "write-chapter"; novelId: string; chapterNodeId: string };
 
@@ -43,7 +43,8 @@ function parseSession(argv: string[]): Session {
   if (mode === "plan-chapters" && argv.length === 3 && novelId && arg3) {
     return { kind: "plan-chapters", novelId, actNodeId: arg3 };
   }
-  if (mode === "regen-outline" && argv.length === 2 && novelId) {
+  if (mode === "regen-outline" && (argv.length === 2 || argv.length === 3) && novelId) {
+    if (arg3 !== undefined) return { kind: "regen-outline", novelId, expected: regenExpectationSchema.parse(JSON.parse(arg3)) };
     return { kind: "regen-outline", novelId };
   }
   if (mode === "polish-character" && novelId) {
@@ -59,7 +60,7 @@ function parseSession(argv: string[]): Session {
     return { kind: "write-chapter", novelId, chapterNodeId: arg3 };
   }
   process.stderr.write(
-    `NOVEL_AGENT_FATAL: 无法识别的启动参数：${argv.join(" ")}（用法：headless.ts [resume <runId>] [plan-chapters <novelId> <actNodeId>] [regen-outline <novelId>] [polish-character <novelId> [characterId] <formJson>] [write-chapter <novelId> <chapterNodeId>]）\n`,
+    `NOVEL_AGENT_FATAL: 无法识别的启动参数：${argv.join(" ")}（用法：headless.ts [resume <runId>] [plan-chapters <novelId> <actNodeId>] [regen-outline <novelId> [expectedJson]] [polish-character <novelId> [characterId] <formJson>] [write-chapter <novelId> <chapterNodeId>]）\n`,
   );
   process.exit(1);
 }
@@ -99,7 +100,7 @@ async function runSession(
         })
       ).novelId;
     case "regen-outline":
-      return (await regenerateOutline({ channel, onRun, cancellation, novelId: session.novelId })).novelId;
+      return (await regenerateOutline({ channel, onRun, cancellation, novelId: session.novelId, expected: session.expected })).novelId;
     case "polish-character": {
       let form: Character;
       try {
@@ -234,6 +235,7 @@ async function main(): Promise<void> {
   // 会话已收尾（run_finished / fatal error 均已发出）：解除 stdin 读监听对事件循环
   // 的保活——宿主持有 stdin 管道不关（Electron 单例全程持有）时进程也能在 stdout
   // 排干后自然退出；否则子进程永久驻留，客户端下一次 start 会等待其 close 而挂起
+  process.stdin.unref?.();
   process.stdin.destroy();
 }
 

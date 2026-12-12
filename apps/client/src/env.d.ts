@@ -1,4 +1,4 @@
-import type { DocumentEntry, DocumentHistoryRequest, DocumentRevisionRequest, DocumentRevisionResult } from "@novel/shared";
+import type { PlotVersion, PlotSummary, PlotSaveResult, SavePlotDirection, DocumentEntry, DocumentHistoryRequest, DocumentRevisionRequest, DocumentRevisionResult } from "@novel/shared";
 /// <reference types="vite/client" />
 import type { AppSettings, PickOutputDirResult, SettingsSnapshot } from "../electron/settings";
 import type { UiState } from "../electron/ui-state";
@@ -43,6 +43,9 @@ declare global {
       setWritingPrefs: (novelId: string, prefs: NovelWritingPrefs) => Promise<NovelListItem>;
       setNovelCreationParams: (novelId: string, patch: NovelCreationParamsPatch) => Promise<NovelListItem>;
       setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus) => Promise<DocumentStatus>;
+      plotHistory: (novelId: string) => Promise<PlotSummary[]>;
+      plotVersion: (novelId: string, version: number) => Promise<PlotVersion>;
+      savePlotDirection: (input: SavePlotDirection) => Promise<PlotSaveResult>;
       /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, revision, wordCount }
        *  （保存新建人工修订版，id 为保存后的当前正文 ID） */
       documentHistory?: (request: DocumentHistoryRequest) => Promise<DocumentEntry>;

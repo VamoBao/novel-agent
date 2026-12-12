@@ -134,7 +134,8 @@ export class NovelStore {
       this.db.prepare("DELETE FROM locations WHERE novel_id = ?;").run(id);
       this.db.prepare("DELETE FROM foreshadows WHERE novel_id = ?;").run(id);
       this.db.prepare("DELETE FROM style_references WHERE novel_id = ?;").run(id);
-      // 剧情走向只读记录随整书删除（外键级联同样覆盖，显式清理保持删除顺序可读）
+      // 历版剧情与大纲来源随整书删除（外键级联同样覆盖，显式清理保持删除顺序可读）
+      this.db.prepare("DELETE FROM outline_plot_sources WHERE novel_id = ?;").run(id);
       this.db.prepare("DELETE FROM plot_directions WHERE novel_id = ?;").run(id);
       // 迁移修订快照先于迁移行、迁移行先于角色主行删除（migration_id / character_id 外键约束）
       this.db.prepare("DELETE FROM character_migration_versions WHERE novel_id = ?;").run(id);

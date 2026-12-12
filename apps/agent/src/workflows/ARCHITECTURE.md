@@ -177,7 +177,7 @@ apps/agent/src/workflows/
 
 1. **前置校验**（可读错误，协议入口转 fatal error）：小说存在 → worldviews 有记录（世界观已确认）→ characters 至少一行
 2. **数量表单**：`askInt` 幕数（3-20 默认 5）→ `askInt` 部数（1~幕数 默认 1）——「章节的数量由用户填写表单获取」的落点，各部幕数由模型分配
-3. **复用 `createOutline`**（入参仅 worldview + characters，不喂旧大纲；save_outline 确认门：预览-反馈-调整循环，newCharacters 新增角色清单与 newForeshadows 伏笔清单随大纲连带确认）→ `saveOutlineTreeNewVersion` 单事务版本切换（旧当前行含章全部降级归档、新树 max+1 当前）→ `novelStore.updateNovel` 回填 description（logline）与 theme；阶段通知 `outline`
+3. **复用 `createOutline`**（入参使用书名、创作条件、世界观、角色和锁定的剧情，旧大纲不直接注入；save_outline 确认门：预览-反馈-调整循环，newCharacters 新增角色清单与 newForeshadows 伏笔清单随大纲连带确认）→ `saveOutlineTreeNewVersion` 单事务版本切换（旧当前行含章全部降级归档、新树 max+1 当前）→ `novelStore.updateNovel` 回填 description（logline）与 theme；阶段通知 `outline`
 4. **新增角色自动入库**　沿用新建流程，以本次重生成根实例为作用域，仅为尚未映射的声明补卡。
 5. **伏笔清单挂接新版幕入库**：同 createNovel 收尾动作——`plantOutlineForeshadows` 对新版大纲 newForeshadows 清单确定性创建（幕名取当前版本树即新版幕节点、服务角色按身份解析，缺映射拒绝；置于角色自动入库之后）；**旧伏笔行保留不动**（regen 只降级大纲节点，旧伏笔 act_node_id 指向已降级旧幕、悬挂但无害——`listUnboundByAct` 按当前 act 查询天然不回传旧版伏笔，决策见根 DECISIONS）
 
@@ -189,7 +189,11 @@ apps/agent/src/workflows/
 
 `agents/plot-direction-agent/` 负责 create 的 `plot_direction` 阶段：`prompts.ts` 组装生成/润色系统规则与同书四类设定快照（类型、受众、核心冲突、完整世界观），`index.ts` 执行 `mode → compose → persist`。每次 AI 操作是一次 `generateObject` 单轮请求（不启动 ReAct、不自行改设定或调用大纲工具），经 `runAgentActivity` 展示真实活动；生成输出完整五字段，润色输出按原序号的关键帧并由 `applyPlotDirectionPolish` 校验数量/序号后合回原稿，约束由程序从原稿原样保留。compose 的检查点整体替换：editing 保存方式/描述/草稿，requesting 保存模型请求前快照（恢复时只提供重试或返回编辑，不自动重发），review 保存合法候选与操作前原稿（恢复零模型调用）；operation 单调递增拒绝迟到结果，检查点写入前 `assertOwned` 校验根执行权。persist 与阶段推进同事务写 `plot_directions`，相同终稿幂等复用、冲突拒绝覆盖。
 
-首次生成大纲由 create 在剧情阶段交付后读取正式记录，随 `NovelParams.plotDirection` 注入；重生成在 `regen-outline` 的 `load_context` 一并缓存同书正式值，恢复使用该次快照。两入口共用 `OutlineContext.plotDirection`，未采集时省略字段与专属指令，保持旧提示词。
+### 大纲生成依据
+
+首次创建在大纲子实例的 `size` 阶段锁定剧情，重生成在根的 `load_context` 缓存剧情、创作设定和原部节点。恢复用持久化快照。两个入口的 `save_tree` 都同事务提交建树、剧情版本来源、别名、小说字段和阶段结果。重生成还在模型调用与换版前复查当前剧情，在提交事务中复查原树。
+
+未建树的重生成任务采用过期剧情时，需要作者确认替换。调度器在领取事务内比较预期版本、任务 ID 和占用状态，标记旧任务的 `superseded_at` 后开新任务。旧任务仍有存档，从恢复入口排除。已有 `save_tree` 结果时，恢复只补齐地点、角色、伏笔与父级交付。
 
 验收分三层：`plot-direction-agent/index.test.ts` 覆盖单连接的 compose 循环、输入快照与检查点；`plot-direction-recovery.test.ts` 跨连接覆盖 R1–R10、旧会话兼容、交付凭据缺正式行与并发接管；`plot-direction-entry.test.ts` 用真实 CLI / headless 进程验证手填提交，并以本地 HTTP 模型替身验证脚本化生成后作者改写入库。
 

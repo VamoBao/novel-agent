@@ -144,3 +144,31 @@ test.each(["cli-sigint", "headless-eof"] as const)("%s 在等待输入时停止�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("重生成启动参数兼容旧入口，过期剧情在领取前拒绝且宿主无需关管道", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "plot-start-"));
+  const dbPath = join(dir, "test.db");
+  const db = openDatabase(dbPath);
+  const novel = new NovelStore(db).createNovel({ name: "版本守卫" });
+  const start = async (...args: string[]) => {
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../headless.ts"), "regen-outline", novel.id, ...args], {
+      env: { ...process.env, NOVEL_DB_PATH: dbPath, AGENT_MODEL_API_KEY: "test" },
+      stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    });
+    try {
+      expect(await Promise.race([proc.exited, Bun.sleep(4000).then(() => -1)])).toBe(1);
+      return await new Response(proc.stdout).text();
+    } finally {
+      proc.kill();
+    }
+  };
+  try {
+    expect(await start(JSON.stringify({ plotVersion: 2, outlineVersion: null }))).toContain("版本已变更");
+    expect(new WorkflowInstanceStore(db).listPendingRoots()).toHaveLength(0);
+    expect(await start()).toContain("世界观未确认");
+    expect(new WorkflowInstanceStore(db).listPendingRoots()).toHaveLength(1);
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 12000);

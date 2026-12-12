@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDatabase } from "../state/db";
+import { DocumentStore } from "../state/document-store";
+import { ForeshadowStore } from "../state/foreshadow-store";
+import { LocationStore } from "../state/location-store";
+import { OutlineStore } from "../state/outline-store";
 import { NovelStore } from "../state/novel-store";
 import { WorldviewStore } from "../state/worldview-store";
 import { CharacterStore } from "../state/character-store";
@@ -393,3 +397,134 @@ test("headless 脚本化生成后改写：模型候选回填，作者改写提�
     server.stop(true);
   }
 }, 30000);
+
+test.each(["propose", "save_tree", "locations", "foreshadows", "final"] as const)(
+  "重生成真实入口：在 %s 前断开，重开复用确认结果并保留旧正文", async stage => {
+    const path = await tempPath();
+    let db = openDatabase(path);
+    const create = seedPlotStage(db);
+    const characterId = new CharacterStore(db).listCharacters(NOVEL_ID)[0]!.id;
+    const instances = new WorkflowInstanceStore(db);
+    instances.complete(instances.acquireRoot(create));
+    const plots = new PlotDirectionStore(db);
+    plots.saveOnce(NOVEL_ID, direction);
+    const outlines = new OutlineStore(db);
+    const parts = [{ name: "渡口", summary: "调查", acts: [1, 2, 3].map(i => ({
+      name: "雾港" + i, summary: "寻找线索", keyPlotPoints: ["追查"],
+    })) }];
+    const old = outlines.saveOutlineTree(NOVEL_ID, parts);
+    plots.bind(NOVEL_ID, 1, { origin: "generated", plotVersion: 1 });
+    const [chapter] = outlines.saveChapters(NOVEL_ID, old[1]!.id, [{ name: "首航", summary: "旧章" }]);
+    const file = join(dirname(path), "old.md");
+    await Bun.write(file, "归档正文");
+    const doc = new DocumentStore(db).saveChapterDocument(NOVEL_ID, chapter!.id, file, 4);
+    const changed = { ...direction, ending: "学徒接手渡船，女儿离开。" };
+    plots.append({ novelId: NOVEL_ID, expectedOutlineVersion: 1, baseVersion: 1, direction: changed, acknowledged: true });
+    db.exec(`CREATE TRIGGER interrupt_plot BEFORE UPDATE ON workflow_instances
+      WHEN NEW.kind='${stage === "final" ? "regen-outline" : "outline"}'
+      AND json_extract(NEW.result,'$.${stage}') IS NOT NULL
+      AND json_extract(OLD.result,'$.${stage}') IS NULL
+      BEGIN SELECT RAISE(ABORT,'模拟交付中断'); END`);
+    db.close();
+    const requests: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(request) {
+        requests.push(await request.text());
+        if (stage === "propose" && requests.length === 1) {
+          return Response.json({ error: { message: "首轮模型中断" } }, { status: 400 });
+        }
+        const proposal = { title: "末班渡船", logline: "女儿交船", theme: "告别", parts,
+          newCharacters: [],
+          newLocations: [{ name: "雨夜码头", description: "学徒接手渡船的地方" }],
+          newForeshadows: [{
+            surfaceAction: "学徒藏起旧船票", hiddenTruth: "船票来自末班渡船",
+            attentionLevel: 4, characterRefs: [{ kind: "existing", characterId }],
+            actName: "雾港1", recoverActNames: ["雾港3"],
+          }],
+        };
+        return Response.json({
+          id: "chatcmpl-test", object: "chat.completion", created: 1, model: "plot-test-model",
+          choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{
+            id: "call_" + requests.length, type: "function",
+            function: { name: "save_outline", arguments: JSON.stringify(proposal) },
+          }] }, finish_reason: "tool_calls" }],
+          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+        });
+      },
+    });
+    const run = async (args: string[], answers: (number | boolean | string | null)[]) => {
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, "../headless.ts"), ...args], {
+        env: { ...process.env, NOVEL_DB_PATH: path, NOVEL_OUTPUT_DIR: dirname(path), AGENT_MODEL_API_KEY: "test",
+          AGENT_MODEL_NAME: "plot-test-model", AGENT_MODEL_PROVIDER: "openai",
+          AGENT_MODEL_BASE_URL: `http://127.0.0.1:${server.port}/v1` },
+        stdin: "pipe", stdout: "pipe", stderr: "pipe",
+      });
+      const { nextMessage } = messageReader(child.stdout);
+      try {
+        while (true) {
+          const frame = await nextMessage();
+          if (frame.type === "request") {
+            expect(answers.length).toBeGreaterThan(0);
+            const answer = answers.shift();
+            if (answer === null) {
+              child.stdin.end();
+              expect(await child.exited).toBe(0);
+              return { type: "interrupted", message: "用户停止" };
+            }
+            child.stdin.write(JSON.stringify({ type: "response", id: frame.id, answer }) + "\n");
+          }
+          if (frame.type === "error" || frame.type === "run_finished") {
+            expect(await child.exited).toBe(frame.type === "error" ? 1 : 0);
+            expect(answers).toHaveLength(0);
+            return frame;
+          }
+        }
+      } finally { child.kill(); }
+    };
+    try {
+      const start = ["regen-outline", NOVEL_ID, JSON.stringify({ plotVersion: 2, outlineVersion: 1 })];
+      // 分别在首次模型响应前、工具等待确认时、反馈工具结果持久化后中断。
+      const feedbackSaved = stage !== "propose" && stage !== "save_tree";
+      const first = await run(start, stage === "propose" ? [3, 1] : stage === "save_tree"
+        ? [3, 1, null] : [3, 1, false, "把交船放到最后一幕", null]);
+      expect(first.type).toBe(stage === "propose" ? "error" : "interrupted");
+      expect(requests.length).toBe(feedbackSaved ? 2 : 1);
+      db = openDatabase(path);
+      expect(new PlotDirectionStore(db).outlineVersion(NOVEL_ID)).toBe(1);
+      const [pending] = new WorkflowInstanceStore(db).listPendingRoots(NOVEL_ID);
+      expect(pending?.status).toBe(stage === "propose" ? "failure" : "pending");
+      db.close();
+      const failed = await run(["resume", pending!.id], feedbackSaved ? [true] : [false, "把交船放到最后一幕", true]);
+      expect(failed.message).toContain("模拟交付中断");
+      expect(requests).toHaveLength(3);
+      for (const text of [changed.ending, "雾港与内河航道", "林恒", "情感向悬疑读者", coreConflict.origin]) {
+        expect(requests[0]).toContain(text);
+      }
+      expect(requests[2]).toContain("把交船放到最后一幕");
+      db = openDatabase(path);
+      const [root] = new WorkflowInstanceStore(db).listPendingRoots(NOVEL_ID);
+      expect(root).toMatchObject({ kind: "regen-outline", status: "failure", reason: "workflow error" });
+      const swapped = stage === "locations" || stage === "foreshadows" || stage === "final";
+      expect(new PlotDirectionStore(db).outlineVersion(NOVEL_ID)).toBe(swapped ? 2 : 1);
+      expect(new LocationStore(db).listLocations(NOVEL_ID)).toHaveLength(stage === "foreshadows" || stage === "final" ? 1 : 0);
+      expect(new ForeshadowStore(db).listForeshadows(NOVEL_ID)).toHaveLength(stage === "final" ? 1 : 0);
+      db.exec("DROP TRIGGER interrupt_plot");
+      db.close();
+      for (let i = 0; i < 2; i++) {
+        expect((await run(["resume", root!.id], [])).type).toBe("run_finished");
+      }
+      expect(requests).toHaveLength(3);
+      db = openDatabase(path);
+      const after = new PlotDirectionStore(db);
+      expect(after.outlineVersion(NOVEL_ID)).toBe(2);
+      expect(after.source(NOVEL_ID, 1).plotVersion).toBe(1);
+      expect(after.source(NOVEL_ID, 2).plotVersion).toBe(2);
+      expect(new LocationStore(db).listLocations(NOVEL_ID)).toHaveLength(1);
+      expect(new ForeshadowStore(db).listForeshadows(NOVEL_ID)).toHaveLength(1);
+      expect(new OutlineStore(db).getOutlineNode(chapter!.id)?.node.isCurrentVersion).toBe(false);
+      expect(new DocumentStore(db).getDocumentByChapter(chapter!.id)?.id).toBe(doc.id);
+      expect(await Bun.file(file).text()).toBe("归档正文");
+    } finally { server.stop(true); db.close(); }
+  }, 20000,
+);

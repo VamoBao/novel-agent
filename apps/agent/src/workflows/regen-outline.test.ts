@@ -428,6 +428,7 @@ test("换版事务内回填失败：换版整体回滚，恢复只升一版并�
   await expect(regenerateOutline(options)).rejects.toThrow("模拟：换版后回填");
   expect(new Set(world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true }).map((n) => n.node.version))).toEqual(new Set([1]));
   expect(world.novelStore.getNovel(NOVEL_ID)?.description).toBe("旧 logline");
+  expect(world.db.query("SELECT * FROM outline_plot_sources").all()).toEqual([]);
   world.novelStore.updateNovel = updateNovel;
 
   // 恢复：已确认的方案直接复用，只升一版并补完新增角色与伏笔
@@ -447,6 +448,7 @@ test("换版事务内回填失败：换版整体回滚，恢复只升一版并�
 
 test("换版提交后入库通知失败：恢复沿用已换版结果，不重复升版", async () => {
   const world = await seed();
+  new PlotDirectionStore(world.db).saveOnce(NOVEL_ID, plot);
   textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "反派" }]) }]]];
   const channel = new FakeChannel([3, 1, true]);
   const notify = channel.notify.bind(channel);
@@ -463,6 +465,10 @@ test("换版提交后入库通知失败：恢复沿用已换版结果，不重�
     .rejects.toThrow("模拟：换版提交通知失败");
   expect(new Set(world.outlineStore.listOutlineNodes(NOVEL_ID, { currentOnly: true }).map((n) => n.node.version))).toEqual(new Set([2]));
 
+  const plots = new PlotDirectionStore(world.db);
+  expect(plots.source(NOVEL_ID, 2)).toEqual({ origin: "generated", plotVersion: 1 });
+  plots.append({ novelId: NOVEL_ID, baseVersion: 1, expectedOutlineVersion: 2,
+    acknowledged: true, direction: { ...plot, ending: "再次修改" } });
   // 换版与阶段结果已一起提交：恢复直接进入后续收尾，不再换版
   textScript = [[[{ tool: "save_character", args: autoCard }]]];
   const resumed = new FakeChannel([]);
@@ -553,4 +559,97 @@ test("大纲冲突改名同步梗概、关键情节点、简介、主题与新�
   expect(agentPrompts.at(-1)).toContain("萧远送药");
   expect(resumed.notifies.join(" ")).toContain("本次新版大纲新增 1 个角色已自动入库：萧远");
   expect(world.foreshadowStore.listForeshadows(NOVEL_ID)[0]?.foreshadow.hiddenTruth).toBe("萧远下毒");
+});
+
+const plot = { opening: "早晨", trajectory: "远行", ending: "归来", keyFrames: ["出海"], constraints: [] };
+
+test("过期根必须明确替换，重开后只允许新任务提交新版剧情", async () => {
+  const world = await seed();
+  const plots = new PlotDirectionStore(world.db);
+  plots.saveOnce(NOVEL_ID, plot);
+  plots.bind(NOVEL_ID, 1, { origin: "generated", plotVersion: 1 });
+  let old = "";
+  await expect(regenerateOutline({ ...optionsFor(world, new FakeChannel([null])), onRun: r => { old = r.id; } })).rejects.toThrow();
+  const next = { ...plot, ending: "留在海上" };
+  plots.append({ novelId: NOVEL_ID, baseVersion: 1, expectedOutlineVersion: 1, acknowledged: true, direction: next });
+  const expected = { outlineVersion: 1, plotVersion: 2, replaceRunId: old };
+  const opts = optionsFor(world, new FakeChannel([]));
+  agentPrompts = [];
+  await expect(regenerateOutline(opts)).rejects.toThrow("替换旧提案");
+  await expect(regenerateOutline({ ...opts, resumeRunId: old })).rejects.toThrow("替换旧提案");
+  await expect(regenerateOutline({ ...opts, expected: { ...expected, plotVersion: 1 } })).rejects.toThrow("版本已变更");
+  const { WorkflowInstanceStore } = await import("../state/workflow-instance-store");
+  const instances = new WorkflowInstanceStore(world.db);
+  const owner = instances.acquireRoot(old);
+  await expect(regenerateOutline({ ...opts, expected })).rejects.toThrow("活进程");
+  instances.releaseRoot(old, owner.token);
+  world.db.exec("CREATE TEMP TRIGGER reject_restart BEFORE INSERT ON workflow_instances BEGIN SELECT RAISE(ABORT,'新任务失败'); END");
+  await expect(regenerateOutline({ ...opts, expected })).rejects.toThrow("新任务失败");
+  expect(instances.findPendingRoot("regen-outline", NOVEL_ID, null)?.id).toBe(old);
+  world.db.exec("DROP TRIGGER reject_restart");
+  expect(agentPrompts).toHaveLength(0);
+  let newId = "";
+  await expect(regenerateOutline({ ...optionsFor(world, new FakeChannel([null])), expected, onRun: r => { newId = r.id; } })).rejects.toThrow();
+  expect(newId).not.toBe(old);
+  const db = openDatabase(join(world.dir, "test.db"));
+  openDbs.push(db);
+  expect(new WorkflowInstanceStore(db).listPendingRoots().map(r => r.id)).toEqual([newId]);
+  await expect(regenerateOutline({ ...opts, resumeRunId: old })).rejects.toThrow("已被替代");
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3) }]]];
+  await regenerateOutline({ ...optionsFor(world, new FakeChannel([3, 1, true])), resumeRunId: newId });
+  expect(agentPrompts[0]).toContain(next.ending);
+  expect(plots.source(NOVEL_ID, 2)).toEqual({ origin: "generated", plotVersion: 2 });
+  expect(plots.source(NOVEL_ID, 1).plotVersion).toBe(1);
+  expect(instances.listPendingRoots()).toEqual([]);
+});
+
+test("确认提案时另一连接修改剧情，换版事务拒绝旧提案", async () => {
+  const world = await seed();
+  const plots = new PlotDirectionStore(world.db);
+  plots.saveOnce(NOVEL_ID, plot);
+  const other = PlotDirectionStore.open(join(world.dir, "test.db"));
+  const channel = new FakeChannel([3, 1, true]);
+  const confirm = channel.askConfirm.bind(channel);
+  channel.askConfirm = (...args) => {
+    other.append({ novelId: NOVEL_ID, baseVersion: 1, expectedOutlineVersion: 1,
+      acknowledged: true, direction: { ...plot, ending: "新结局" } });
+    other.close();
+    return confirm(...args);
+  };
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3) }]]];
+  await expect(regenerateOutline(optionsFor(world, channel))).rejects.toThrow("剧情走向已更新");
+  expect(plots.outlineVersion(NOVEL_ID)).toBe(1);
+  expect(world.db.query("SELECT * FROM outline_plot_sources").all()).toEqual([]);
+  expect(world.novelStore.getNovel(NOVEL_ID)?.description).toBe("旧 logline");
+});
+
+test.each(["BEFORE", "AFTER"])("来源 %s INSERT 中断后重开，只换版一次且不重调大纲", async timing => {
+  const world = await seed();
+  const plots = new PlotDirectionStore(world.db);
+  plots.saveOnce(NOVEL_ID, plot);
+  plots.bind(NOVEL_ID, 1, { origin: "generated", plotVersion: 1 });
+  world.db.exec(`CREATE TEMP TRIGGER stop_source ${timing} INSERT ON outline_plot_sources
+    BEGIN SELECT RAISE(ABORT,'来源中断'); END`);
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3) }]]];
+  agentPrompts = [];
+  let runId = "";
+  await expect(regenerateOutline({ ...optionsFor(world, new FakeChannel([3, 1, true])),
+    onRun: run => { runId = run.id; } })).rejects.toThrow("来源中断");
+  expect(agentPrompts).toHaveLength(1);
+  openDbs = openDbs.filter(db => db !== world.db);
+  world.db.close();
+  const db = openDatabase(join(world.dir, "test.db"));
+  openDbs.push(db);
+  const next = { db, dir: world.dir, novelStore: new NovelStore(db), worldviewStore: new WorldviewStore(db),
+    outlineStore: new OutlineStore(db), characterStore: new CharacterStore(db),
+    locationStore: new LocationStore(db), foreshadowStore: new ForeshadowStore(db) };
+  const reopened = new PlotDirectionStore(db);
+  expect(reopened.outlineVersion(NOVEL_ID)).toBe(1);
+  expect(db.query("SELECT * FROM outline_plot_sources").all()).toHaveLength(1);
+  const opts = { ...optionsFor(next, new FakeChannel([])), resumeRunId: runId };
+  const result = await regenerateOutline(opts);
+  expect(await regenerateOutline(opts)).toEqual(result);
+  expect(agentPrompts).toHaveLength(1);
+  expect(reopened.outlineVersion(NOVEL_ID)).toBe(2);
+  expect(reopened.source(NOVEL_ID, 2)).toEqual(reopened.source(NOVEL_ID, 1));
 });

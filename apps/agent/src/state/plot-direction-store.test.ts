@@ -139,3 +139,66 @@ describe("PlotDirectionStore", () => {
     reopened.close();
   });
 });
+
+test("跨连接追加与回执丢失：版本唯一，旧基版不能重提，首版恢复不受影响", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "plot-versions-")), "test.db");
+  const store = setup(path);
+  const other = PlotDirectionStore.open(path);
+  const first = store.saveOnce(NOVEL_A, direction);
+  const input = { novelId: NOVEL_A, baseVersion: 1, expectedOutlineVersion: null, acknowledged: true as const, direction };
+  expect(store.append(input).changed).toBe(false);
+  const edit = { ...input, direction: { ...direction, ending: "离开" } };
+  expect(() => store.database.transaction(() => {
+    store.append(edit);
+    throw new Error("中断");
+  }).immediate()).toThrow("中断");
+  expect(other.get(NOVEL_A)).toEqual(first);
+  const second = store.append(edit).saved;
+  store.close();
+  expect(other.get(NOVEL_A, 2)).toEqual(second);
+  expect(() => other.append(edit)).toThrow("版本已变更");
+  expect(() => other.append({ ...input, baseVersion: 2, expectedOutlineVersion: 1 })).toThrow("版本已变更");
+  expect(other.append({ ...input, baseVersion: 2 }).saved.version).toBe(3);
+  expect(other.saveOnce(NOVEL_A, direction)).toEqual(first);
+  expect(other.history(NOVEL_A).map(row => row.version)).toEqual([3, 2, 1]);
+  expect(other.get(NOVEL_B, 2)).toBeNull();
+  expect(() => other.bind(NOVEL_B, 1, { origin: "generated", plotVersion: 2 })).toThrow();
+  other.bind(NOVEL_A, 3, { origin: "generated", plotVersion: 2 });
+  new NovelStore(other.database).deleteNovel(NOVEL_A);
+  expect(other.history(NOVEL_A)).toEqual([]);
+  expect(other.database.query("SELECT * FROM outline_plot_sources").all()).toEqual([]);
+  other.close();
+});
+
+test("v33 迁移保留历史大纲与原始时间，损坏回滚后可重开", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "plot-v33-")), "test.db");
+  const store = setup(path);
+  const { OutlineStore } = await import("./outline-store");
+  const outlines = new OutlineStore(store.database);
+  for (const version of [1, 2]) {
+    outlines.addOutlineNode(NOVEL_A, { name: "部", type: "part", sort: 1, version, isCurrentVersion: version === 2 });
+  }
+  store.database.exec(`
+    DROP TABLE outline_plot_sources;
+    DROP TABLE plot_directions;
+    DROP INDEX idx_workflow_instances_root_target;
+    ALTER TABLE workflow_instances DROP COLUMN superseded_at;
+    CREATE TABLE plot_directions(novel_id TEXT PRIMARY KEY REFERENCES novels(id),payload TEXT NOT NULL,created_at TEXT NOT NULL);
+    PRAGMA user_version=33;
+  `);
+  store.database.prepare("INSERT INTO plot_directions VALUES(?,'{}','original')").run(NOVEL_A);
+  store.close();
+  expect(() => PlotDirectionStore.open(path)).toThrow("升级已回滚");
+  const { Database } = await import("bun:sqlite");
+  const raw = new Database(path);
+  expect(raw.query("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+  raw.prepare("UPDATE plot_directions SET payload=?").run(JSON.stringify(direction));
+  raw.close();
+  for (let i = 0; i < 2; i++) {
+    const migrated = PlotDirectionStore.open(path);
+    expect(migrated.get(NOVEL_A)).toEqual({ version: 1, direction, createdAt: "original" });
+    for (const v of [1, 2]) expect(migrated.source(NOVEL_A, v)).toEqual({ origin: "baseline", plotVersion: 1 });
+    expect(migrated.get(NOVEL_B)).toBeNull();
+    migrated.close();
+  }
+});

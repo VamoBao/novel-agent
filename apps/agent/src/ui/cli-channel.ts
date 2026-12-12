@@ -366,7 +366,7 @@ async function askPlotDirectionCli(ask: PlotDirectionAsk): Promise<PlotDirection
     if (ask.actions.includes("retry")) options.push({ label: "重试上次请求", action: "retry" });
     if (ask.actions.includes("switchMode")) options.push({ label: "切换填写方式", action: "switchMode" });
     if (ask.actions.includes("saveDraft")) options.push({ label: "暂存（保存当前填写）", action: "saveDraft" });
-    if (ask.actions.includes("submit")) options.push({ label: "确认提交（提交后只能查看）", action: "submit" });
+    if (ask.actions.includes("submit")) options.push({ label: "确认提交（后续可在书库编辑）", action: "submit" });
 
     const picked = await selectLine("请选择操作", options.map((option) => option.label));
     const action = options.find((option) => option.label === picked)?.action;
@@ -533,7 +533,7 @@ function formatPlotDirectionDraft(
 ): string {
   const lines = [
     `📖 剧情走向（${PLOT_DIRECTION_MODE_LABELS[mode]}）`,
-    "  提交后只能查看，生成和重新生成大纲都会使用这份剧情走向。",
+    "  提交后将用于生成大纲，之后可在书库的剧情走向页编辑。",
     `  起始：${form.opening || "（未填写）"}`,
     `  整体走向：${form.trajectory || "（未填写）"}`,
     `  结局：${form.ending || "（未填写）"}`,

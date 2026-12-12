@@ -1,26 +1,13 @@
 import type { Database } from "bun:sqlite";
-import { plotDirectionSchema, type PlotDirection } from "@novel/shared";
+import {
+  plotDirectionSchema, samePlot, savePlotDirectionSchema, plotSourceSchema,
+  type PlotDirection, type PlotVersion, type PlotSummary, type PlotSaveResult,
+  type SavePlotDirection, type PlotSource,
+} from "@novel/shared";
 import { DEFAULT_DB_PATH, getDefaultDatabase, openDatabase } from "./db";
 
-interface PlotDirectionRow {
-  novel_id: string;
-  payload: string;
-  created_at: string;
-}
+export type StoredPlotDirection = PlotVersion;
 
-/** 正式记录读取结果：未采集（无记录）与已采集分开表达 */
-export interface StoredPlotDirection {
-  direction: PlotDirection;
-  createdAt: string;
-}
-
-/**
- * 剧情走向持久化（v33 plot_directions）。
- *
- * 每本书最多一行，只允许首次写入：首次确认时 INSERT，之后仅能按书读取。
- * 草稿与模型请求快照留在 workflow_instances.checkpoint，不从这里读取。
- * 与 NovelStore / WorkflowInstanceStore 共用同一数据库连接。
- */
 export class PlotDirectionStore {
   constructor(private readonly db: Database) {}
 
@@ -32,62 +19,89 @@ export class PlotDirectionStore {
     return new PlotDirectionStore(openDatabase(path));
   }
 
-  /** 读取本书正式记录；未采集返回 null。JSON 损坏或结构不符抛错（不静默吞掉） */
-  get(novelId: string): StoredPlotDirection | null {
-    const row = this.db
-      .prepare("SELECT novel_id, payload, created_at FROM plot_directions WHERE novel_id = ?")
-      .get(novelId) as PlotDirectionRow | null;
+  get(novelId: string, version?: number): PlotVersion | null {
+    const row = this.db.prepare(`SELECT version,payload,created_at FROM plot_directions
+      WHERE novel_id=? ${version === undefined ? "ORDER BY version DESC LIMIT 1" : "AND version=?"}`)
+      .get(...(version === undefined ? [novelId] : [novelId, version])) as
+      { version: number; payload: string; created_at: string } | null;
     if (!row) return null;
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(row.payload);
-    } catch (error) {
-      throw new Error(`小说 ${novelId} 的剧情走向数据损坏：JSON 解析失败`, { cause: error });
+      const direction = plotDirectionSchema.parse(JSON.parse(row.payload));
+      return { version: row.version, direction, createdAt: row.created_at };
+    } catch (cause) {
+      throw new Error(`小说 ${novelId} 的剧情走向数据损坏（第 ${row.version} 版）`, { cause });
     }
-    const direction = plotDirectionSchema.safeParse(parsed);
-    if (!direction.success) {
-      throw new Error(
-        `小说 ${novelId} 的剧情走向数据损坏：${direction.error.issues[0]?.message ?? "结构不合法"}`,
-        { cause: direction.error },
-      );
-    }
-    return { direction: direction.data, createdAt: row.created_at };
   }
 
-  /**
-   * 首次写入（幂等）：已有记录与本次终稿完全一致时复用（恢复重入不报错），
-   * 不一致时拒绝覆盖——正式记录只增不改。
-   *
-   * 单条 INSERT 自身原子；「写入正式行 + 工作流阶段推进」的整块原子性由调用方
-   * 经 `runStageTx` 的同一事务保证。
-   */
-  saveOnce(novelId: string, direction: PlotDirection): StoredPlotDirection {
+  history(novelId: string): PlotSummary[] {
+    return this.db.query<PlotSummary, [string]>(
+      "SELECT version,created_at AS createdAt FROM plot_directions WHERE novel_id=? ORDER BY version DESC",
+    ).all(novelId);
+  }
+
+  outlineVersion(novelId: string): number | null {
+    const rows = this.db.query<{ version: number }, [string]>(
+      "SELECT DISTINCT version FROM outlines WHERE novel_id=? AND type='part' AND is_current_version=1",
+    ).all(novelId);
+    if (rows.length > 1) throw new Error("当前大纲版本不唯一");
+    return rows[0]?.version ?? null;
+  }
+
+  source(novelId: string, outlineVersion: number): PlotSource {
+    const row = this.db.prepare(`SELECT plot_version AS plotVersion,origin FROM outline_plot_sources
+      WHERE novel_id=? AND outline_version=?`).get(novelId, outlineVersion);
+    if (!row) throw new Error("大纲缺少剧情来源记录");
+    const source = plotSourceSchema.parse(row);
+    if (source.plotVersion !== null && !this.get(novelId, source.plotVersion)) {
+      throw new Error("大纲引用的剧情版本缺失");
+    }
+    return source;
+  }
+
+  bind(novelId: string, outlineVersion: number, source: PlotSource): void {
+    plotSourceSchema.parse(source);
+    this.db.prepare("INSERT INTO outline_plot_sources(novel_id,outline_version,plot_version,origin) VALUES (?,?,?,?)")
+      .run(novelId, outlineVersion, source.plotVersion, source.origin);
+  }
+
+  /** 新建流程重入时只核对首版，不能把后续编辑当成初次交付。 */
+  saveOnce(novelId: string, direction: PlotDirection): PlotVersion {
     const normalized = plotDirectionSchema.parse(direction);
-    const existing = this.get(novelId);
-    if (existing) {
-      if (JSON.stringify(existing.direction) !== JSON.stringify(normalized)) {
-        throw new Error(
-          `小说 ${novelId} 已有不同的剧情走向记录，禁止覆盖；请以库内记录为准`,
-        );
+    return this.db.transaction(() => {
+      const existing = this.get(novelId, 1);
+      if (existing) {
+        if (!samePlot(existing.direction, normalized)) throw new Error("已有不同的剧情走向记录，禁止覆盖");
+        return existing;
       }
-      return existing;
-    }
-    const createdAt = new Date().toISOString();
-    this.db
-      .prepare("INSERT INTO plot_directions (novel_id, payload, created_at) VALUES (?, ?, ?)")
-      .run(novelId, JSON.stringify(normalized), createdAt);
-    return { direction: normalized, createdAt };
+      if (this.get(novelId)) throw new Error("缺少剧情走向首版");
+      return this.insert(novelId, 1, normalized);
+    }).immediate();
   }
 
-  close(): void {
-    this.db.close();
+  append(input: SavePlotDirection): PlotSaveResult {
+    const { novelId, direction, expectedOutlineVersion, baseVersion } = savePlotDirectionSchema.parse(input);
+    return this.db.transaction(() => {
+      const current = this.get(novelId);
+      if (!current) throw new Error("未找到已确认的剧情走向");
+      if (current.version !== baseVersion || this.outlineVersion(novelId) !== expectedOutlineVersion) {
+        throw new Error("剧情走向或大纲版本已变更，请核对最新内容再保存");
+      }
+      if (samePlot(current.direction, direction)) return { changed: false, saved: current };
+      return { changed: true, saved: this.insert(novelId, baseVersion + 1, direction) };
+    }).immediate();
   }
+
+  private insert(novelId: string, version: number, direction: PlotDirection): PlotVersion {
+    const createdAt = new Date().toISOString();
+    this.db.prepare("INSERT INTO plot_directions(novel_id,version,payload,created_at) VALUES (?,?,?,?)")
+      .run(novelId, version, JSON.stringify(direction), createdAt);
+    return { version, direction, createdAt };
+  }
+
+  close(): void { this.db.close(); }
 }
 
 let defaultStore: PlotDirectionStore | undefined;
-
-/** 默认全局 store（懒加载，与其他 store 共享默认数据库连接） */
 export function getDefaultPlotDirectionStore(): PlotDirectionStore {
-  defaultStore ??= new PlotDirectionStore(getDefaultDatabase());
-  return defaultStore;
+  return defaultStore ??= new PlotDirectionStore(getDefaultDatabase());
 }

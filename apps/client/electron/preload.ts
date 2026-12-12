@@ -1,4 +1,4 @@
-import type { DocumentEntry, DocumentHistoryRequest, DocumentRevisionRequest, DocumentRevisionResult } from "@novel/shared";
+import type { PlotVersion, PlotSummary, PlotSaveResult, SavePlotDirection, DocumentEntry, DocumentHistoryRequest, DocumentRevisionRequest, DocumentRevisionResult } from "@novel/shared";
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppSettings, PickOutputDirResult, SettingsSnapshot } from "./settings";
 import type { UiState } from "./ui-state";
@@ -66,6 +66,11 @@ contextBridge.exposeInMainWorld("agent", {
     ipcRenderer.invoke("library:setNovelCreationParams", novelId, patch),
   setDocumentStatus: (novelId: string, documentId: string, status: DocumentStatus): Promise<DocumentStatus> =>
     ipcRenderer.invoke("library:setDocumentStatus", novelId, documentId, status),
+  plotHistory: (novelId: string): Promise<PlotSummary[]> => ipcRenderer.invoke("library:plotHistory", { novelId }),
+  plotVersion: (novelId: string, version: number): Promise<PlotVersion> =>
+    ipcRenderer.invoke("library:plotVersion", { novelId, version }),
+  savePlotDirection: (input: SavePlotDirection): Promise<PlotSaveResult> =>
+    ipcRenderer.invoke("library:savePlotDirection", input),
   /** 正文手动编辑保存：正文经 stdin 传给查询 CLI；返回 { id, revision, wordCount }
    *  （保存新建人工修订版，id 为保存后的当前正文 ID） */
   documentHistory: (request: DocumentHistoryRequest): Promise<DocumentEntry> =>

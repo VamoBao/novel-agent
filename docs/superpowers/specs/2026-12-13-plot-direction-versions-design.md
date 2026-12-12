@@ -1,6 +1,6 @@
 # 剧情走向编辑、版本历史与大纲重生成
 
-2026-12-13 · 设计评审通过，待确认实施 · [任务包与实施计划](../plans/2026-12-13-plot-direction-versions.md) · [原剧情走向规格](2026-12-12-plot-direction-design.md)
+2026-12-13 · 已实施，验证范围见实施计划 · [任务包与实施计划](../plans/2026-12-13-plot-direction-versions.md) · [原剧情走向规格](2026-12-12-plot-direction-design.md)
 
 ## 1. 评审结论
 

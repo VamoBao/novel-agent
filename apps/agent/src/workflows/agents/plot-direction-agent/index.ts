@@ -197,7 +197,7 @@ async function askDirection(
   currentCancellation()?.throwIfCancelled();
   return channel.askPlotDirection({
     type: "plot-direction",
-    prompt: "填写剧情走向（提交后只能查看）",
+    prompt: "填写剧情走向（提交后可在书库编辑）",
     mode: state.mode,
     form: structuredClone(state.form),
     description: state.description,

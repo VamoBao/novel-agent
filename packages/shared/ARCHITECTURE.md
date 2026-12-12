@@ -31,3 +31,7 @@ packages/shared/src/     # @novel/shared：双端共享纯 zod 层——领域 s
 - **依赖方向**：shared 不导入 `apps/*`；agent 与 client 经 `workspace:*` 引用。新增跨端字段先改 shared，再改两端消费方。
 - **兼容规则**：协议消息和查询结果只增不改语义；新增字段优先可选以兼容旧载荷；破坏性变更升 `PROTOCOL_VERSION`，并同步两端与测试。
 - **校验位置**：schema 是结构与边界的唯一来源，业务规则（如章节顺序、迁移链）留在 agent 编排或纯函数中，不写进展示层。
+
+## 剧情版本契约
+
+`plot-versions.ts` 复用 `plotDirectionSchema` 校验和比较规范化内容。`SavePlotDirection` 要求基版、预期大纲版本、五字段内容和明确确认。详情保留可空 `plotDirection`，通过可选 `plotDirectionMeta` 表达版本、来源和待处理任务。历史摘要和单版全文按需读取。`RegenExpectation` 通过可选启动参数传递，NDJSON 协议保持 v10。

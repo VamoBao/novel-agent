@@ -1,3 +1,4 @@
+import type { RegenExpectation } from "@novel/shared";
 import { useEffect, useRef } from "react";
 import { ArrowLeft, CircleX, Wrench } from "lucide-react";
 import { useAgentSession } from "../hooks/use-agent-session";
@@ -5,6 +6,7 @@ import { QuestionCard } from "./QuestionCard";
 import { ViewCard } from "./ViewCard";
 
 interface OutlineRegenFlowProps {
+  expected?: RegenExpectation;
   novelId: string;
   novelName: string;
   /** run_finished 后上报：父级关闭页面、刷新详情并重置选中（旧节点 ID 已降级失效） */
@@ -20,14 +22,14 @@ interface OutlineRegenFlowProps {
  * 旧大纲与已生成章节归档为历史版本。单阶段会话不展示 StageBar。
  */
 export function OutlineRegenFlow({
-  novelId,
+  novelId, expected,
   novelName,
   onFinished,
   onClose,
 }: OutlineRegenFlowProps) {
   const { phase, flow, requests, currentRequest, error, exitCode, answer, start } =
     useAgentSession({
-      startOptions: { mode: "regen-outline", novelId },
+      startOptions: { mode: "regen-outline", novelId, expected },
       onFinished,
     });
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -38,8 +40,7 @@ export function OutlineRegenFlow({
 
   /** 返回浏览页 = 终止 agent（未确认的大纲不入库，当前版本不受影响） */
   const close = (): void => {
-    void window.agent.stop();
-    onClose();
+    void window.agent.stop().then(onClose, onClose);
   };
 
   return (
@@ -75,7 +76,7 @@ export function OutlineRegenFlow({
               {error ?? (exitCode !== null ? `agent 已退出（exit ${exitCode}）` : "发生错误")}
             </p>
             <p className="hint">
-              已确认的结果已保存。继续后会从未完成的阶段重新开始问答。
+              已确认的结果已保存。请返回书库核对大纲和任务进度，剧情已更新时可按最新版重新生成。
             </p>
             <div className="row center">
               <button className="primary" onClick={start}>

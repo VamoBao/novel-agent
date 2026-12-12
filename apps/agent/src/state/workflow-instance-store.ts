@@ -319,7 +319,7 @@ export class WorkflowInstanceStore {
    */
   listPendingRoots(novelId?: string): WorkflowInstanceSummary[] {
     const sql = `SELECT * FROM workflow_instances
-      WHERE parent_id IS NULL AND status != 'complete'${novelId === undefined ? "" : " AND novel_id = ?"}
+      WHERE parent_id IS NULL AND superseded_at IS NULL AND status != 'complete'${novelId === undefined ? "" : " AND novel_id = ?"}
       ORDER BY created_at, id`;
     const rows = (novelId === undefined
       ? this.db.prepare(sql).all()
@@ -348,7 +348,7 @@ export class WorkflowInstanceStore {
     const rows = this.db
       .prepare(`SELECT * FROM workflow_instances
         WHERE parent_id IS NULL AND kind = ? AND novel_id = ? AND target_id IS ?
-          AND status != 'complete'`)
+          AND superseded_at IS NULL AND status != 'complete'`)
       .all(kind, novelId, targetId) as InstanceRow[];
     return rows
       .map(toInstance)
@@ -360,7 +360,7 @@ export class WorkflowInstanceStore {
     const row = this.db
       .prepare(`SELECT * FROM workflow_instances
         WHERE parent_id IS NULL AND kind = ? AND novel_id = ? AND target_id IS ?
-          AND status != 'complete'
+          AND superseded_at IS NULL AND status != 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 1`)
       .get(kind, novelId, targetId) as InstanceRow | null;
     return row ? toInstance(row) : undefined;
@@ -370,10 +370,29 @@ export class WorkflowInstanceStore {
   findLatestRoot(kind: WorkflowKind, novelId: string, targetId: string | null): WorkflowInstance | undefined {
     const row = this.db
       .prepare(`SELECT * FROM workflow_instances
-        WHERE parent_id IS NULL AND kind = ? AND novel_id = ? AND target_id IS ?
+        WHERE parent_id IS NULL AND kind = ? AND novel_id = ? AND target_id IS ? AND superseded_at IS NULL
         ORDER BY created_at DESC, id DESC LIMIT 1`)
       .get(kind, novelId, targetId) as InstanceRow | null;
     return row ? toInstance(row) : undefined;
+  }
+
+  private assertAvailable(root: WorkflowInstance): void {
+    if (this.db.prepare("SELECT 1 FROM workflow_instances WHERE id=? AND superseded_at IS NOT NULL").get(root.id)) {
+      throw new Error("该重生成任务已被替代，请返回书库");
+    }
+    if (root.ownerPid !== null && isAlive(root.ownerPid)) throw new Error("运行仍被活进程占用");
+  }
+
+  /** 仅在领取新根的事务内调用。保留旧根、子实例和已确认提案。 */
+  supersedeRegen(rootId: string): void {
+    const root = this.require(rootId);
+    this.assertAvailable(root);
+    if (!this.db.inTransaction || root.kind !== "regen-outline" || root.parentId || root.status === "complete"
+      || this.listChildren(root.id).some(c => c.kind === "outline" && (c.result as { save_tree?: unknown })?.save_tree)) {
+      throw new Error("任务已变化，无法替换");
+    }
+    this.db.prepare(`UPDATE workflow_instances SET superseded_at=?,owner_pid=NULL,owner_token=NULL,
+      revision=revision+1 WHERE id=?`).run(new Date().toISOString(), root.id);
   }
 
   /**
@@ -385,9 +404,7 @@ export class WorkflowInstanceStore {
       const instance = this.require(id);
       if (instance.parentId !== null) throw new Error("只有根实例可领取执行权");
       if (instance.status === "complete") throw new Error("运行已完成，不能再次执行");
-      if (instance.ownerPid !== null && isAlive(instance.ownerPid)) {
-        throw new Error("运行仍被活进程占用");
-      }
+      this.assertAvailable(instance);
       const token = generateUuidV7();
       this.db.prepare(`UPDATE workflow_instances
         SET owner_pid = ?, owner_token = ?, status = 'pending', reason = NULL,
@@ -521,6 +538,7 @@ export class WorkflowInstanceStore {
     this.db.transaction(() => {
       const root = this.require(rootId);
       if (root.parentId !== null) throw new Error("只有根实例可发起重试");
+      if (root.kind === "regen-outline") this.assertAvailable(root);
       if (root.status === "complete") throw new Error("运行已完成，无需重试");
       const now = new Date().toISOString();
       for (const instance of this.collectChain(root.id)) {
@@ -571,7 +589,7 @@ export class WorkflowInstanceStore {
         if (detail !== undefined) results.__error = detail;
         this.db.prepare(`UPDATE workflow_instances
           SET status = 'failure', reason = ?, result = ?, revision = revision + 1, updated_at = ?
-          WHERE id = ? AND status != 'complete'`)
+          WHERE id = ? AND superseded_at IS NULL AND status != 'complete'`)
           .run(reason, encodeJson(results), now, instance.id);
       }
     }).immediate();

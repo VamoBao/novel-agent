@@ -10,11 +10,11 @@
 
 ## 待办
 
-- [ ] 2026-12-13 剧情走向编辑、版本历史与大纲重生成已完成设计评审，待确认任务包，尚未实施。见[设计规格](docs/superpowers/specs/2026-12-13-plot-direction-versions-design.md)与[实施计划](docs/superpowers/plans/2026-12-13-plot-direction-versions.md)。
-
 - [ ] 2026-12-08 确认当前正文生成及校审 Agent 的各步骤是否均已入库，核对断点持久化覆盖情况以支撑中断后的恢复执行（涉及 `apps/agent/src/workflows/agents/chapter-writing-agent/`、`apps/agent/src/state/chapter-review-store.ts` 等；同步登记于 [正文 Agent 进度](apps/agent/src/workflows/agents/chapter-writing-agent/PROGRESS.md)）。
 
 ## 已完成
+
+- 2026-12-13 [feat] 书库支持剧情编辑、关键帧增删改序、确认后追加版本和只读历史。v34 保留首版，按大纲的剧情来源显示可能不匹配。重生成按确认版本执行，旧树和正文归档保留。 详见[实施验收](docs/superpowers/plans/2026-12-13-plot-direction-versions.md)。
 
 - 2026-12-12 [feat] 剧情走向已完成（A1–A5；A6 的客户端组件与生产构建通过，首轮未验证 Electron 窗口）。新建小说在核心冲突与大纲之间新增必填步骤：shared 五字段契约与规范化、SQLite v33 `plot_directions` 每书一行只读正式记录、协议 v9 动作联合、剧情子 Agent（手动 / 生成 / 受限润色 / editing·requesting·review 检查点）、create 阶段挂接与旧会话分流、首次与重生成大纲注入、Electron 表单与书库只读节点。T6 新增跨连接断点矩阵 `plot-direction-recovery.test.ts`（20 项覆盖 R1–R10、旧会话兼容与交付缺正式行）和入口复验 `plot-direction-entry.test.ts`（真实 CLI 手填、headless 手填、本地 HTTP 模型替身生成后改写）。类型检查、Lint、客户端生产构建通过；全量 1102 项中 1101 通过，唯一失败为 Linux / Bun 1.4.5 下既有的 headless 收尾退出用例（已在基线 `1cd31bc` 复现，与本次无关）。Electron 浅暗 / 宽窄真实窗口视觉验收因环境缺少 `libglib-2.0.so.0` 与 X11 未执行，真实线上模型未访问。设计与验收记录见 [规格](docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [实施计划](docs/superpowers/plans/2026-12-12-plot-direction.md)。
   - 2026-12-12 [fix] 修复剧情描述暂存、重新生成与撤回、润色约束和失败分类、回滚时误报成功、CLI 切换丢稿，补齐两端约束排序。协议升至 v10。Windows 下类型检查、Lint、生产构建及定向 132 项通过。Electron 隔离窗口用模拟会话验证浅暗主题下 480、900、1600 像素的排序与布局。全量 996 通过、2 跳过、119 失败，基线 `3ad09f7` 有 120 项失败，具名失败一致，未命名清理用例受临时目录占用影响。未调用线上模型。
@@ -26,12 +26,9 @@
 
 - 2026-12-11 [fix] 缺陷 3a 已解决。新建和重生成大纲要求幕名全书唯一，章节规划要求同幕章名唯一。两类名称拒绝纯空白及首尾空白。规划入口发现当前大纲有重名时列出冲突，不调用模型。定向 57 项、全量 1022 项通过，类型检查和 Lint 通过。验收通过（2026-12-11，接受旧缓存不补检限制）。
 
-- 2026-12-10 [docs] 清理已实现的设计规格与过期文档：删除 `docs/superpowers/` 下 58 份已全部落地的 specs / plans，以及一次性排查记录 `docs/macos-window-move.md`；README、DECISIONS、根与模块 PROGRESS、workflows 与 client 架构文档中的失效链接统一改为「见 Git 历史」，保留原有验收数字与决策背景。仅文档变更，未改代码。
-
-
 ## 历史归档
 
-- 2026-12-10 [归档摘要] 世界观确认门与按反馈修订落地：`submit_worldview` 首次携带整稿并必填可选键，确认后写带格式标记的接纳凭据；拒绝时按标点短句反馈、经 `revise_worldview` 整批修订，提交前核对短句处理情况，步数用尽由代码兜底确认卡。当时全量 1013 项、四工程 typecheck / lint 通过，Electron 目视与真实模型人工验收未执行。完整记录见 Git 历史。
+- 2026-12-10 [归档摘要] 世界观确认门与按反馈修订落地，清理已完成的设计规格与一次性排查文档。`submit_worldview` 首次携带整稿并必填可选键，确认后写带格式标记的接纳凭据；拒绝时按标点短句反馈、经 `revise_worldview` 整批修订，提交前核对短句处理情况，步数用尽由代码兜底确认卡。当时全量 1013 项、四工程 typecheck / lint 通过，Electron 目视与真实模型人工验收未执行。完整记录见 Git 历史。
 
 - 2026-12-09 [归档摘要] 根架构改为索引，模块文档分层维护。正文校审过程改为单行步骤条和独立问题清单，保留问题详情与修复历史。详见 Git 历史。
 

@@ -67,20 +67,24 @@ export function WorldviewProfile({ worldview }: { worldview: Worldview }) {
 }
 
 /** 剧情走向只读预览：起始 / 整体走向 / 结局全文、编号关键帧与带文字方向的约束 */
-export function PlotDirectionProfile({ direction }: { direction: PlotDirection }) {
-  return <>
-    <section className="viewcard profile-identity" aria-label="剧情走向">
+export function PlotHeader({ direction, children, meta }: { direction: PlotDirection; children?: ReactNode; meta?: ReactNode }) {
+  return <section className="viewcard profile-identity" aria-label="剧情走向">
       <span className="profile-avatar"><Compass size={25} aria-hidden /></span>
       <div className="profile-identity-content">
-        <p className="profile-eyebrow">全书走向</p>
+        <p className="profile-eyebrow">{meta ?? "全书走向"}</p>
         <h3>剧情走向</h3>
         <div className="profile-tags">
           <span>起始 → 转折 → 结局</span>
           <span>{direction.keyFrames.length} 个关键帧</span>
         </div>
       </div>
-      <span className="profile-readonly"><LockKeyhole size={12} aria-hidden />只读</span>
-    </section>
+      {children ?? <span className="profile-readonly"><LockKeyhole size={12} aria-hidden />只读</span>}
+    </section>;
+}
+
+export function PlotDirectionProfile({ direction, contentOnly }: { direction: PlotDirection; contentOnly?: boolean }) {
+  return <>
+    {!contentOnly && <PlotHeader direction={direction} />}
     <ProfileSection title="起始" icon={Flag}>
       <p className="profile-text">{direction.opening}</p>
     </ProfileSection>

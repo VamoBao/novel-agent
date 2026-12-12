@@ -23,6 +23,8 @@ import { PreviewPane } from "./components/PreviewPane";
 import { SettingsPage } from "./components/SettingsPage";
 import { StructureTreePanel, type Selection } from "./components/StructureTreePanel";
 import { WritingPrefsDialog } from "./components/WritingPrefsDialog";
+import { plotState, type PlotVersion, type PlotMeta } from "@novel/shared";
+import { requestPlotEditorLeave } from "./components/library/PlotVersions";
 import { requestChapterEditorLeave } from "./components/chapter-writing/ChapterRevisionEditor";
 import { flushAllEditDrafts, handoffEditDraft } from "./components/chapter-writing/edit-drafts";
 import "./components/library/library-workspace.css";
@@ -32,7 +34,7 @@ function errorMessage(error: unknown): string {
 }
 
 function afterEditorLeave(action: () => void): void {
-  const confirmation = requestChapterEditorLeave();
+  const confirmation = requestPlotEditorLeave() ?? requestChapterEditorLeave();
   if (confirmation) void confirmation.then(allowed => { if (allowed) action(); });
   else action();
 }
@@ -71,6 +73,7 @@ interface ChapterPlanTarget {
 
 /** 大纲重新生成会话目标（弹框确认后转入会话页） */
 interface OutlineRegenTarget {
+  meta?: PlotMeta;
   novelId: string;
   novelName: string;
 }
@@ -330,7 +333,7 @@ export function App() {
    */
   // 宿主未提供关窗协调（旧版本 preload / 测试替身）时跳过订阅，编辑功能本身不受影响
   useEffect(() => window.agent.onCloseRequested?.(() => {
-    const confirmation = requestChapterEditorLeave();
+    const confirmation = requestPlotEditorLeave() ?? requestChapterEditorLeave();
     if (confirmation) {
       void window.agent.deferClose?.();
       void confirmation.then(allowed => window.agent.resolveClose(allowed));
@@ -465,10 +468,44 @@ export function App() {
     if (selectedId) void reloadDetail(selectedId);
   };
 
+  /** 保存回执先更新本书的当前版。即使后续详情请求失败，也不把旧稿显示为当前版。 */
+  const refreshPlot = async (id: string, saved?: PlotVersion): Promise<boolean> => {
+    const current = detailRef.current;
+    if (selectedIdRef.current !== id || current?.novel.id !== id) return false;
+    const request = ++detailRequests.current;
+    appliedDetailRequest.current = request;
+    const meta = current.plotDirectionMeta;
+    if (saved && meta && saved.version > meta.version) {
+      const next: NovelDetail = { ...current, plotDirection: saved.direction, plotDirectionMeta: {
+        ...meta, version: saved.version, createdAt: saved.createdAt, state: plotState(saved.version, meta.source),
+        task: meta.task?.kind === "regen-outline" && meta.task.action === "resume"
+          ? { ...meta.task, action: "replace" } : meta.task,
+      } };
+      detailRef.current = next;
+      setDetail(next);
+    }
+    try {
+      const loaded = await window.agent.getNovelDetail(id);
+      if (selectedIdRef.current !== id || request < appliedDetailRequest.current) return false;
+      detailRef.current = loaded;
+      setDetail(loaded);
+      setDetailError(null);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   /** 大纲组头刷新按钮：打开重生成警告弹框（不动当前状态） */
   const handleRegenOutline = (): void => {
-    if (!selectedId || !detail) return;
-    setRegenConfirm({ novelId: selectedId, novelName: detail.novel.name ?? "未命名小说" });
+    const current = detailRef.current;
+    if (!current || current.novel.id !== selectedIdRef.current) return;
+    const meta = current.plotDirectionMeta;
+    if (meta?.task?.action === "finish" || meta?.task?.kind === "create") {
+      setResumeRunId(meta.task.id);
+      return;
+    }
+    setRegenConfirm({ novelId: current.novel.id, novelName: current.novel.name ?? "未命名小说", meta });
   };
 
   /** 弹框确认：进入大纲重新生成会话页 */
@@ -596,6 +633,10 @@ export function App() {
         <OutlineRegenFlow
           novelId={outlineRegen.novelId}
           novelName={outlineRegen.novelName}
+          expected={outlineRegen.meta && {
+            plotVersion: outlineRegen.meta.version, outlineVersion: outlineRegen.meta.outlineVersion,
+            ...(outlineRegen.meta.task?.action === "replace" ? { replaceRunId: outlineRegen.meta.task.id } : {}),
+          }}
           onFinished={handleRegenFinished}
           onClose={handleCloseRegen}
         />
@@ -677,7 +718,7 @@ export function App() {
               onSetPinned={(pinned) => void handleSetPinned(selectedNovel.id, pinned)}
               onSetFavorite={(favorite) => void handleSetFavorite(selectedNovel.id, favorite)}
               onOpenWritingPrefs={() => handleOpenWritingPrefs(selectedNovel.id)}
-              onDelete={() => setConfirmDeleteId(selectedNovel.id)}
+              onDelete={() => afterEditorLeave(() => setConfirmDeleteId(selectedNovel.id))}
             />
           ) : null}
         </div>
@@ -715,7 +756,8 @@ export function App() {
                     ? `继续本幕章节规划${actName ? ` · ${actName}` : ""}`
                     : run.kind === "polish-character"
                       ? "重试角色润色"
-                      : "继续大纲重生成";
+                      : detail.plotDirectionMeta?.task?.action === "replace" ? "按最新剧情重新生成大纲"
+                      : detail.plotDirectionMeta?.task?.action === "finish" ? "继续完成大纲资料" : "继续大纲重生成";
                 // 失败运行给出可读原因，用户据此决定是否重试（主动停止不显示原因）
                 const failed = run.status === "failure";
                 return (
@@ -728,6 +770,10 @@ export function App() {
                       if (run.kind === "polish-character") {
                         setResumePolishRunId(run.id);
                         setCreatingCharacter(true);
+                        return;
+                      }
+                      if (run.kind === "regen-outline" && detailRef.current?.plotDirectionMeta) {
+                        handleRegenOutline();
                         return;
                       }
                       setResumeRunId(run.id);
@@ -759,6 +805,8 @@ export function App() {
             loading={detailLoading}
             error={detailError}
             selection={selection}
+            onPlotRefresh={refreshPlot}
+            onRegenOutline={() => afterEditorLeave(handleRegenOutline)}
             onNovelInfoSaved={handleNovelInfoSaved}
             onPlanChapters={handlePlanChapters}
             creatingCharacter={creatingCharacter}
@@ -786,6 +834,7 @@ export function App() {
       {regenConfirm ? (
         <OutlineRegenDialog
           novelName={regenConfirm.novelName}
+          meta={regenConfirm.meta}
           onCancel={() => setRegenConfirm(null)}
           onConfirm={handleRegenConfirmed}
         />

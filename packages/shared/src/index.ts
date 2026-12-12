@@ -92,6 +92,7 @@ export {
   type PlotDirectionPolishKeyFrame,
   type PlotDirectionPolishOutput,
 } from "./plot-direction";
+export * from "./plot-versions";
 export {
   NARRATIVE_POVS,
   NOVEL_GENRES,

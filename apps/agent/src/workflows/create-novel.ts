@@ -4,7 +4,7 @@ import { generateObject } from "ai";
 import { model } from "../providers/agent-model";
 import type { UiChannel } from "../ui/channel";
 import {
-  NARRATIVE_POVS, NOVEL_GENRES, audienceSuggestionSchema, coreConflictSchema,
+  NARRATIVE_POVS, NOVEL_GENRES, audienceSuggestionSchema, coreConflictSchema, samePlot,
   type AudienceSuggestion, type Character, type PlotDirection, type View,
 } from "@novel/shared";
 import type { NovelParams, NovelState, NovelStateStore } from "../state/types";
@@ -260,7 +260,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   return context.runStage("outline", {}, () =>
     finishOutlineStage(context, {
       id, channel, stateStore, characterStore, worldviewStore, novelStore,
-      outlineStore, foreshadowStore, locationStore, params, novelName,
+      outlineStore, foreshadowStore, locationStore, params, novelName, plotDirectionStore,
     }));
 }
 
@@ -483,7 +483,7 @@ async function ensurePlotDirection(
 /** 大纲阶段：数量 → 大纲子实例（提案、建树、地点、角色、伏笔）→ 收尾 state。 */
 async function finishOutlineStage(
   context: WorkflowContext,
-  options: Omit<CreateStageOptions, "existing" | "plotDirectionStore"> & {
+  options: Omit<CreateStageOptions, "existing"> & {
     params: NovelParams;
     novelName: string | undefined;
   },
@@ -493,24 +493,38 @@ async function finishOutlineStage(
     outlineStore, foreshadowStore, locationStore, params, novelName,
   } = options;
   const worldview = params.worldview;
+  const plots = options.plotDirectionStore;
 
   channel.notify("\n🛠 大纲 Agent 启动…");
   const submission = await context.runChild(
     { callKey: "outline", kind: "outline" },
     async (child) => {
       const outlineSize = await child.runStage("size", {},
-        async (): Promise<{ actCount: number; partCount: number }> => {
+        async () => {
           const actCount = await channel.askInt("请输入整本剧情拆分的幕数", {
             min: 3, max: 20, default: 5,
           });
           const partCount = await channel.askInt(`这 ${actCount} 幕拆分为几部`, {
             min: 1, max: actCount, default: 1,
           });
-          return { actCount, partCount };
+          const plot = plots.get(id);
+          if (params.plotDirection && !plot) throw new Error("剧情走向正式记录缺失");
+          return { actCount, partCount, plot };
         });
 
+      // 旧 size 没有快照。v33 已交付剧情时首次大纲只能使用首版。
+      const snapshot = outlineSize.plot === undefined ? plots.get(id, 1) : outlineSize.plot;
+      const plot = snapshot && plots.get(id, snapshot.version);
+      if (snapshot && (!plot || !samePlot(plot.direction, snapshot.direction))) {
+        throw new Error("首次大纲引用的剧情版本缺失或已损坏");
+      }
+      const promptParams = { ...params };
+      if (plot) {
+        promptParams.plotDirection = plot.direction;
+        channel.notify(`本次大纲采用剧情走向第 ${plot.version} 版。`);
+      } else delete promptParams.plotDirection;
       const accepted = await child.runStage("propose", {}, () => createOutline(
-        params,
+        promptParams,
         {
           novelTitle: novelName,
           actCount: outlineSize.actCount,
@@ -533,6 +547,9 @@ async function finishOutlineStage(
           throw new Error("大纲版本已变更，无法将新建任务写入已有大纲");
         }
         const nodes = outlineStore.saveOutlineTree(id, proposal.outline.parts);
+        plots.bind(id, nodes[0]!.node.version, plot
+          ? { origin: "generated", plotVersion: plot.version }
+          : { origin: "none", plotVersion: null });
         // 回填 novels：未命名时以大纲标题命名，description = logline，theme 一并入库
         characterStore.saveOutlineAliases(id, nodes[0]!.node.version, proposal.aliases ?? []);
         novelStore.updateNovel(id, {
@@ -542,6 +559,10 @@ async function finishOutlineStage(
         });
         return nodes.map((n) => ({ id: n.id, type: n.node.type, name: n.node.name }));
       });
+      const source = plots.source(id, 1);
+      if (source.origin === "generated" && source.plotVersion !== plot?.version) {
+        throw new Error("首次大纲与剧情版本记录不一致");
+      }
       channel.notify(
         `🗂 大纲树已入库（含梗概与关键情节点）：${treeNodes.filter((n) => n.type === "part").length} 部 / ${treeNodes.filter((n) => n.type === "act").length} 幕`,
       );

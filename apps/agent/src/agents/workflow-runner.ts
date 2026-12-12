@@ -31,6 +31,8 @@ export interface RunWorkflowOptions {
    * resumeRunId / resumeCompleted 恢复，其余情况一律新建根。
    */
   reusePending?: boolean;
+  /** 在查找、创建和领取的同一写事务内核对调用方的启动条件。 */
+  beforeClaim?: () => void;
   /**
    * 显式恢复入口（headless `resume <runId>` / 客户端恢复卡片）：允许复用已完成根的结果。
    * 普通新建入口为 false——同目标重复发起视为新一次调用。
@@ -77,6 +79,7 @@ export async function runWorkflow<T>(
 
   // 查找、创建、领取在同一 immediate 事务内完成，避免两个进程同时判定「没有未完成运行」
   const { root, token, resumed } = store.db.transaction(() => {
+    options.beforeClaim?.();
     if (options.resumeRunId) {
       const existing = store.get(options.resumeRunId);
       if (!existing) throw new Error("需要恢复的工作流不存在");

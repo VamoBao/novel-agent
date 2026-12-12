@@ -1,18 +1,20 @@
+import type { PlotMeta } from "@novel/shared";
 import { useEffect } from "react";
 import { RefreshCw } from "lucide-react";
 
 interface OutlineRegenDialogProps {
   novelName: string;
+  meta?: PlotMeta;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 /**
- * 重新生成大纲确认弹框：告知旧大纲与已生成章节将随换版一并清空
+ * 重新生成大纲确认弹框：说明旧大纲与已生成章节将在换版后归档
  * （归档为历史版本，库中保留；世界观与角色不受影响），
  * 且新大纲须经用户预览确认后才入库。Esc / 遮罩 / 取消关闭。
  */
-export function OutlineRegenDialog({ novelName, onCancel, onConfirm }: OutlineRegenDialogProps) {
+export function OutlineRegenDialog({ novelName, meta, onCancel, onConfirm }: OutlineRegenDialogProps) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") onCancel();
@@ -36,14 +38,18 @@ export function OutlineRegenDialog({ novelName, onCancel, onConfirm }: OutlineRe
         <p className="dialog-lead">
           即将为 <strong>《{novelName}》</strong> 重新生成大纲。
         </p>
+        {meta && <p>将结合剧情走向第 {meta.version} 版、创作条件、世界观和角色等设定生成大纲。</p>}
+        {meta?.task?.action === "replace" && <p className="plot-conflict">
+          上次提案使用了较早的剧情。重新生成将停止接续该提案，旧任务记录会保留。
+        </p>}
+        {meta?.task?.action === "resume" && <p>将继续上次基于此版剧情的任务，沿用当时的设定。</p>}
         <p className="dialog-hint">
-          已生成的章节数据将随旧大纲一并清空（与旧大纲一起归档为历史版本，库中保留）；
-          世界观与角色不受影响。新大纲生成后会先给你预览，可提修改意见，最终确认后才会入库为当前版本。
+          你可以预览并提出修改意见。确认新大纲后，旧大纲及其章节将归档保留，已有正文不会自动迁入新大纲。
         </p>
         <div className="dialog-actions">
-          <button onClick={onCancel}>取消</button>
+          <button autoFocus onClick={onCancel}>取消</button>
           <button className="primary" onClick={onConfirm}>
-            开始重新生成
+            {meta?.task?.action === "resume" ? "继续上次任务" : "开始重新生成"}
           </button>
         </div>
       </section>

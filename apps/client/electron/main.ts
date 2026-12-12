@@ -1,3 +1,7 @@
+import {
+  plotHistoryRequestSchema, plotHistorySchema, plotVersionRequestSchema, plotVersionSchema,
+  savePlotDirectionSchema, plotSaveResultSchema, regenExpectationSchema,
+} from "@novel/shared";
 import { chapterReviewAbandonedSchema, documentEntrySchema, documentHistoryRequestSchema, documentRevisionRequestSchema, documentRevisionResultSchema } from "@novel/shared";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from "electron";
 import { spawn } from "node:child_process";
@@ -251,7 +255,7 @@ const agentProcess = new AgentProcess({
         : options.mode === "plan-chapters"
         ? ["plan-chapters", options.novelId, options.actNodeId]
         : options.mode === "regen-outline"
-          ? ["regen-outline", options.novelId]
+          ? ["regen-outline", options.novelId, ...(options.expected ? [JSON.stringify(regenExpectationSchema.parse(options.expected))] : [])]
           : options.mode === "polish-character"
             ? options.characterId !== undefined
               ? ["polish-character", options.novelId, options.characterId, options.formJson]
@@ -563,6 +567,21 @@ ipcMain.handle(
     return result.data;
   },
 );
+
+ipcMain.handle("library:plotHistory", async (_event, input: unknown) => {
+  const request = plotHistoryRequestSchema.parse(input);
+  return plotHistorySchema.parse(await runLibraryQuery(["plot-direction-history"], 8000, JSON.stringify(request)));
+});
+
+ipcMain.handle("library:plotVersion", async (_event, input: unknown) => {
+  const request = plotVersionRequestSchema.parse(input);
+  return plotVersionSchema.parse(await runLibraryQuery(["get-plot-direction-version"], 8000, JSON.stringify(request)));
+});
+
+ipcMain.handle("library:savePlotDirection", async (_event, input: unknown) => {
+  const request = savePlotDirectionSchema.parse(input);
+  return plotSaveResultSchema.parse(await runLibraryQuery(["save-plot-direction"], 8000, JSON.stringify(request)));
+});
 
 ipcMain.handle("library:documentHistory", async (_event, input: unknown) => {
   const request = documentHistoryRequestSchema.parse(input);

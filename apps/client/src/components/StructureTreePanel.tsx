@@ -33,9 +33,9 @@ function TreeNode({ label, icon, muted, active, depth, onClick }: {
 }
 
 /** 一个语义分组对应一张轻卡片；折叠仅控制内容可见性，保持业务选择。 */
-function StructureGroup({ label, icon, count, collapsed, onToggle, actions, children }: {
+function StructureGroup({ label, icon, count, collapsed, onToggle, actions, notice, children }: {
   label: string; icon: ReactNode; count: number; collapsed: boolean; onToggle: () => void;
-  actions?: ReactNode; children: ReactNode;
+  actions?: ReactNode; notice?: ReactNode; children: ReactNode;
 }) {
   return <section className="structure-group" aria-label={label}>
     <div className="tree-group">
@@ -45,6 +45,7 @@ function StructureGroup({ label, icon, count, collapsed, onToggle, actions, chil
       </button> : <span className="tree-toggle-spacer" />}
       <span className="tree-group-label">{icon}{label}</span><span className="browse-count">{count}</span>{actions}
     </div>
+    {notice}
     {!collapsed || count === 0 ? <div className="structure-group-content">{children}</div> : null}
   </section>;
 }
@@ -137,6 +138,8 @@ export function StructureTreePanel({ detail, loading, error, selection, onSelect
           active={selection?.kind === "plot-direction"} onClick={() => onSelect({ kind: "plot-direction" })} />
       </section> : null}
       <StructureGroup {...groupProps("大纲")} icon={<BookOpen className="ic" aria-hidden />} count={detail.outlineNodes.length}
+        notice={detail.plotDirectionMeta?.state === "outdated" || detail.plotDirectionMeta?.state === "unknown"
+          ? <div className="plot-flag">{detail.plotDirectionMeta.state === "outdated" ? "剧情已更新，请核对" : "剧情依据待核实"}</div> : null}
         actions={detail.outlineNodes.length && onRegenOutline ? <button className="tree-group-btn" title="重新生成大纲（旧大纲与已生成章节将归档为历史版本）" aria-label="重新生成大纲" onClick={onRegenOutline}><RefreshCw className="ic-btn" aria-hidden /></button> : undefined}>
         {detail.outlineNodes.length ? renderOutlineNodes(detail.outlineNodes, null, 1, selection, onSelect, collapsed, (id) => toggle(setCollapsed, id))
           : <TreeNode label="（未生成）" depth={1} muted />}

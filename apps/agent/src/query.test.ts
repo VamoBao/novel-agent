@@ -1241,3 +1241,37 @@ describe("query CLI 剧情走向（详情只读契约）", () => {
     }
   });
 });
+
+test("剧情版本 CLI：长文走 stdin，历史隔离，详情按大纲依据提示", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "plot-query-"));
+  tempDirs.push(dir);
+  const path = join(dir, "test.db");
+  const db = openDatabase(path);
+  const run = (cmd: string, input: unknown) => JSON.parse(
+    execFileSync(process.execPath, [join(import.meta.dir, "query.ts"), cmd], {
+      encoding: "utf8", input: JSON.stringify(input), stdio: "pipe",
+      env: { ...process.env, NOVEL_DB_PATH: path },
+    }),
+  );
+  try {
+    const novelId = new NovelStore(db).createNovel({ name: "渡口" }).id;
+    const plots = new PlotDirectionStore(db);
+    const first = { opening: "雾", trajectory: "寻找", ending: "出航", keyFrames: ["起风"], constraints: [] };
+    plots.saveOnce(novelId, first);
+    expect(buildNovelDetail(db, novelId).plotDirectionMeta?.state).toBe("noOutline");
+    new OutlineStore(db).addOutlineNode(novelId, { name: "渡口", sort: 1, type: "part" });
+    plots.bind(novelId, 1, { origin: "generated", plotVersion: 1 });
+    expect(buildNovelDetail(db, novelId).plotDirectionMeta?.state).toBe("current");
+    const direction = { ...first, ending: "雨夜\n".repeat(20000) + "归来" };
+    const request = { novelId, direction, expectedOutlineVersion: 1, baseVersion: 1, acknowledged: true };
+    expect(() => run("save-plot-direction", { ...request, acknowledged: false })).toThrow();
+    expect(run("save-plot-direction", request).saved.version).toBe(2);
+    expect(() => run("save-plot-direction", request)).toThrow();
+    const detail = buildNovelDetail(db, novelId);
+    expect(detail.plotDirectionMeta).toMatchObject({ version: 2, state: "outdated", source: { plotVersion: 1 } });
+    expect(detail.plotDirection?.ending).toBe(direction.ending);
+    expect(run("plot-direction-history", { novelId })).toHaveLength(2);
+    expect(run("get-plot-direction-version", { novelId, version: 1 }).direction).toEqual(first);
+    expect(() => run("get-plot-direction-version", { novelId: "other", version: 2 })).toThrow();
+  } finally { db.close(); }
+}, 15000);

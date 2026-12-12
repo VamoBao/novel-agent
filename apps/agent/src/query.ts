@@ -53,6 +53,8 @@ import { DocumentStore } from "./state/document-store";
 import { ForeshadowStore, type StoredForeshadow } from "./state/foreshadow-store";
 import { LocationStore } from "./state/location-store";
 import { StyleReferenceStore } from "./state/style-reference-store";
+import { plotState, plotHistoryRequestSchema, plotVersionRequestSchema, savePlotDirectionSchema } from "@novel/shared";
+import { outlineTask } from "./state/plot-task";
 import { PlotDirectionStore } from "./state/plot-direction-store";
 import { queryTokenUsage } from "./state/token-usage-store";
 import { OUTPUT_DIR, outlineFilePath } from "./output/outline-writer";
@@ -121,13 +123,27 @@ export function buildNovelDetail(
   novelId: string,
   outputDir: string = OUTPUT_DIR,
 ): NovelDetail {
+  return db.transaction(() => readNovelDetail(db, novelId, outputDir)).deferred();
+}
+
+function readNovelDetail(db: ReturnType<typeof openDatabase>, novelId: string, outputDir: string): NovelDetail {
   const novel = new NovelStore(db).getNovel(novelId);
   if (!novel) {
     throw new Error(`小说不存在：${novelId}`);
   }
   const worldview = new WorldviewStore(db).getWorldview(novelId)?.worldview ?? null;
-  // 剧情走向正式记录（只读）：未采集为 null；损坏时显式报错，不拿检查点冒充
-  const plotDirection = new PlotDirectionStore(db).get(novelId)?.direction ?? null;
+  const plots = new PlotDirectionStore(db);
+  const current = plots.get(novelId);
+  const instances = new WorkflowInstanceStore(db);
+  const pendingRuns = instances.listPendingRoots(novelId);
+  const pending = pendingRuns.find(row => row.kind === "create" || row.kind === "regen-outline");
+  const outlineVersion = plots.outlineVersion(novelId);
+  const source = current && outlineVersion !== null ? plots.source(novelId, outlineVersion) : null;
+  const plotDirectionMeta = current && {
+    version: current.version, createdAt: current.createdAt, source, outlineVersion,
+    state: plotState(current.version, source),
+    task: pending ? outlineTask(instances, instances.require(pending.id), current) : null,
+  };
   const characters = new CharacterStore(db)
     .listCharacters(novelId)
     .map((stored) => toCharacterEntry(stored));
@@ -181,7 +197,7 @@ export function buildNovelDetail(
     .listStyleReferences(novelId)
     .map(toStyleReferenceEntry);
   return novelDetailSchema.parse({
-    pendingRuns: new WorkflowInstanceStore(db).listPendingRoots(novelId),
+    pendingRuns,
     novel: {
       ...toListItem(novel),
       genre: novel.genre,
@@ -192,7 +208,8 @@ export function buildNovelDetail(
       chapterLengthMax: novel.chapterLengthMax,
     },
     worldview,
-    plotDirection,
+    plotDirection: current?.direction ?? null,
+    ...(plotDirectionMeta ? { plotDirectionMeta } : {}),
     characters,
     migrations,
     migrationVersions,
@@ -612,6 +629,26 @@ async function main(argv: string[]): Promise<number> {
         process.stdout.write(`${JSON.stringify(status)}\n`);
         return 0;
       }
+      case "plot-direction-history":
+      case "get-plot-direction-version":
+      case "save-plot-direction": {
+        if (novelId !== undefined) throw new Error("剧情走向请求只接受 stdin JSON");
+        const input: unknown = JSON.parse(await Bun.stdin.text());
+        const plots = new PlotDirectionStore(db);
+        if (command === "save-plot-direction") {
+          const saved = plots.append(savePlotDirectionSchema.parse(input));
+          process.stdout.write(`${JSON.stringify(saved)}\n`);
+        } else if (command === "plot-direction-history") {
+          const request = plotHistoryRequestSchema.parse(input);
+          process.stdout.write(`${JSON.stringify(plots.history(request.novelId))}\n`);
+        } else {
+          const request = plotVersionRequestSchema.parse(input);
+          const version = plots.get(request.novelId, request.version);
+          if (!version) throw new Error("未找到指定的剧情版本");
+          process.stdout.write(`${JSON.stringify(version)}\n`);
+        }
+        return 0;
+      }
       case "document-history": {
         const request = documentHistoryRequestSchema.parse(JSON.parse(await Bun.stdin.text()));
         const doc = new DocumentStore(db).readHistory(request);
@@ -724,7 +761,7 @@ async function main(argv: string[]): Promise<number> {
     db.close();
   }
   process.stderr.write(
-    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | test-model（连接JSON经stdin） | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | edit-document-revision（JSON 经 stdin） | document-history（JSON 经 stdin） | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
+    "用法：bun run apps/agent/src/query.ts <list | list-runs [novelId] | token-usage [year] | test-model（连接JSON经stdin） | get <id> | set-document-status <novelId> <documentId> <draft|final|published> | edit-document-revision（JSON 经 stdin） | plot-direction-history / get-plot-direction-version / save-plot-direction（JSON 经 stdin） | document-history（JSON 经 stdin） | save-document-content <novelId> <documentId>（正文经 stdin） | rename <id> <name> | pin <id> | unpin <id> | favorite <id> | unfavorite <id> | delete <id> | set-novel-creation-params <novelId> <创作条件JSON> | set-writing-prefs <novelId> <偏好JSON> | add-character <novelId> <角色卡JSON> | update-foreshadow <novelId> <foreshadowId> <伏笔JSON> | save-migration <novelId> <characterId> <提交JSON> | add-migration <novelId> <characterId> <迁移JSON> | update-migration <novelId> <migrationId> <patchJSON> | confirm-migration <novelId> <migrationId> | cancel-migration <novelId> <migrationId> | add-style <novelId> <文风JSON> | update-style <novelId> <styleId> <文风JSON> | delete-style <styleId>>\n",
   );
   return 1;
 }

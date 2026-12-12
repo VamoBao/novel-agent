@@ -7,14 +7,15 @@ import {
   readCharacterField,
   type Character,
 } from "@novel/shared";
+import { migratePlotVersions, PLOT_TABLES_SQL, ROOT_INDEX_SQL } from "./plot-version-migration";
 import { generateUuidV7 } from "./id";
 
 /** 数据库文件路径（相对项目根；可用环境变量 NOVEL_DB_PATH 覆盖，测试用） */
 export const DEFAULT_DB_PATH = process.env.NOVEL_DB_PATH ?? "data/novel.db";
 
 /** schema 版本：结构变更时递增；4→5 起 client 书库已投产，仅做保数据的增量迁移，
- *  DROP 重建仅保留给开发期旧库（<4）与异常版本的兜底 */
-const SCHEMA_VERSION = 33;
+ *  DROP 重建仅保留给开发期旧库（<4），更高版本拒绝打开 */
+const SCHEMA_VERSION = 34;
 const ALIASES_SQL = `
   CREATE TABLE IF NOT EXISTS outline_character_aliases (
     novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
@@ -165,6 +166,7 @@ const CREATE_WORKFLOW_INSTANCES_SQL = `
     result TEXT,
     attempt INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    superseded_at TEXT,
     owner_pid INTEGER,
     owner_token TEXT,
     created_at TEXT NOT NULL,
@@ -184,11 +186,6 @@ const CREATE_WORKFLOW_INSTANCES_SQL = `
     ON workflow_instances(parent_id);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_call_slot
     ON workflow_instances(parent_id, parent_stage, call_key) WHERE parent_id IS NOT NULL;
-  -- 「同目标至多一个未完成根」只适用于可接续的根类型；润色是单次表单请求，
-  -- 每次点击都是新根（互不接续），多个未完成润色根各自绑定自己的种子表单。
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_root_target
-    ON workflow_instances(novel_id, kind, COALESCE(target_id, ''))
-    WHERE parent_id IS NULL AND status != 'complete' AND kind != 'polish-character';
 `;
 
 /**
@@ -475,9 +472,7 @@ function migrateCharactersToMigrations(db: Database): void {
  *   outline_version 绑定全书大纲版本（未绑定草案可空）
  * - character_migration_versions：迁移记录的修订快照（每次编辑或状态变更前整行 JSON 归档，
  *   与角色卡历史表 character_versions 区分）
- * - plot_directions：剧情走向（每本书最多一行，novel_id 主键；payload 为规范化的
- *   五字段 JSON。只读生命周期——新建小说确认时首次写入，大纲与书库按书读取，
- *   不提供事后编辑或覆盖更新）
+ * - plot_directions 保存逐版剧情，outline_plot_sources 记录每版大纲的生成依据
  */
 /**
  * 10→11 数据迁移：documents 表正文改文件存储。
@@ -561,6 +556,10 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
   const versionRow = db.query("PRAGMA user_version").get() as { user_version: number };
   if (versionRow.user_version !== SCHEMA_VERSION) {
     const version = versionRow.user_version;
+    if (version > SCHEMA_VERSION) {
+      db.close();
+      throw new Error("数据库来自更高版本，请升级应用后打开");
+    }
     if (version >= 4 && version < SCHEMA_VERSION) {
       // 已投产库（>=4）保数据增量迁移，逐级补列（每段以来源版本守卫，跨版本直升
       // 时各段按链式顺序同批执行，已是目标形态的段不重复跑——重复 ALTER 会报 duplicate column）
@@ -912,11 +911,13 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
         db.exec(CREATE_PLOT_DIRECTIONS_SQL);
         db.exec("PRAGMA user_version = 33");
       }).immediate();
+      try { migratePlotVersions(db); } catch (error) { db.close(); throw error; }
     } else {
+      db.exec("DROP TABLE IF EXISTS outline_plot_sources;");
       db.exec("DROP TABLE IF EXISTS plot_directions;");
       db.exec("DROP TABLE IF EXISTS outline_character_aliases;");
       db.exec("DROP TABLE IF EXISTS chapter_characters; DROP TABLE IF EXISTS planned_characters; DROP TABLE IF EXISTS planned_character_names;");
-      // 开发期旧库（<4，无客户端投产数据）或异常版本：重建兜底
+      // 开发期旧库（<4，无客户端投产数据）：重建兜底
       db.exec("DROP TABLE IF EXISTS workflow_instances;");
       db.exec("DROP TABLE IF EXISTS agent_message_traces;");
       db.exec("DROP TABLE IF EXISTS workflow_steps;");
@@ -1116,8 +1117,9 @@ export function openDatabase(path: string = DEFAULT_DB_PATH): Database {
     "CREATE INDEX IF NOT EXISTS idx_character_migration_versions_migration_id ON character_migration_versions(migration_id);",
   );
   db.exec(CREATE_WORKFLOW_INSTANCES_SQL);
+  db.exec(ROOT_INDEX_SQL);
   db.exec(CREATE_TOKEN_USAGE_SQL);
-  db.exec(CREATE_PLOT_DIRECTIONS_SQL);
+  db.exec(PLOT_TABLES_SQL);
   return db;
 }
 

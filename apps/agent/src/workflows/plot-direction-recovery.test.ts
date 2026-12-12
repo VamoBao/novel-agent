@@ -1066,3 +1066,26 @@ describe("R9–R10：失败分类、取消与并发接管", () => {
     stores.db.close();
   });
 });
+
+test("首次建树沿用已接纳的剧情快照，之后的编辑保留为当前版", async () => {
+  const path = await tempPath();
+  let stores = buildStores(openDatabase(path));
+  const character = seedNovel(stores);
+  const rootId = seedDeliveredRoot(stores, character, {
+    result: { ...priorResult(character), plot_direction: { novelId: NOVEL_ID } }, stage: "outline",
+  });
+  seedOutlineChild(stores, rootId, {
+    size: { actCount: 3, partCount: 1, plot: formal(stores) },
+    propose: structuredClone(acceptanceProposal),
+  });
+  stores.plotDirectionStore.append({ novelId: NOVEL_ID, baseVersion: 1, expectedOutlineVersion: null,
+    direction: { ...formal(stores)!.direction, ending: "去远方" }, acknowledged: true });
+  stores.db.close();
+  resetLlm();
+  stores = buildStores(openDatabase(path));
+  await createNovel({ ...createOptions(stores, new FakeChannel([])), resumeRunId: rootId });
+  expect(stores.plotDirectionStore.source(NOVEL_ID, 1).plotVersion).toBe(1);
+  expect(formal(stores)?.version).toBe(2);
+  expect(generateObjectCalls).toHaveLength(0);
+  stores.db.close();
+});

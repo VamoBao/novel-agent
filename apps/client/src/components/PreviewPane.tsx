@@ -18,6 +18,7 @@ import { CharacterMigrationPanel } from "./CharacterMigrationPanel";
 import { ChapterRegenDialog } from "./ChapterRegenDialog";
 import { ForeshadowEditForm, recoveryLabel } from "./ForeshadowEditForm";
 import { StyleEditForm } from "./StyleEditForm";
+import { PlotVersions, PlotNotice } from "./library/PlotVersions";
 import { CharacterProfile, PlotDirectionProfile, WorldviewProfile } from "./library/ReadOnlyProfiles";
 import { NovelInfo } from "./library/NovelInfo";
 import { OutlineNodeCard } from "./OutlineNodeCard";
@@ -35,6 +36,8 @@ interface PreviewPaneProps {
   loading: boolean;
   error: string | null;
   selection: Selection | null;
+  onPlotRefresh?: React.ComponentProps<typeof PlotVersions>["onRefresh"];
+  onRegenOutline?: () => void;
   onNovelInfoSaved?: (novel: NovelListItem, patch: NovelCreationParamsPatch) => void;
   /** 幕节点「规划本幕章节」入口（App 接线到独立章节规划页）；不传则幕卡不显示入口 */
   onPlanChapters?: (node: OutlineNodeEntry) => void;
@@ -399,6 +402,7 @@ export function PreviewPane({
   loading,
   error,
   selection,
+  onPlotRefresh, onRegenOutline,
   onNovelInfoSaved,
   onPlanChapters,
   creatingCharacter = false,
@@ -598,7 +602,10 @@ export function PreviewPane({
       <p className="pane-error">该节点内容未能加载（数据缺失）。</p>
     );
   } else if (selection.kind === "plot-direction") {
-    body = detail.plotDirection ? (
+    body = detail.plotDirection && detail.plotDirectionMeta && onPlotRefresh ? (
+      <PlotVersions key={detail.novel.id} detail={detail} meta={detail.plotDirectionMeta}
+        onRefresh={onPlotRefresh} onRegen={onRegenOutline} />
+    ) : detail.plotDirection ? (
       <PlotDirectionProfile direction={detail.plotDirection} />
     ) : (
       <p className="pane-error">剧情走向尚未确认（未提交草稿不会显示）。</p>
@@ -660,6 +667,8 @@ export function PreviewPane({
   // 不再展示小说名标题行——左栏书库选中高亮已表明当前小说，右栏只留内容
   return (
     <section className="preview">
+      {selection?.kind === "outline" && !creatingCharacter && !creatingStyle && detail?.plotDirectionMeta &&
+        <PlotNotice meta={detail.plotDirectionMeta} onRegen={onRegenOutline} />}
       {body}
       {regenConfirmNode && detail ? (
         <ChapterRegenDialog
