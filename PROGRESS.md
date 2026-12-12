@@ -10,6 +10,8 @@
 
 ## 待办
 
+- [ ] 2026-12-13 剧情走向编辑、版本历史与大纲重生成已完成设计评审，待确认任务包，尚未实施。见[设计规格](docs/superpowers/specs/2026-12-13-plot-direction-versions-design.md)与[实施计划](docs/superpowers/plans/2026-12-13-plot-direction-versions.md)。
+
 - [ ] 2026-12-08 确认当前正文生成及校审 Agent 的各步骤是否均已入库，核对断点持久化覆盖情况以支撑中断后的恢复执行（涉及 `apps/agent/src/workflows/agents/chapter-writing-agent/`、`apps/agent/src/state/chapter-review-store.ts` 等；同步登记于 [正文 Agent 进度](apps/agent/src/workflows/agents/chapter-writing-agent/PROGRESS.md)）。
 
 ## 已完成
