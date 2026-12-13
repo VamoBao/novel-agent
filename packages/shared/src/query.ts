@@ -10,7 +10,7 @@ import { outlineNodeTypeSchema } from "./outline-node";
 import { styleReferenceSchema } from "./style-reference";
 import { worldviewSchema } from "./worldview";
 import { novelCreationParamsSchema } from "./novel";
-import { plotMetaSchema } from "./plot-versions";
+import { outlineRecoverySchema, plotMetaSchema } from "./plot-versions";
 import { plotDirectionSchema } from "./plot-direction";
 import { workflowInstanceSummarySchema } from "./workflow-instance";
 import {
@@ -142,6 +142,7 @@ export const novelDetailSchema = z.object({
   }),
   worldview: worldviewSchema.nullable().describe("世界观，未确认为 null"),
   plotDirectionMeta: plotMetaSchema.optional(),
+  outlineRecovery: outlineRecoverySchema.optional().describe("未采集剧情的小说所需的大纲恢复状态"),
   plotDirection: plotDirectionSchema
     .nullable()
     .default(null)

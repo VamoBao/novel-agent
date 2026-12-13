@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NovelStore } from "./novel-store";
 import { PlotDirectionStore } from "./plot-direction-store";
+import { WorkflowInstanceStore } from "./workflow-instance-store";
 
 let tempDir: string;
 
@@ -175,9 +176,8 @@ test("v33 迁移保留历史大纲与原始时间，损坏回滚后可重开", a
   const store = setup(path);
   const { OutlineStore } = await import("./outline-store");
   const outlines = new OutlineStore(store.database);
-  for (const version of [1, 2]) {
-    outlines.addOutlineNode(NOVEL_A, { name: "部", type: "part", sort: 1, version, isCurrentVersion: version === 2 });
-  }
+  const firstPart = outlines.addOutlineNode(NOVEL_A, { name: "部", type: "part", sort: 1, isCurrentVersion: false });
+  outlines.addOutlineNode(NOVEL_A, { name: "部", type: "part", sort: 1, version: 2 });
   store.database.exec(`
     DROP TABLE outline_plot_sources;
     DROP TABLE plot_directions;
@@ -193,11 +193,26 @@ test("v33 迁移保留历史大纲与原始时间，损坏回滚后可重开", a
   const raw = new Database(path);
   expect(raw.query("PRAGMA user_version").get()).toEqual({ user_version: 33 });
   raw.prepare("UPDATE plot_directions SET payload=?").run(JSON.stringify(direction));
+  const workflows = new WorkflowInstanceStore(raw);
+  const run = workflows.createRoot({ kind: "create", novelId: NOVEL_A });
+  const child = workflows.findOrCreateChild({ parent: run, parentStage: "outline", callKey: "outline", kind: "outline" });
+  const updateResult = "UPDATE workflow_instances SET result=? WHERE id=?";
+  raw.query(updateResult).run(JSON.stringify({ plot_direction: { novelId: NOVEL_B } }), run.id);
+  raw.query(updateResult).run(JSON.stringify({ save_tree: [{ id: firstPart.id, type: "part", name: "部" }] }), child.id);
   raw.close();
+  expect(() => PlotDirectionStore.open(path)).toThrow("引用其他小说");
+  const rolledBack = new Database(path);
+  expect(rolledBack.query("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+  expect(rolledBack.query("SELECT novel_id,created_at FROM plot_directions").all())
+    .toEqual([{ novel_id: NOVEL_A, created_at: "original" }]);
+  expect(rolledBack.query("SELECT name FROM sqlite_master WHERE name='outline_plot_sources'").get()).toBeNull();
+  rolledBack.query(updateResult).run(JSON.stringify({ plot_direction: { novelId: NOVEL_A } }), run.id);
+  rolledBack.close();
   for (let i = 0; i < 2; i++) {
     const migrated = PlotDirectionStore.open(path);
     expect(migrated.get(NOVEL_A)).toEqual({ version: 1, direction, createdAt: "original" });
-    for (const v of [1, 2]) expect(migrated.source(NOVEL_A, v)).toEqual({ origin: "baseline", plotVersion: 1 });
+    expect(migrated.source(NOVEL_A, 1)).toEqual({ origin: "generated", plotVersion: 1 });
+    expect(migrated.source(NOVEL_A, 2)).toEqual({ origin: "baseline", plotVersion: 1 });
     expect(migrated.get(NOVEL_B)).toBeNull();
     migrated.close();
   }

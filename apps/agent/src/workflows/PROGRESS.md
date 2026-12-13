@@ -11,6 +11,7 @@
 ## 已完成
 
 - 2026-12-13 [feat] 首次生成和重生成锁定剧情版本，建树与绑定同事务。过期任务经确认替换，已换版任务继续收尾。真实入口覆盖模型、确认、建树和交付中断。 详见[实施验收](../../../../docs/superpowers/plans/2026-12-13-plot-direction-versions.md)。
+  - 2026-12-13 [fix] 重生成比较剧情快照和原大纲，过期任务经确认可替换。真实 headless 与本地 HTTP 替身验证提交修改意见时，已过期的任务在下一次模型调用前终止。
 
 - 2026-12-12 [feat] 剧情走向完成（A1–A5；A6 组件与构建通过、首轮未验证窗口）。create 在核心冲突与大纲之间挂 `plot-direction` 子实例（`mode → compose → persist`），支持手动提交、按描述生成、受限润色、暂存与请求 / 候选检查点恢复；正式记录写入 SQLite v33 `plot_directions`，首次与重生成大纲注入同一终稿，旧会话按持久化证据分流。T6 新增 `plot-direction-recovery.test.ts`（20 项）以关库重开逐窗口覆盖 R1–R10、旧会话兼容与「有交付凭据缺正式行」，新增 `plot-direction-entry.test.ts`（3 项）用真实 CLI / headless 进程验证手填提交与脚本化模型生成后改写；全量 1102 项中 1101 通过，唯一失败为基线已有的 Linux headless 收尾退出用例。Electron 视觉验收因环境缺少图形库未执行。设计与验收记录见[规格](../../../../docs/superpowers/specs/2026-12-12-plot-direction-design.md) · [计划](../../../../docs/superpowers/plans/2026-12-12-plot-direction.md)。
   - 2026-12-12 [fix] R2、R3 验证描述与草稿跨连接恢复，重新生成和撤回使用当次表单。润色读入约束，R9 验证缺帧时活动失败、父子失败分类及原稿恢复。R6 验证事务回滚不展示成果，重试成功只展示一次。定向测试通过。

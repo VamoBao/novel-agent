@@ -169,6 +169,7 @@ test("重生成启动参数兼容旧入口，过期剧情在领取前拒绝且�
     expect(new WorkflowInstanceStore(db).listPendingRoots()).toHaveLength(1);
   } finally {
     db.close();
-    await rm(dir, { recursive: true, force: true });
+    Bun.gc(true);
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }, 12000);

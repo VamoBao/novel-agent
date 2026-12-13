@@ -162,3 +162,37 @@ test.each(["finish", "return"])("书库恢复未完成流程并在%s后刷新详
   expect(result.oldSelectionWasVisible).toBe(true);
   expect(result.selectedAfter).toBe("小说信息");
 });
+
+test("未采集剧情的旧书确认后才替换过期大纲任务", async () => {
+  const result = await probe(`
+    const { App } = await import('./src/App');
+    const novel = { id: 'novel', name: '旧书', pinned: false, favorite: false,
+      createdAt: '', updatedAt: '' };
+    dom.agent.getUiState = async () => ({ lastNovelId: novel.id });
+    dom.agent.listNovels = async () => [novel];
+    dom.agent.getNovelDetail = async () => ({
+      novel, worldview: null, plotDirection: null, characters: [], migrations: [], migrationVersions: [],
+      documents: [], foreshadows: [], locations: [], styleReferences: [],
+      outlineNodes: [{ id: 'part', parentId: null, type: 'part', name: '第二版大纲', sort: 1 }],
+      outlineRecovery: { outlineVersion: 2, task: { id: 'old-run', kind: 'regen-outline', action: 'replace' } },
+      pendingRuns: [{ id: 'old-run', kind: 'regen-outline', targetId: null, stage: 'load_context',
+        status: 'pending', reason: null, updatedAt: '' }],
+    });
+    await act(async () => root.render(createElement(App)));
+    await act(async () => button('按当前设定重新生成大纲').click());
+    const notice = container.querySelector('[role="dialog"]').textContent;
+    const beforeConfirm = starts.length;
+    await act(async () => button('取消').click());
+    const afterCancel = starts.length;
+    await act(async () => container.querySelector('button[aria-label="重新生成大纲"]').click());
+    await act(async () => button('开始重新生成').click());
+    const result = { notice, beforeConfirm, afterCancel, starts };
+  `) as { notice: string; beforeConfirm: number; afterCancel: number; starts: unknown[] };
+  expect(result.notice).toContain("剧情走向或大纲已变更");
+  expect(result.beforeConfirm).toBe(0);
+  expect(result.afterCancel).toBe(0);
+  expect(result.starts).toEqual([{
+    mode: "regen-outline", novelId: "novel",
+    expected: { plotVersion: null, outlineVersion: 2, replaceRunId: "old-run" },
+  }]);
+});

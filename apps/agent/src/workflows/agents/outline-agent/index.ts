@@ -142,6 +142,7 @@ export interface CreateOutlineOptions {
   characterStore?: CharacterStore;
   /** 地点库 store；缺省默认 SQLite store（测试可替换） */
   locationStore?: LocationStore;
+  beforeModelStep?: () => void;
 }
 
 /**
@@ -256,6 +257,7 @@ export async function createOutline(
         : []),
     ].join("\n\n"),
     tools: { save_outline: saveOutline, list_characters: listCharacters, list_locations: listLocations },
+    ...(options.beforeModelStep ? { beforeModelStep: options.beforeModelStep } : {}),
     // 不设 stopTool：save_outline 可能被用户否决（需继续修订），
     // hasToolCall 会在工具被调用时无条件停止，无法表达「提交被拒需继续」
     maxSteps: 12,

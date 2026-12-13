@@ -31,14 +31,22 @@ export const plotSourceSchema = z.discriminatedUnion("origin", [
   z.object({ origin: z.enum(["unknown", "none"]), plotVersion: z.null() }),
 ]);
 export type PlotSource = z.infer<typeof plotSourceSchema>;
+
+const outlineTaskSchema = z.object({
+  id: z.string().min(1), kind: z.enum(["create", "regen-outline"]),
+  action: z.enum(["resume", "replace", "finish"]),
+});
+export const outlineRecoverySchema = z.object({
+  outlineVersion: version.nullable(),
+  task: outlineTaskSchema,
+});
+export type OutlineTask = z.infer<typeof outlineTaskSchema>;
+
 export const plotMetaSchema = plotSummarySchema.extend({
   outlineVersion: version.nullable(),
   source: plotSourceSchema.nullable(),
   state: z.enum(["noOutline", "current", "baseline", "outdated", "unknown"]),
-  task: z.object({
-    id: z.string().min(1), kind: z.enum(["create", "regen-outline"]),
-    action: z.enum(["resume", "replace", "finish"]),
-  }).nullable(),
+  task: outlineTaskSchema.nullable(),
 });
 export type PlotMeta = z.infer<typeof plotMetaSchema>;
 

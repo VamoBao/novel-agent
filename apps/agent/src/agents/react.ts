@@ -17,6 +17,8 @@ export interface ReactAgentOptions {
   model?: typeof model;
   abortSignal?: AbortSignal;
   onUsage?: (usage: LanguageModelUsage) => void;
+  /** 每次 SDK 模型步骤前复查业务输入，抛错会停止循环。 */
+  beforeModelStep?: () => void;
   system: string;
   prompt: string;
   tools: ToolSet;
@@ -73,7 +75,7 @@ export interface ReactAgentResult {
  * 回调异常，不主动中断会让模型继续在没有断点的情况下前进。
  */
 export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAgentResult> {
-  const { system, tools, stopTool, maxSteps = 12, isDone, continuationHint } = options;
+  const { system, tools, stopTool, maxSteps = 12, isDone, continuationHint, beforeModelStep } = options;
   const continuationMax = options.continuationMax ?? 1;
   const hint =
     continuationHint ??
@@ -139,6 +141,7 @@ export async function runReactAgent(options: ReactAgentOptions): Promise<ReactAg
         system,
         messages,
         tools: observedTools,
+        prepareStep: beforeModelStep && (() => { beforeModelStep(); return undefined; }),
         abortSignal: abort.signal,
         onToolExecutionStart: ({ toolCall }) => activity?.startTool(toolCall),
         onToolExecutionEnd: ({ toolCall, toolOutput }) => {

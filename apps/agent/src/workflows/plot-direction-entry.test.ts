@@ -398,8 +398,8 @@ test("headless 脚本化生成后改写：模型候选回填，作者改写提�
   }
 }, 30000);
 
-test.each(["propose", "save_tree", "locations", "foreshadows", "final"] as const)(
-  "重生成真实入口：在 %s 前断开，重开复用确认结果并保留旧正文", async stage => {
+test.each(["propose", "save_tree", "locations", "foreshadows", "final", "stale_feedback"] as const)(
+  "重生成真实入口：%s 边界保护原大纲和正文", async stage => {
     const path = await tempPath();
     let db = openDatabase(path);
     const create = seedPlotStage(db);
@@ -453,7 +453,7 @@ test.each(["propose", "save_tree", "locations", "foreshadows", "final"] as const
         });
       },
     });
-    const run = async (args: string[], answers: (number | boolean | string | null)[]) => {
+    const run = async (args: string[], answers: (number | boolean | string | null | (() => string))[]) => {
       const child = Bun.spawn([process.execPath, join(import.meta.dir, "../headless.ts"), ...args], {
         env: { ...process.env, NOVEL_DB_PATH: path, NOVEL_OUTPUT_DIR: dirname(path), AGENT_MODEL_API_KEY: "test",
           AGENT_MODEL_NAME: "plot-test-model", AGENT_MODEL_PROVIDER: "openai",
@@ -466,7 +466,8 @@ test.each(["propose", "save_tree", "locations", "foreshadows", "final"] as const
           const frame = await nextMessage();
           if (frame.type === "request") {
             expect(answers.length).toBeGreaterThan(0);
-            const answer = answers.shift();
+            const next = answers.shift();
+            const answer = typeof next === "function" ? next() : next;
             if (answer === null) {
               child.stdin.end();
               expect(await child.exited).toBe(0);
@@ -484,6 +485,23 @@ test.each(["propose", "save_tree", "locations", "foreshadows", "final"] as const
     };
     try {
       const start = ["regen-outline", NOVEL_ID, JSON.stringify({ plotVersion: 2, outlineVersion: 1 })];
+      if (stage === "stale_feedback") {
+        const failed = await run(start, [3, 1, false, () => {
+          const concurrent = PlotDirectionStore.open(path);
+          try {
+            concurrent.append({ novelId: NOVEL_ID, expectedOutlineVersion: 1, baseVersion: 2,
+              direction: { ...changed, ending: "女儿保留渡船。" }, acknowledged: true });
+          } finally { concurrent.close(); }
+          return "把交船放到最后一幕";
+        }]);
+        expect(failed.type).toBe("error");
+        expect(failed.message).toContain("剧情走向已更新");
+        expect(requests).toHaveLength(1);
+        db = openDatabase(path);
+        expect(new PlotDirectionStore(db).outlineVersion(NOVEL_ID)).toBe(1);
+        expect(new DocumentStore(db).getDocumentByChapter(chapter!.id)?.id).toBe(doc.id);
+        return;
+      }
       // 分别在首次模型响应前、工具等待确认时、反馈工具结果持久化后中断。
       const feedbackSaved = stage !== "propose" && stage !== "save_tree";
       const first = await run(start, stage === "propose" ? [3, 1] : stage === "save_tree"

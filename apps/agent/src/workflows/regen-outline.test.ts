@@ -406,6 +406,44 @@ test("旧重生成任务中断后其他流程已更新版本：恢复拒绝写�
   expect(world.characterStore.listCharacters(NOVEL_ID)).toHaveLength(1);
 });
 
+test.each([true, false])("原大纲已换版，书库可以确认替换旧任务（有剧情：%s）", async withPlot => {
+  const world = await seed();
+  const plots = new PlotDirectionStore(world.db);
+  if (withPlot) {
+    plots.saveOnce(NOVEL_ID, plot);
+    plots.bind(NOVEL_ID, 1, { origin: "generated", plotVersion: 1 });
+  }
+  let oldId = "";
+  await expect(regenerateOutline({ ...optionsFor(world, new FakeChannel([null])),
+    onRun: run => { oldId = run.id; } })).rejects.toThrow();
+  if (!withPlot) {
+    world.db.query("UPDATE workflow_instances SET result=json_remove(result,'$.load_context.outlineVersion') WHERE id=?")
+      .run(oldId);
+  }
+  world.outlineStore.saveOutlineTreeNewVersion(NOVEL_ID, oldTree);
+  if (withPlot) plots.bind(NOVEL_ID, 2, { origin: "generated", plotVersion: 1 });
+
+  const { buildNovelDetail } = await import("../query");
+  const detail = buildNovelDetail(world.db, NOVEL_ID);
+  const recovery = detail.plotDirectionMeta ?? detail.outlineRecovery;
+  expect(recovery).toMatchObject({ outlineVersion: 2, task: { id: oldId, action: "replace" } });
+  const expected = { plotVersion: withPlot ? 1 : null, outlineVersion: 2 };
+  const channel = new FakeChannel([]);
+  agentPrompts = [];
+  await expect(regenerateOutline({ ...optionsFor(world, channel), expected })).rejects.toThrow("大纲版本已变更");
+  expect(channel.calls).toEqual([]);
+  expect(agentPrompts).toEqual([]);
+
+  textScript = [[[{ tool: "save_outline", args: newOutlineFixture(1, 3) }]]];
+  const result = await regenerateOutline({
+    ...optionsFor(world, new FakeChannel([3, 1, true])),
+    expected: { ...expected, replaceRunId: oldId },
+  });
+  expect(result.version).toBe(3);
+  expect(agentPrompts).toHaveLength(1);
+  await expect(regenerateOutline({ ...optionsFor(world, channel), resumeRunId: oldId })).rejects.toThrow("已被替代");
+});
+
 test("换版事务内回填失败：换版整体回滚，恢复只升一版并补完收尾", async () => {
   const world = await seed();
   const fixture = newOutlineFixture(1, 3, "新版", [{ tempId: "N1", name: "萧无咎", description: "反派" }], [{

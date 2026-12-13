@@ -1,5 +1,5 @@
 import type { RegenExpectation } from "@novel/shared";
-import { outlineTask, usesCurrentPlot } from "../state/plot-task";
+import { outlineTask, readOutlineBasis, regenBasisError } from "../state/plot-task";
 import { planningRevision } from "./planning-revision";
 import { checkProposal, resolver } from "./identity";
 import type { UiChannel } from "../ui/channel";
@@ -93,9 +93,10 @@ export async function regenerateOutline(options: RegenOutlineOptions): Promise<R
           throw new Error("重生成任务已变化，请刷新后重新确认");
         }
         if (!pending || (options.resumeRunId && options.resumeRunId !== pending.id)) return;
-        const task = outlineTask(instanceStore, pending, plotDirectionStore.get(novelId));
-        if (task.action === "replace") {
-          if (expected?.replaceRunId !== task.id) throw new Error("剧情走向已更新，请返回书库确认替换旧提案");
+        const task = outlineTask(instanceStore, pending, plotDirectionStore.get(novelId),
+          readOutlineBasis(instanceStore.db, novelId));
+        if (task.staleReason) {
+          if (expected?.replaceRunId !== task.id) throw new Error(`${task.staleReason}，请返回书库确认替换旧提案`);
           instanceStore.supersedeRegen(pending.id);
         } else if (expected?.replaceRunId) {
           throw new Error("任务已变化，无法替换，请返回书库");
@@ -149,21 +150,18 @@ async function runRegen(
     if (characters.length === 0) {
       throw new Error("该小说没有已入库的角色，无法重新生成大纲");
     }
-    const initialPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
-      .filter((n) => n.node.type === "part").map((n) => n.id).sort();
     // 剧情走向正式记录随本次上下文快照保存；历史未采集为 null（旧提示词零改动）
     const plot = plotDirectionStore.get(novelId);
-    return { novel, storedWorldview, characters, initialPartIds,
+    return { novel, storedWorldview, characters, ...readOutlineBasis(context.store.db, novelId),
       plotDirection: plot?.direction ?? null, plotVersion: plot?.version ?? null,
-      outlineVersion: plotDirectionStore.outlineVersion(novelId) };
+    };
   });
-  const { novel, storedWorldview, characters, initialPartIds, plotDirection } = loaded;
+  const { novel, storedWorldview, characters, plotDirection } = loaded;
 
   const plotVersion = plotDirection ? loaded.plotVersion ?? 1 : null;
-  const checkPlot = () => {
-    if (!usesCurrentPlot(loaded, plotDirectionStore.get(novelId))) {
-      throw new Error("剧情走向已更新，未替换大纲。请返回书库按最新剧情重新生成");
-    }
+  const checkBasis = () => {
+    const conflict = regenBasisError(loaded, plotDirectionStore.get(novelId), readOutlineBasis(context.store.db, novelId));
+    if (conflict) throw new Error(`${conflict}，未替换大纲。请返回书库确认替换旧提案`);
   };
   channel.stage("outline");
   if (plotVersion !== null) channel.notify(`本次大纲采用剧情走向第 ${plotVersion} 版。`);
@@ -184,7 +182,7 @@ async function runRegen(
           return { actCount, partCount };
         });
 
-      if (!child.stageResult("save_tree")) checkPlot();
+      if (!child.stageResult("save_tree")) checkBasis();
       const accepted = await child.runStage("propose", {}, () => createOutline(
         // 创作条件逐项入库；历史小说未采集的字段省略，沿用 Agent 的缺省策略。
         {
@@ -203,6 +201,7 @@ async function runRegen(
           novelId,
           characterStore,
           locationStore,
+          beforeModelStep: checkBasis,
         },
         channel,
       ));
@@ -214,12 +213,7 @@ async function runRegen(
       // 换版、novels 回填与「记录新版 ID」同一事务：核对原部集合后一次提交——
       // 任一步失败整体回滚，恢复只升一版
       const treeNodes = child.runStageTx("save_tree", {}, () => {
-        checkPlot();
-        const currentPartIds = outlineStore.listOutlineNodes(novelId, { currentOnly: true })
-          .filter((n) => n.node.type === "part").map((n) => n.id).sort();
-        if (JSON.stringify(currentPartIds) !== JSON.stringify(initialPartIds)) {
-          throw new Error("大纲版本已变更，无法将旧任务保存到新版大纲");
-        }
+        checkBasis();
         const nodes = outlineStore.saveOutlineTreeNewVersion(novelId, outline.parts);
         plotDirectionStore.bind(novelId, nodes[0]!.node.version, plotVersion === null
           ? { origin: "none", plotVersion: null }

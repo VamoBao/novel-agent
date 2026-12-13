@@ -54,7 +54,7 @@ import { ForeshadowStore, type StoredForeshadow } from "./state/foreshadow-store
 import { LocationStore } from "./state/location-store";
 import { StyleReferenceStore } from "./state/style-reference-store";
 import { plotState, plotHistoryRequestSchema, plotVersionRequestSchema, savePlotDirectionSchema } from "@novel/shared";
-import { outlineTask } from "./state/plot-task";
+import { outlineTask, readOutlineBasis } from "./state/plot-task";
 import { PlotDirectionStore } from "./state/plot-direction-store";
 import { queryTokenUsage } from "./state/token-usage-store";
 import { OUTPUT_DIR, outlineFilePath } from "./output/outline-writer";
@@ -136,13 +136,16 @@ function readNovelDetail(db: ReturnType<typeof openDatabase>, novelId: string, o
   const current = plots.get(novelId);
   const instances = new WorkflowInstanceStore(db);
   const pendingRuns = instances.listPendingRoots(novelId);
-  const pending = pendingRuns.find(row => row.kind === "create" || row.kind === "regen-outline");
-  const outlineVersion = plots.outlineVersion(novelId);
+  const pending = pendingRuns.find(row => row.kind === "regen-outline")
+    ?? (current ? pendingRuns.find(row => row.kind === "create") : undefined);
+  const basis = readOutlineBasis(db, novelId);
+  const { outlineVersion } = basis;
+  const task = pending ? outlineTask(instances, instances.require(pending.id), current, basis) : null;
   const source = current && outlineVersion !== null ? plots.source(novelId, outlineVersion) : null;
   const plotDirectionMeta = current && {
     version: current.version, createdAt: current.createdAt, source, outlineVersion,
     state: plotState(current.version, source),
-    task: pending ? outlineTask(instances, instances.require(pending.id), current) : null,
+    task,
   };
   const characters = new CharacterStore(db)
     .listCharacters(novelId)
@@ -210,6 +213,7 @@ function readNovelDetail(db: ReturnType<typeof openDatabase>, novelId: string, o
     worldview,
     plotDirection: current?.direction ?? null,
     ...(plotDirectionMeta ? { plotDirectionMeta } : {}),
+    ...(!current && task ? { outlineRecovery: { outlineVersion, task } } : {}),
     characters,
     migrations,
     migrationVersions,

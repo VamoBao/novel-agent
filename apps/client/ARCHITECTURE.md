@@ -132,7 +132,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - 协议 v10 沿用 `plot-direction` 阶段与提问：`ask` 携带当前方式、草稿表单、描述、可恢复原稿、允许动作与暂存/中断提示；应答为 `saveDraft / switchMode / restore / retry / generate / polish / submit` 动作联合，暂存同时传递描述和草稿，润色携带当前描述。主进程/preload 用 shared `clientAnswerSchema` 复验，不把对象塞进文本答案。
 - `components/creation/PlotDirectionForm.tsx` 在新建工作台内渲染五字段表单：三段多行文本、关键帧和约束可逐项增删与上下移，约束方向与内容一起移动、暂存、AI 生成、润色、恢复 AI 前内容、重试和确认提交。提交/润色前用 shared schema 本地预检并就地标注错误；切换方式、恢复、重试或重新生成前若有未提交修改，先以卡内提示确认覆盖范围；提交后按钮锁防重复。`creation-content.ts` 与阶段导航加入步骤，`SessionTimeline` 把动作联合转为中文摘要，`ViewCard` 渲染提交后的只读成果。
 - 有正式剧情时，书库结构树提供「剧情走向」节点。`PlotVersions` 管理当前版、历史预览和原位编辑，复用创建流程的 `PlotFields`。保存确认绑定编辑基版。冲突保留手稿，回执丢失按指定版本回查。导航和关窗均经过编辑离开保护。
-- 剧情页、结构树及大纲预览使用同一来源状态。警告入口复用重生成确认框，主进程向 headless 传入预期版本和已确认替换的任务 ID。已换版待收尾的任务使用原运行恢复。
+- 剧情页、结构树及大纲预览使用同一来源状态。警告与恢复入口复用重生成确认框，主进程向 headless 传入预期版本和已确认替换的任务 ID。旧书未采集剧情时也能从书库确认替换过期任务。已换版待收尾的任务使用原运行恢复。
 
 ### 章节规划卡片工作台（2026-11-11）
 

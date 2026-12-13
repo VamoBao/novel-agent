@@ -84,8 +84,14 @@ export function migratePlotVersions(db: Database): void {
       LEFT JOIN workflow_instances c ON c.parent_id=r.id AND c.kind='outline'
       WHERE r.parent_id IS NULL AND r.kind IN ('create','regen-outline') AND r.result IS NOT NULL
     `).all()) {
-      if (row.kind === "create" && JSON.parse(row.result)?.plot_direction && !first.has(row.novel_id)) {
-        throw new Error("已有剧情走向交付凭据，但缺少正式记录：" + row.novel_id);
+      const delivery: unknown = row.kind === "create" ? JSON.parse(row.result)?.plot_direction : undefined;
+      if (delivery !== undefined) {
+        if (!delivery || typeof delivery !== "object" || !("novelId" in delivery) || delivery.novelId !== row.novel_id) {
+          throw new Error("剧情走向交付凭据无效或引用其他小说，升级已回滚：" + row.novel_id);
+        }
+        if (!first.has(row.novel_id)) {
+          throw new Error("已有剧情走向交付凭据，但缺少正式记录：" + row.novel_id);
+        }
       }
       const rows = evidence.get(row.novel_id) ?? [];
       rows.push(row);
