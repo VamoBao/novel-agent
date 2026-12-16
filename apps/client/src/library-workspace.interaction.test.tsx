@@ -161,3 +161,83 @@ test.each(["character", "worldview"])("资料预览分区保留全部设定：%s
   }
   expect(result.text).not.toContain("private-");
 });
+
+// 结构侧栏整栏收起 / 展开：未选中、空态与错误态下入口同样可用；收起只隐藏内容，
+// 不改变当前选中与分组折叠，「继续上次创作」入口随内容往返。
+test("结构侧栏可整栏收起与展开，选中、分组折叠和恢复入口保持", async () => {
+  const script = `
+    import {Window} from 'happy-dom';
+    const dom=new Window();Object.assign(globalThis,{window:dom,document:dom.document,IS_REACT_ACT_ENVIRONMENT:true});
+    const {act,createElement}=await import('react');const {createRoot}=await import('react-dom/client');
+    const {App}=await import('./src/App');
+    const novel={id:'novel-private',name:'雾港来信',pinned:false,favorite:false,createdAt:'',updatedAt:''};
+    const novelB={id:'novel-b',name:'旧城记',pinned:false,favorite:false,createdAt:'',updatedAt:''};
+    const detail={novel,worldview:{background:{geography:'记忆可以买卖的海港'},taboos:['记忆无法改变过去']},characters:[],migrations:[],migrationVersions:[],documents:[],foreshadows:[],styleReferences:[],
+      locations:[{id:'location-private',name:'旧灯塔',description:'主角藏身的废弃灯塔'}],outlineNodes:[],
+      pendingRuns:[{id:'run-1',kind:'create',targetId:null,stage:'character',status:'pending',reason:null,updatedAt:''}]};
+    dom.agent={isAutostart:()=>false,autoSelectNovelId:()=>null,isSettingsOpen:()=>false,
+      listNovels:async()=>[novel,novelB],getNovelDetail:async(id)=>{if(id==='novel-b')throw new Error('库读取失败');return detail;},
+      getUiState:async()=>({lastNovelId:null}),setLastNovelId:async(id)=>({lastNovelId:id}),
+      onMessage:()=>()=>{},onExit:()=>()=>{},onCloseRequested:()=>()=>{},resolveClose:async()=>{},stop:async()=>{}};
+    const box=dom.document.createElement('div');dom.document.body.append(box);const root=createRoot(box);
+    await act(async()=>root.render(createElement(App)));
+    const q=s=>box.querySelector(s),qa=s=>[...box.querySelectorAll(s)];
+    const snap=()=>{const b=q('.structure-toggle');return {collapsed:q('.browse-app').classList.contains('structure-collapsed'),label:b?.getAttribute('aria-label'),
+      expanded:b?.getAttribute('aria-expanded'),controls:b?.getAttribute('aria-controls'),controlledExists:!!dom.document.getElementById('structure-pane'),
+      nodes:qa('.tree-node').length,items:qa('.structure .tree-node:not(.muted)').length,resume:qa('.resume-entry').length,alert:!!q('.browse-panel-state[role="alert"]'),hint:!!q('.browse-panel-state:not([role="alert"])'),
+      groupToggle:q('section[aria-label="地点"] .tree-toggle')?.getAttribute('aria-expanded')??null,preview:q('.preview-pane')?.textContent??''};};
+    // 未选中小说：空态下切换钮可用，收起后空态卡不渲染；切换钮是同一个元素（焦点不丢）
+    const idle=snap();const toggleBefore=q('.structure-toggle');
+    await act(async()=>q('.structure-toggle').click());const idleCollapsed=snap();
+    const sameToggle=toggleBefore===q('.structure-toggle');
+    await act(async()=>q('.structure-toggle').click());const idleReopened=snap();
+    // 选中小说 → 选中地点条目 → 收起「地点」分组
+    await act(async()=>q('.novel-switcher-trigger').click());
+    await act(async()=>q('.switcher-option').click());
+    await act(async()=>qa('.tree-node').find(n=>n.textContent==='旧灯塔').click());
+    const picked=snap();
+    await act(async()=>q('[title="收起地点"]').click());
+    const selected=snap();
+    // 整栏收起：树节点与恢复入口不再渲染，预览内容不变
+    await act(async()=>q('.structure-toggle').click());const collapsed=snap();
+    // 展开：分组折叠保持，恢复入口回来，选中仍是旧灯塔
+    await act(async()=>q('.structure-toggle').click());const reopened=snap();
+    await act(async()=>q('[title="展开地点"]').click());
+    const activeKept=!!q('.tree-node.active[title="旧灯塔"]');
+    // 详情读取失败：错误卡随收起隐藏、展开恢复
+    await act(async()=>q('.novel-switcher-trigger').click());
+    await act(async()=>qa('.switcher-option').find(n=>n.textContent.includes('旧城记')).click());
+    for(let i=0;i<4;i++)await act(async()=>{await new Promise(r=>setTimeout(r,0));});
+    const failed=snap();
+    await act(async()=>q('.structure-toggle').click());const failedCollapsed=snap();
+    await act(async()=>q('.structure-toggle').click());const failedReopened=snap();
+    const result={idle,idleCollapsed,sameToggle,idleReopened,picked,selected,collapsed,reopened,activeKept,failed,failedCollapsed,failedReopened};
+    await act(async()=>root.unmount());await dom.happyDOM.close();process.stdout.write(JSON.stringify(result));
+  `;
+  const proc=Bun.spawn([process.execPath,"--eval",script],{cwd:fileURLToPath(new URL("..",import.meta.url)),stdout:"pipe",stderr:"pipe"});
+  const [out,err,code]=await Promise.all([new Response(proc.stdout).text(),new Response(proc.stderr).text(),proc.exited]);
+  expect(err).toBe("");expect(code).toBe(0);
+  const result=JSON.parse(out);
+  const open={collapsed:false,label:"收起结构侧栏",expanded:"true",controls:"structure-pane",controlledExists:true};
+  const rail={collapsed:true,label:"展开结构侧栏",expanded:"false",controls:"structure-pane",controlledExists:true};
+  // 未选中小说：头部切换钮已在；收起后空态卡不渲染，切换钮是同一个元素
+  expect(result.idle).toMatchObject({...open,nodes:0,resume:0,hint:true,alert:false});
+  expect(result.idleCollapsed).toMatchObject({...rail,hint:false,alert:false});
+  expect(result.sameToggle).toBe(true);
+  expect(result.idleReopened).toMatchObject({...open,hint:true});
+  // 选中小说：小说信息 / 世界观 / 旧灯塔三个节点 + 一条恢复入口；收起「地点」分组后旧灯塔被收起
+  expect(result.picked).toMatchObject({...open,items:3,resume:1,groupToggle:"true"});
+  expect(result.picked.preview).toContain("主角藏身的废弃灯塔");
+  expect(result.selected).toMatchObject({...open,items:2,resume:1,groupToggle:"false"});
+  // 整栏收起：只剩展开入口，恢复入口随内容隐藏，预览内容不变
+  expect(result.collapsed).toMatchObject({...rail,nodes:0,items:0,resume:0});
+  expect(result.collapsed.preview).toBe(result.selected.preview);
+  // 展开：分组折叠与选中保持，恢复入口回来
+  expect(result.reopened).toMatchObject({...open,items:2,resume:1,groupToggle:"false"});
+  expect(result.reopened.preview).toBe(result.selected.preview);
+  expect(result.activeKept).toBe(true);
+  // 详情读取失败：错误卡随收起隐藏、展开恢复
+  expect(result.failed).toMatchObject({...open,alert:true,nodes:0,resume:0});
+  expect(result.failedCollapsed).toMatchObject({...rail,alert:false});
+  expect(result.failedReopened).toMatchObject({...open,alert:true});
+});

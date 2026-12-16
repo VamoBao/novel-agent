@@ -111,6 +111,8 @@ export function App() {
   const [renaming, setRenaming] = useState<NovelListItem | null>(null);
   /** 删除强确认目标（顶栏与书库页的删除入口共用；非 null 时渲染 DeleteNovelDialog） */
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  /** 结构侧栏整栏收起（true 时收成窄条，只留展开入口）；会话内保持，与分组折叠一样不入界面状态文件 */
+  const [structureCollapsed, setStructureCollapsed] = useState(false);
 
   /** null = 列表加载中 */
   const [novels, setNovels] = useState<NovelListItem[] | null>(null);
@@ -707,7 +709,7 @@ export function App() {
   }
 
   return (
-    <div className="app browse-app">
+    <div className={`app browse-app${structureCollapsed ? " structure-collapsed" : ""}`}>
       <header className="header">
         <div className="header-left">
           <NovelSwitcher
@@ -750,8 +752,8 @@ export function App() {
       </header>
 
       <div className="workspace">
-        <nav className="tree-pane" aria-label="小说资料与结构">
-          {detail?.novel.id === selectedId && !detailLoading && !detailError && detail.pendingRuns?.length ? (
+        <nav id="structure-pane" className="tree-pane" aria-label="小说资料与结构">
+          {!structureCollapsed && detail?.novel.id === selectedId && !detailLoading && !detailError && detail.pendingRuns?.length ? (
             <section className="resume-card">
               <p className="resume-card-title"><Play className="ic" aria-hidden />继续上次创作</p>
               {detail.pendingRuns.map((run) => {
@@ -807,6 +809,8 @@ export function App() {
             onRegenOutline={() => afterEditorLeave(handleRegenOutline)}
             onAddCharacter={detail ? () => afterEditorLeave(() => setCreatingCharacter(true)) : undefined}
             onAddStyle={detail ? () => afterEditorLeave(() => setCreatingStyle(true)) : undefined}
+            paneCollapsed={structureCollapsed}
+            onTogglePane={() => setStructureCollapsed((previous) => !previous)}
           />
         </nav>
         <main className="preview-pane">
