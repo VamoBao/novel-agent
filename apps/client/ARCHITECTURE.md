@@ -47,8 +47,9 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 │                        #   （上次选中的小说，启动恢复默认选中）+ normalize/read/write 纯函数；
 │                        #   与 settings.json 分离（界面痕迹 vs 配置），损坏静默回落无记录；
 │                        #   不 import electron，可 bun:test 直测
-├── src/                 # renderer（React）：App 页面级切换——两栏浏览主页（顶栏左上角小说切换器
-│                        #   （NovelSwitcher 纯切换下拉）+ 选中后紧随的管理操作组（NovelActions），
+├── src/                 # renderer（React）：App 页面级切换——两栏浏览主页（顶栏左上角依次为
+│                        #   结构侧栏切换钮、小说切换器（NovelSwitcher 纯切换下拉）、选中后紧随的
+│                        #   管理操作组（NovelActions），
 │                        #   工作区为结构树 / 预览）↔ 书库管理整页（LibraryPage：全部小说统一管理，
 │                        #   选中行下方展开同一操作组）↔ 独立创作页（CreationFlow 阶段导航 + 卡片工作台）↔ 独立章节规划页
 │                        #   （ChapterPlanFlow 本幕资料/会话导航 + 卡片时间流）↔ 独立大纲重生成页
@@ -63,7 +64,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 │                        #   （角色与大纲分组可整组收起；角色与文风组头「＋」新增；「文风」组
 │                        #   在大纲之后可整组收起、空组占位、停用条目带后缀；大纲树部/幕可
 │                        #   展开收起，「大纲」组头刷新按钮 → OutlineRegenDialog 警示弹框；
-│                        #   头部切换钮把整栏收成 52px 窄条，状态由 App 持有、会话内保持）/
+│                        #   整栏收起由 App 顶栏的切换钮控制，面板自身不感知）/
 │                        #   PreviewPane（角色卡只读 + 迁移清单、新建角色态渲染表单；伏笔/文风卡带
 │                        #   编辑入口与新建文风态；管理正文任务状态与恢复）/ OutlineNodeCard（幕卡
 │                        #   含规划入口；章卡含正文卡与「伏笔」区块——详情 foreshadows 过滤登场/
@@ -172,7 +173,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - 界面状态持久化在 `electron/ui-state.ts`：`userData/ui-state.json`（明文 JSON，与 settings.json 分离——界面痕迹不是配置），单字段 `lastNovelId`，`normalizeUiState` / `readUiStateFile` / `writeUiStateFile` 纯函数 + `ui-state:get` / `ui-state:set-last-novel` IPC。启动时先读书库列表与该记录，**命中列表才自动选中**，记录指向已删除小说则清空记录且不选中；每次切换写回（含删除当前小说导致清空），诊断钩子 `NOVEL_CLIENT_SELECT` 优先；读写异常一律按「无记录」静默回落，不阻塞浏览。
 - `StructureTreePanel` 通过 `StructureGroup` 统一地点、角色、伏笔、大纲、文风分组；世界观为独立入口。分组、大纲节点及伏笔幕的折叠集合分别维护，选中和展开状态用 `aria-current` / `aria-expanded` 表达，原查询/生成/新增回调保持。
 - `TreeNode` 的层级只经内联 `--tree-depth` 交给样式表：`.tree-node` 左内边距 = 横向内边距（`--tree-pad-x`，浏览页 9px）+ 层级 × 16px，右内边距同取 `--tree-pad-x`。不在内联样式里写 `padding`——层级为 0 的入口（小说信息 / 世界观 / 剧情走向）会因此丢掉横向内边距，选中态内容贴住高亮边框。独立入口卡不设专属内边距，沿用 `.structure-group` 的 4px：悬浮 / 选中底色与分组内的叶子条目等宽（距卡片边框左右各 9px）；带展开箭头的行（大纲树、伏笔幕分支）底色按层级缩进，箭头留在底色之外。
-- 结构侧栏可整栏收起（2026-12-16）：`App` 以 `structureCollapsed` 持有收起状态（会话内保持，与分组折叠一样不入 `ui-state.json`），收起时给根节点加 `structure-collapsed` 并把状态与 `onTogglePane` 传给 `StructureTreePanel`。面板头部右侧的切换钮只在提供回调时渲染，名称随状态切换（「收起 / 展开结构侧栏」）并带 `aria-expanded` 与指向 `nav#structure-pane` 的 `aria-controls`；收起态只渲染头部，各状态卡与分组内容不进 DOM，折叠状态留在 hook 里，展开后原样恢复。`App` 放在 `nav` 里的「继续上次创作」入口在收起时不渲染。布局上侧栏宽度由 `.browse-app .workspace` 的 `--structure-width` 控制（各断点 284 / 254 / 220 / 180px），`.browse-app.structure-collapsed .workspace` 统一覆盖为 52px，不随断点变化；预览列始终是 `minmax(0, 1fr)`。
+- 结构侧栏可整栏收起（2026-12-16，同日按作者反馈由「窄条」改为完全收起）：`App` 以 `structureCollapsed` 持有收起状态（会话内保持，与分组折叠一样不入 `ui-state.json`），收起时给根节点加 `structure-collapsed`。切换钮渲染在顶栏左侧操作区首位、小说切换器之前——它是布局控件，与属于当前小说的切换器和管理操作组分开，收放前后位置不动；名称随状态切换（「收起 / 展开结构侧栏」），带 `aria-expanded` 与指向 `nav#structure-pane` 的 `aria-controls`。侧栏始终挂载，收起只做视觉隐藏：`.structure-collapsed` 下 `--structure-width` 与 `--structure-gap` 归 0，`.tree-pane` 淡出并在过渡结束后 `visibility: hidden`（不可见、不可聚焦），树节点、分组折叠、滚动位置与「继续上次创作」入口全部保留，`StructureTreePanel` 不感知收起状态。过渡只走 CSS：`.workspace` 的 `grid-template-columns` / `gap` 与 `.tree-pane` 的 `opacity` 同为 `--structure-motion`（0.2s）；侧栏内容包在固定宽度的 `.tree-pane-content`（滚动容器，宽度取展开时的 `--structure-width-open`）里，收放过程中随侧栏被裁切而不回流；「减少动态效果」下由文件末尾的通用规则关闭过渡、即时切换。各断点的展开宽度仍为 284 / 254 / 220 / 180px，预览列始终是 `minmax(0, 1fr)`。
 - `components/library/ReadOnlyProfiles.tsx` 承载浏览专用的角色与世界观分区。`PreviewPane` 用角色身份/内核/经历/创作方向及世界背景/禁忌替代长字段连排，全部已设字段保留；迁移面板与伏笔/文风编辑、地点、大纲/章节、正文生成订阅与确认弹框保持。共享 `ViewCard` 的世界观确认视图按首轮与修订轮分别展示编号禁忌、未设定项、本轮改动（响应的反馈短句序号与新旧值）与未采纳项；大纲、章节等既有确认视图不变。
 - 专属样式显式保留局部按钮的键盘焦点环，属性区域随字段数量换行填满剩余宽度；规范与来源链接见根 `DESIGN.md`。
 

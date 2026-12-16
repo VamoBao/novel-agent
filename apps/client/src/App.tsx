@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Library, Play, Plus, Settings } from "lucide-react";
+import { Library, PanelLeftClose, PanelLeftOpen, Play, Plus, Settings } from "lucide-react";
 import type {
   CharacterEntry,
   DocumentSaved,
@@ -111,7 +111,7 @@ export function App() {
   const [renaming, setRenaming] = useState<NovelListItem | null>(null);
   /** 删除强确认目标（顶栏与书库页的删除入口共用；非 null 时渲染 DeleteNovelDialog） */
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  /** 结构侧栏整栏收起（true 时收成窄条，只留展开入口）；会话内保持，与分组折叠一样不入界面状态文件 */
+  /** 结构侧栏整栏收起（true 时整栏隐藏，预览区占满）；会话内保持，与分组折叠一样不入界面状态文件 */
   const [structureCollapsed, setStructureCollapsed] = useState(false);
 
   /** null = 列表加载中 */
@@ -712,6 +712,12 @@ export function App() {
     <div className={`app browse-app${structureCollapsed ? " structure-collapsed" : ""}`}>
       <header className="header">
         <div className="header-left">
+          {/* 结构侧栏开关：布局控件，放在属于当前小说的切换器与操作组之前 */}
+          <button className="icon-btn structure-toggle" title={structureCollapsed ? "展开结构侧栏" : "收起结构侧栏"}
+            aria-label={structureCollapsed ? "展开结构侧栏" : "收起结构侧栏"} aria-expanded={!structureCollapsed}
+            aria-controls="structure-pane" onClick={() => setStructureCollapsed((previous) => !previous)}>
+            {structureCollapsed ? <PanelLeftOpen className="ic-btn" aria-hidden /> : <PanelLeftClose className="ic-btn" aria-hidden />}
+          </button>
           <NovelSwitcher
             novels={novels}
             error={libraryError}
@@ -753,65 +759,65 @@ export function App() {
 
       <div className="workspace">
         <nav id="structure-pane" className="tree-pane" aria-label="小说资料与结构">
-          {!structureCollapsed && detail?.novel.id === selectedId && !detailLoading && !detailError && detail.pendingRuns?.length ? (
-            <section className="resume-card">
-              <p className="resume-card-title"><Play className="ic" aria-hidden />继续上次创作</p>
-              {detail.pendingRuns.map((run) => {
-                const actName = run.kind === "plan-chapters"
-                  ? detail.outlineNodes.find((node) => node.id === run.targetId)?.name
-                  : undefined;
-                const task = detail.plotDirectionMeta?.task ?? detail.outlineRecovery?.task;
-                const action = task?.id === run.id ? task.action : undefined;
-                const label = run.kind === "create"
-                  ? "继续新建小说"
-                  : run.kind === "plan-chapters"
-                    ? `继续本幕章节规划${actName ? ` · ${actName}` : ""}`
-                    : run.kind === "polish-character"
-                      ? "重试角色润色"
-                      : action === "replace" ? "按当前设定重新生成大纲"
-                      : action === "finish" ? "继续完成大纲资料" : "继续大纲重生成";
-                // 失败运行给出可读原因，用户据此决定是否重试（主动停止不显示原因）
-                const failed = run.status === "failure";
-                return (
-                  <button
-                    key={run.id}
-                    className="tree-node resume-entry"
-                    onClick={() => afterEditorLeave(() => {
-                      // 润色是表单级请求：进入新增角色表单并由它续跑，结果回填该表单；
-                      // 其余三类是整页会话，走创作页恢复
-                      if (run.kind === "polish-character") {
-                        setResumePolishRunId(run.id);
-                        setCreatingCharacter(true);
-                        return;
-                      }
-                      if (run.kind === "regen-outline" && action) {
-                        handleRegenOutline();
-                        return;
-                      }
-                      setResumeRunId(run.id);
-                    })}
-                    title={failed ? `上次运行失败：${run.reason ?? "未知原因"}（点击重试）` : label}
-                  >
-                    <Play className="ic" aria-hidden />
-                    {label}
-                    {failed ? <span className="creation-muted">（失败，可重试）</span> : null}
-                  </button>
-                );
-              })}
-            </section>
-          ) : null}
-          <StructureTreePanel
-            detail={detail}
-            loading={detailLoading}
-            error={detailError}
-            selection={selection}
-            onSelect={handleSelect}
-            onRegenOutline={() => afterEditorLeave(handleRegenOutline)}
-            onAddCharacter={detail ? () => afterEditorLeave(() => setCreatingCharacter(true)) : undefined}
-            onAddStyle={detail ? () => afterEditorLeave(() => setCreatingStyle(true)) : undefined}
-            paneCollapsed={structureCollapsed}
-            onTogglePane={() => setStructureCollapsed((previous) => !previous)}
-          />
+          <div className="tree-pane-content">
+            {detail?.novel.id === selectedId && !detailLoading && !detailError && detail.pendingRuns?.length ? (
+              <section className="resume-card">
+                <p className="resume-card-title"><Play className="ic" aria-hidden />继续上次创作</p>
+                {detail.pendingRuns.map((run) => {
+                  const actName = run.kind === "plan-chapters"
+                    ? detail.outlineNodes.find((node) => node.id === run.targetId)?.name
+                    : undefined;
+                  const task = detail.plotDirectionMeta?.task ?? detail.outlineRecovery?.task;
+                  const action = task?.id === run.id ? task.action : undefined;
+                  const label = run.kind === "create"
+                    ? "继续新建小说"
+                    : run.kind === "plan-chapters"
+                      ? `继续本幕章节规划${actName ? ` · ${actName}` : ""}`
+                      : run.kind === "polish-character"
+                        ? "重试角色润色"
+                        : action === "replace" ? "按当前设定重新生成大纲"
+                        : action === "finish" ? "继续完成大纲资料" : "继续大纲重生成";
+                  // 失败运行给出可读原因，用户据此决定是否重试（主动停止不显示原因）
+                  const failed = run.status === "failure";
+                  return (
+                    <button
+                      key={run.id}
+                      className="tree-node resume-entry"
+                      onClick={() => afterEditorLeave(() => {
+                        // 润色是表单级请求：进入新增角色表单并由它续跑，结果回填该表单；
+                        // 其余三类是整页会话，走创作页恢复
+                        if (run.kind === "polish-character") {
+                          setResumePolishRunId(run.id);
+                          setCreatingCharacter(true);
+                          return;
+                        }
+                        if (run.kind === "regen-outline" && action) {
+                          handleRegenOutline();
+                          return;
+                        }
+                        setResumeRunId(run.id);
+                      })}
+                      title={failed ? `上次运行失败：${run.reason ?? "未知原因"}（点击重试）` : label}
+                    >
+                      <Play className="ic" aria-hidden />
+                      {label}
+                      {failed ? <span className="creation-muted">（失败，可重试）</span> : null}
+                    </button>
+                  );
+                })}
+              </section>
+            ) : null}
+            <StructureTreePanel
+              detail={detail}
+              loading={detailLoading}
+              error={detailError}
+              selection={selection}
+              onSelect={handleSelect}
+              onRegenOutline={() => afterEditorLeave(handleRegenOutline)}
+              onAddCharacter={detail ? () => afterEditorLeave(() => setCreatingCharacter(true)) : undefined}
+              onAddStyle={detail ? () => afterEditorLeave(() => setCreatingStyle(true)) : undefined}
+            />
+          </div>
         </nav>
         <main className="preview-pane">
           <PreviewPane

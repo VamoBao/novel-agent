@@ -3,10 +3,13 @@
 .browse-app .header { padding: 14px 24px; box-shadow: none; flex: none; }
 .browse-app .header-left { gap: 8px; min-width: 0; }
 .browse-app .header-actions { display: flex; align-items: center; gap: 10px; }
-/* 结构侧栏宽度随断点收紧（284 / 254 / 220 / 180px）；整栏收起时统一收成窄条（见 .structure-collapsed） */
-.browse-app .workspace { --structure-width: 284px; grid-template-columns: var(--structure-width) minmax(0, 1fr); gap: 16px; padding: 20px; }
+/* 结构侧栏：展开宽度与列间距随断点收紧（284 / 254 / 220 / 180px），收起时两者过渡到 0，预览区占满整行。
+   宽度与间距走 grid-template-columns / gap 的过渡；侧栏内容包在固定宽度的 .tree-pane-content 里，
+   收放过程中随侧栏一起被裁切，不在动画里回流（滚动也落在这一层，滚动位置不随收放丢失） */
+.browse-app .workspace { --structure-width-open: 284px; --structure-gap: 16px; --structure-width: var(--structure-width-open); --structure-motion: 0.2s; grid-template-columns: var(--structure-width) minmax(0, 1fr); gap: var(--structure-gap); padding: 20px; transition: grid-template-columns var(--structure-motion) ease, gap var(--structure-motion) ease; }
 .browse-app .workspace > * { min-width: 0; }
-.browse-app .tree-pane { background: var(--bg-panel); border: 1px solid var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--shadow-xs); overflow-y: auto; overflow-x: hidden; }
+.browse-app .tree-pane { background: var(--bg-panel); border: 1px solid var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--shadow-xs); overflow: hidden; opacity: 1; visibility: visible; transition: opacity var(--structure-motion) ease, visibility 0s linear 0s; }
+.browse-app .tree-pane-content { width: calc(var(--structure-width-open) - 2px); height: 100%; overflow-y: auto; overflow-x: hidden; }
 .browse-app .preview-pane { padding: 0; min-width: 0; overflow-x: hidden; }
 
 /* 顶栏左上角：小说切换器（纯切换下拉），选中后紧随管理操作组 */
@@ -101,12 +104,11 @@
 .browse-spinner { animation: browse-spin 1.6s linear infinite; }
 .browse-app .structure { padding: 0 0 6px; }
 .browse-app .structure-head { position: sticky; top: 0; background: var(--bg-panel); z-index: 2; border-bottom: 1px solid var(--border-default); margin-bottom: 14px; }
-/* 头部切换钮：展开时靠右贴齐；整栏收起后侧栏收成 52px 窄条，头部只剩居中的展开入口，
-   窄条宽度不随断点变化（覆盖各断点的 --structure-width），预览区占满剩余宽度 */
-.browse-app .structure-toggle { margin-left: auto; font-size: 16px; }
-.browse-app.structure-collapsed .workspace { --structure-width: 52px; }
-.browse-app.structure-collapsed .structure-head { justify-content: center; padding: 20px 0 18px; border-bottom-color: transparent; margin-bottom: 0; }
-.browse-app.structure-collapsed .structure-toggle { margin-left: 0; }
+/* 整栏收起（切换钮在顶栏）：宽度与列间距归 0，侧栏淡出并在过渡结束后隐藏——不可见、不可聚焦，
+   内容仍留在 DOM 里，选中、分组折叠与滚动位置都不丢；展开时立即可见、淡入。
+   系统「减少动态效果」下过渡被文件末尾的规则关闭，即时切换 */
+.browse-app.structure-collapsed .workspace { --structure-width: 0px; --structure-gap: 0px; }
+.browse-app.structure-collapsed .tree-pane { opacity: 0; visibility: hidden; transition: opacity var(--structure-motion) ease, visibility 0s linear var(--structure-motion); }
 .structure-group { margin: 0 10px 10px; padding: 4px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-panel); }
 .browse-app .tree-group { display: flex; align-items: center; gap: 7px; min-height: 42px; padding: 6px 7px; font-size: var(--font-sm); color: var(--fg-default); }
 .tree-group-label { min-width: 0; display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap; }
@@ -233,12 +235,12 @@
 .browse-app .novel-item:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--bg-accent-subtle); }
 @keyframes browse-spin { to { transform: rotate(360deg); } }
 @media (max-width: 1200px) {
-  .browse-app .workspace { --structure-width: 254px; padding: 16px; gap: 12px; }
+  .browse-app .workspace { --structure-width-open: 254px; --structure-gap: 12px; padding: 16px; }
   .browse-panel-title > span { font-size: var(--font-xs); }
   .browse-app .novel-item { padding: 12px 10px; gap: 9px; }
 }
 @media (max-width: 960px) {
-  .browse-app .workspace { --structure-width: 220px; padding: 12px; gap: 10px; }
+  .browse-app .workspace { --structure-width-open: 220px; --structure-gap: 10px; padding: 12px; }
   .browse-app .header { padding: 12px 16px; }
   .structure-group { margin-left: 8px; margin-right: 8px; }
   .browse-app .preview .viewcard, .browse-app .preview .character-form { padding: 18px; }
@@ -246,7 +248,7 @@
   .profile-readonly { margin-left: auto; }
 }
 @media (max-width: 700px) {
-  .browse-app .workspace { --structure-width: 180px; padding: 10px; gap: 10px; }
+  .browse-app .workspace { --structure-width-open: 180px; --structure-gap: 10px; padding: 10px; }
   .browse-app .header { padding: 10px 12px; }
   .novel-switcher-label { max-width: 130px; }
   .browse-app .tree-group { gap: 5px; padding-left: 5px; padding-right: 5px; }

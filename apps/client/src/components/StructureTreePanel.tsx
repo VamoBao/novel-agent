@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Blocks, BookOpen, ChevronDown, ChevronRight, Compass, Feather, FileText, Gem, Globe, Info, Layers3, LoaderCircle, MapPin, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
+import { Blocks, BookOpen, ChevronDown, ChevronRight, Compass, Feather, FileText, Gem, Globe, Info, Layers3, LoaderCircle, MapPin, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 import type { ForeshadowEntry, NovelDetail, OutlineNodeEntry } from "@novel/shared";
 
@@ -22,9 +22,6 @@ interface StructureTreePanelProps {
   onRegenOutline?: () => void;
   onAddCharacter?: () => void;
   onAddStyle?: () => void;
-  /** 整栏收起（侧栏收成窄条，只留展开入口）；提供切换回调时头部才渲染切换钮 */
-  paneCollapsed?: boolean;
-  onTogglePane?: () => void;
 }
 
 /** 层级只经 --tree-depth 交给样式表缩进；横向内边距留在 CSS，选中态内容与高亮边框左右对称。 */
@@ -87,8 +84,8 @@ function renderOutlineNodes(nodes: OutlineNodeEntry[], parentId: string | null, 
 }
 
 /** 资料分组与大纲树保留会话内折叠状态，选择仍以库内标识回调给 App。
- *  整栏收起时只渲染头部与展开入口；折叠状态留在 hook 里，展开后原样恢复。 */
-export function StructureTreePanel({ detail, loading, error, selection, onSelect, onRegenOutline, onAddCharacter, onAddStyle, paneCollapsed = false, onTogglePane }: StructureTreePanelProps) {
+ *  整栏收起由 App 处理（侧栏只是被隐藏），这里的折叠状态与组件实例不受影响。 */
+export function StructureTreePanel({ detail, loading, error, selection, onSelect, onRegenOutline, onAddCharacter, onAddStyle }: StructureTreePanelProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [groupsCollapsed, setGroupsCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [fsActCollapsed, setFsActCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -102,20 +99,9 @@ export function StructureTreePanel({ detail, loading, error, selection, onSelect
   })() : [];
   const groupProps = (label: string) => ({ label, collapsed: groupsCollapsed.has(label), onToggle: () => toggle(setGroupsCollapsed, label) });
 
-  const head = <div className="library-head structure-head">
-    {paneCollapsed ? null : <><span className="browse-panel-icon"><Blocks size={19} aria-hidden /></span>
-      <div className="browse-panel-title"><strong>结构</strong><span>世界设定与故事脉络</span></div></>}
-    {onTogglePane ? <button className="icon-btn structure-toggle" title={paneCollapsed ? "展开结构侧栏" : "收起结构侧栏"}
-      aria-label={paneCollapsed ? "展开结构侧栏" : "收起结构侧栏"} aria-expanded={!paneCollapsed} aria-controls="structure-pane"
-      onClick={onTogglePane}>
-      {paneCollapsed ? <PanelLeftOpen className="ic-btn" aria-hidden /> : <PanelLeftClose className="ic-btn" aria-hidden />}
-    </button> : null}
-  </div>;
-  // 没有切换回调就不进入收起态，避免收起后无法展开
-  if (paneCollapsed && onTogglePane) return <div className="structure">{head}</div>;
-
   return <div className="structure">
-    {head}
+    <div className="library-head structure-head"><span className="browse-panel-icon"><Blocks size={19} aria-hidden /></span>
+      <div className="browse-panel-title"><strong>结构</strong><span>世界设定与故事脉络</span></div></div>
     {!detail && loading ? <p className="pane-hint browse-panel-state" role="status"><LoaderCircle className="ic browse-spinner" aria-hidden />正在加载资料…</p> : null}
     {!detail && !loading && error ? <p className="pane-error browse-panel-state" role="alert">{error}</p> : null}
     {!detail && !loading && !error ? <div className="pane-hint browse-panel-state"><Blocks size={24} aria-hidden /><strong>故事的脉络，在这里展开</strong><p>选择一本小说，查看它的世界、人物与章节。</p></div> : null}
