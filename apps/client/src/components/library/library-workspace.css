@@ -106,7 +106,7 @@
 .tree-group-label > .ic { color: var(--fg-muted); margin: 0; }
 .browse-app .tree-group > .browse-count { margin-left: auto; }
 .structure-group-content { padding-bottom: 3px; }
-.browse-app .tree-node { width: calc(100% - 8px); padding-top: 9px; padding-right: 9px; padding-bottom: 9px; margin: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-md); line-height: 1.6; }
+.browse-app .tree-node { --tree-pad-x: 9px; width: calc(100% - 8px); padding-top: 9px; padding-bottom: 9px; margin: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-md); line-height: 1.6; }
 .browse-app .tree-node > .ic { color: var(--fg-subtle); }
 .browse-app .tree-node.active { color: var(--accent-strong); background: var(--bg-accent-subtle); border-color: color-mix(in srgb, var(--accent) 15%, transparent); }
 .browse-app .tree-node.active > .ic { color: var(--accent); }

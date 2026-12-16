@@ -410,7 +410,9 @@ textarea {
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
-  padding: 5px 8px;
+  /* 横向内边距取 --tree-pad-x；左内边距另按层级缩进（--tree-depth 由 TreeNode 写入） */
+  padding: 5px var(--tree-pad-x, 8px);
+  padding-left: calc(var(--tree-depth, 0) * 16px + var(--tree-pad-x, 8px));
   font-size: var(--font-sm);
   line-height: 1.4;
   white-space: nowrap;

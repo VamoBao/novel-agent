@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Blocks, BookOpen, ChevronDown, ChevronRight, Compass, Feather, FileText, Gem, Globe, Info, Layers3, LoaderCircle, MapPin, Plus, RefreshCw, Sparkle, User, Users } from "lucide-react";
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 import type { ForeshadowEntry, NovelDetail, OutlineNodeEntry } from "@novel/shared";
 
 export type Selection =
@@ -24,12 +24,15 @@ interface StructureTreePanelProps {
   onAddStyle?: () => void;
 }
 
+/** 层级只经 --tree-depth 交给样式表缩进；横向内边距留在 CSS，选中态内容与高亮边框左右对称。 */
+const depthStyle = (depth: number) => ({ "--tree-depth": depth }) as CSSProperties;
+
 function TreeNode({ label, icon, muted, active, depth, onClick }: {
   label: string; icon?: ReactNode; muted?: boolean; active?: boolean; depth: number; onClick?: () => void;
 }) {
-  if (muted) return <div className="tree-node muted" style={{ paddingLeft: depth * 16 }}>{icon}{label}</div>;
+  if (muted) return <div className="tree-node muted" style={depthStyle(depth)}>{icon}{label}</div>;
   return <button className={`tree-node${active ? " active" : ""}`} title={label} aria-current={active ? true : undefined}
-    style={{ paddingLeft: depth * 16 }} onClick={onClick}>{icon}{label}</button>;
+    style={depthStyle(depth)} onClick={onClick}>{icon}{label}</button>;
 }
 
 /** 一个语义分组对应一张轻卡片；折叠仅控制内容可见性，保持业务选择。 */
