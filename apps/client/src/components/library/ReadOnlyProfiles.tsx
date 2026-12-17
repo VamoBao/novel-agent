@@ -2,6 +2,7 @@ import { Ban, CircleCheck, Compass, Flag, Globe, Heart, ListOrdered, LockKeyhole
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { PLOT_DIRECTION_CONSTRAINT_KIND_LABELS, type Character, type PlotDirection, type Worldview } from "@novel/shared";
+import { NumberedTextList } from "./NumberedTextList";
 
 function ProfileSection({ title, icon: Icon, note, children }: {
   title: string; icon: LucideIcon; note?: string; children: ReactNode;
@@ -59,9 +60,7 @@ export function WorldviewProfile({ worldview }: { worldview: Worldview }) {
       ]} />
     </ProfileSection>
     <ProfileSection title="世界禁忌" icon={ShieldCheck} note="故事中始终需要遵守的世界规则。">
-      <ol className="worldview-rules">{worldview.taboos.map((taboo, index) =>
-        <li key={index}><span aria-hidden>{String(index + 1).padStart(2, "0")}</span><p>{taboo}</p></li>,
-      )}</ol>
+      <NumberedTextList items={worldview.taboos} />
     </ProfileSection>
   </>;
 }
@@ -95,9 +94,7 @@ export function PlotDirectionProfile({ direction, contentOnly }: { direction: Pl
       <p className="profile-text">{direction.ending}</p>
     </ProfileSection>
     <ProfileSection title="关键帧" icon={ListOrdered} note="按故事顺序落实到大纲各幕；一个关键帧可以跨多幕。">
-      <ol className="plot-direction-frames">{direction.keyFrames.map((frame, index) =>
-        <li key={index}><span aria-hidden>{String(index + 1).padStart(2, "0")}</span><p>{frame}</p></li>,
-      )}</ol>
+      <NumberedTextList items={direction.keyFrames} />
     </ProfileSection>
     <ProfileSection title="约束限制" icon={ShieldCheck}>
       {direction.constraints.length > 0 ? (

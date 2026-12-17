@@ -136,7 +136,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - 协议 v10 沿用 `plot-direction` 阶段与提问：`ask` 携带当前方式、草稿表单、描述、可恢复原稿、允许动作与暂存/中断提示；应答为 `saveDraft / switchMode / restore / retry / generate / polish / submit` 动作联合，暂存同时传递描述和草稿，润色携带当前描述。主进程/preload 用 shared `clientAnswerSchema` 复验，不把对象塞进文本答案。
 - `components/creation/PlotDirectionForm.tsx` 在新建工作台内渲染五字段表单：三段多行文本、关键帧和约束可逐项增删与上下移，约束方向与内容一起移动、暂存、AI 生成、润色、恢复 AI 前内容、重试和确认提交。提交/润色前用 shared schema 本地预检并就地标注错误；切换方式、恢复、重试或重新生成前若有未提交修改，先以卡内提示确认覆盖范围；提交后按钮锁防重复。`creation-content.ts` 与阶段导航加入步骤，`SessionTimeline` 把动作联合转为中文摘要，`ViewCard` 渲染提交后的只读成果。
 - 有正式剧情时，书库结构树在「世界观」下方提供同级的「剧情走向」节点。`PlotVersions` 管理当前版、历史预览和原位编辑，复用创建流程的 `PlotFields`。保存确认绑定编辑基版。冲突保留手稿，回执丢失按指定版本回查。导航和关窗均经过编辑离开保护。
-- 当前版与历史版预览共用 `PlotDirectionProfile`。约束行以绿色圆勾和红色禁止标记表达方向，图标带读屏名称。
+- 当前版与历史版预览共用 `PlotDirectionProfile`。关键帧经 `NumberedTextList` 渲染，约束行以绿色圆勾和红色禁止标记表达方向，图标带读屏名称。
 - 剧情页、结构树及大纲预览使用同一来源状态。警告与恢复入口复用重生成确认框，主进程向 headless 传入预期版本和已确认替换的任务 ID。旧书未采集剧情时也能从书库确认替换过期任务。已换版待收尾的任务使用原运行恢复。
 
 ### 章节规划卡片工作台（2026-11-11）
@@ -178,6 +178,7 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 - `TreeNode` 的层级只经内联 `--tree-depth` 交给样式表：`.tree-node` 左内边距 = 横向内边距（`--tree-pad-x`，浏览页 9px）+ 层级 × 16px，右内边距同取 `--tree-pad-x`。不在内联样式里写 `padding`——层级为 0 的入口（小说信息 / 世界观 / 剧情走向）会因此丢掉横向内边距，选中态内容贴住高亮边框。独立入口卡不设专属内边距，沿用 `.structure-group` 的 4px：悬浮 / 选中底色与分组内的叶子条目等宽（距卡片边框左右各 9px）；带展开箭头的行（大纲树、伏笔幕分支）底色按层级缩进，箭头留在底色之外。
 - 结构侧栏可整栏收起（2026-12-16，同日按作者反馈由「窄条」改为完全收起）：`App` 以 `structureCollapsed` 持有收起状态（会话内保持，与分组折叠一样不入 `ui-state.json`），收起时给根节点加 `structure-collapsed`。切换钮渲染在顶栏左侧操作区首位、小说切换器之前——它是布局控件，与属于当前小说的切换器和管理操作组分开，收放前后位置不动；名称随状态切换（「收起 / 展开结构侧栏」），带 `aria-expanded` 与指向 `nav#structure-pane` 的 `aria-controls`。侧栏始终挂载，收起只做视觉隐藏：`.structure-collapsed` 下 `--structure-width` 与 `--structure-gap` 归 0，`.tree-pane` 淡出并在过渡结束后 `visibility: hidden`（不可见、不可聚焦），树节点、分组折叠、滚动位置与「继续上次创作」入口全部保留，`StructureTreePanel` 不感知收起状态。过渡只走 CSS：`.workspace` 的 `grid-template-columns` / `gap` 与 `.tree-pane` 的 `opacity` 同为 `--structure-motion`（0.2s）；侧栏内容包在固定宽度的 `.tree-pane-content`（滚动容器，宽度取展开时的 `--structure-width-open`）里，收放过程中随侧栏被裁切而不回流；「减少动态效果」下由文件末尾的通用规则关闭过渡、即时切换。各断点的展开宽度仍为 284 / 254 / 220 / 180px，预览列始终是 `minmax(0, 1fr)`。
 - `components/library/ReadOnlyProfiles.tsx` 承载浏览专用的角色与世界观分区。`PreviewPane` 用角色身份/内核/经历/创作方向及世界背景/禁忌替代长字段连排，全部已设字段保留；迁移面板与伏笔/文风编辑、地点、大纲/章节、正文生成订阅与确认弹框保持。共享 `ViewCard` 的世界观确认视图按首轮与修订轮分别展示编号禁忌、未设定项、本轮改动（响应的反馈短句序号与新旧值）与未采纳项；大纲、章节等既有确认视图不变。
+- 「世界禁忌」与「关键帧」的编号列表共用 `components/library/NumberedTextList.tsx`：只接收 `items`，`<ol>` 语义、自绘两位起编号对读屏隐藏、按输入顺序保留原文与换行，空列表不渲染（两个入口的 schema 都保证非空，调用方不设空态）。样式是 `library-workspace.css` 里唯一的 `.numbered-text-list`：每行两列网格，编号列 `max-content` + `nowrap`——预览卡的 `overflow-wrap: anywhere` 会继承到编号，编号列一旦可收缩，`01` 会被压成两行；正文列 `minmax(0, 1fr)` + `pre-wrap` 承接全部折行。当前版、历史版预览与编辑冲突横幅里的最新剧情预览都经 `PlotDirectionProfile` 复用；创作确认与恢复预览的 `ViewCard`、编辑表单与带方向图标的「约束限制」沿用各自组件。
 - 专属样式显式保留局部按钮的键盘焦点环，属性区域随字段数量换行填满剩余宽度；规范与来源链接见根 `DESIGN.md`。
 
 ## 设置页 Token 用量（2026-11-30）

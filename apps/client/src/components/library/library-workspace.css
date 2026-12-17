@@ -210,15 +210,13 @@
 .profile-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .profile-tags > span, .profile-readonly { padding: 3px 8px; border-radius: var(--radius-sm); font-size: var(--font-xs); line-height: 1.6; color: var(--fg-muted); background: var(--bg-subtle); }
 .profile-readonly { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; white-space: nowrap; flex: none; }
-.worldview-rules { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
-.worldview-rules li { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
-.worldview-rules li > span { color: var(--accent); font-size: var(--font-xs); font-variant-numeric: tabular-nums; margin-top: 3px; }
-.worldview-rules li > p { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; }
 .profile-text { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
-.plot-direction-frames { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
-.plot-direction-frames li { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 12px; padding: 14px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
-.plot-direction-frames li > span { color: var(--accent); font-size: var(--font-xs); font-variant-numeric: tabular-nums; margin-top: 3px; white-space: nowrap; }
-.plot-direction-frames li > p { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 只读编号列表（世界禁忌 / 关键帧共用）：编号列按自身宽度占列且不折行——预览卡的 overflow-wrap: anywhere
+   会继承到编号，编号列一旦可收缩，01 就会被压成两行；折行全部落在正文列 */
+.numbered-text-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.numbered-text-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 12px; padding: 14px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
+.numbered-text-list li > span { color: var(--accent); font-size: var(--font-xs); font-variant-numeric: tabular-nums; margin-top: 3px; white-space: nowrap; }
+.numbered-text-list li > p { margin: 0; font-size: var(--font-md); line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plot-direction-constraints { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .plot-direction-constraints li { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-sidebar); }
 .plot-direction-constraints li > p { margin: 0; font-size: var(--font-md); line-height: 1.8; overflow-wrap: anywhere; }
