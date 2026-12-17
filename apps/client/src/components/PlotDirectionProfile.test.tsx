@@ -32,7 +32,7 @@ function detail(withDirection: boolean, constraints: typeof direction.constraint
 }
 
 describe("剧情走向书库只读展示", () => {
-  test("结构树在未采集时不显示、正式记录存在时显示独立节点", () => {
+  test("结构树在未采集时隐藏剧情走向，有正式记录时紧随世界观", () => {
     const hidden = renderToStaticMarkup(<StructureTreePanel detail={detail(false)} loading={false} error={null}
       selection={null} onSelect={() => {}} />);
     expect(hidden).not.toContain("剧情走向");
@@ -40,6 +40,8 @@ describe("剧情走向书库只读展示", () => {
     const shown = renderToStaticMarkup(<StructureTreePanel detail={detail(true)} loading={false} error={null}
       selection={{ kind: "plot-direction" }} onSelect={() => {}} />);
     expect(shown).toContain("剧情走向");
+    const groups = Array.from(shown.matchAll(/<section class="structure-group[^"]*" aria-label="([^"]+)"/gu), match => match[1]);
+    expect(groups.slice(0, 4)).toEqual(["小说信息", "世界观", "剧情走向", "地点"]);
     // 与大组并列的独立叶节点：不能出现编辑/刷新入口
     expect(shown).not.toContain("重新生成剧情走向");
     expect(shown).not.toContain("编辑剧情走向");
