@@ -47,15 +47,16 @@ describe("剧情走向书库只读展示", () => {
     expect(shown).not.toContain("编辑剧情走向");
   });
 
-  test("预览显示三段全文、编号关键帧与带文字方向的约束；无约束提示未设置", () => {
+  test("预览用可读屏的图标标示约束方向，无约束时显示空态", () => {
     const markup = renderToStaticMarkup(<PlotDirectionProfile direction={detail(true).plotDirection!} />);
     expect(markup).toContain(direction.opening);
     expect(markup).toContain(direction.trajectory);
     expect(markup).toContain(direction.ending);
     expect(markup).toContain("01");
     expect(markup).toContain(direction.keyFrames[0]!);
-    expect(markup).toContain("必须出现");
-    expect(markup).toContain("绝对不能出现");
+    expect(markup).toMatch(/<svg[^>]*class="[^"]*lucide-circle-check[^"]*"[^>]*aria-label="必须出现"/u);
+    expect(markup).toMatch(/<svg[^>]*class="[^"]*lucide-ban[^"]*"[^>]*aria-label="绝对不能出现"/u);
+    expect(markup).not.toMatch(/>[^<]*(必须出现|绝对不能出现)[^<]*</u);
     expect(markup).toContain("父亲复活");
 
     const empty = renderToStaticMarkup(

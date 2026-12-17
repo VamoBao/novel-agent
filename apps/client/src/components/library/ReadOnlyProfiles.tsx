@@ -1,4 +1,4 @@
-import { Compass, Flag, Globe, Heart, ListOrdered, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
+import { Ban, CircleCheck, Compass, Flag, Globe, Heart, ListOrdered, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { PLOT_DIRECTION_CONSTRAINT_KIND_LABELS, type Character, type PlotDirection, type Worldview } from "@novel/shared";
@@ -66,7 +66,7 @@ export function WorldviewProfile({ worldview }: { worldview: Worldview }) {
   </>;
 }
 
-/** 剧情走向只读预览：起始 / 整体走向 / 结局全文、编号关键帧与带文字方向的约束 */
+/** 剧情走向只读预览：起始 / 整体走向 / 结局全文、编号关键帧与约束方向 */
 export function PlotHeader({ direction, children, meta }: { direction: PlotDirection; children?: ReactNode; meta?: ReactNode }) {
   return <section className="viewcard profile-identity" aria-label="剧情走向">
       <span className="profile-avatar"><Compass size={25} aria-hidden /></span>
@@ -101,12 +101,14 @@ export function PlotDirectionProfile({ direction, contentOnly }: { direction: Pl
     </ProfileSection>
     <ProfileSection title="约束限制" icon={ShieldCheck}>
       {direction.constraints.length > 0 ? (
-        <ul className="plot-direction-constraints">{direction.constraints.map((item, index) =>
-          <li key={index}>
-            <span className={`plot-constraint-kind ${item.kind}`}>{PLOT_DIRECTION_CONSTRAINT_KIND_LABELS[item.kind]}</span>
+        <ul className="plot-direction-constraints">{direction.constraints.map((item, index) => {
+          const Icon = item.kind === "must" ? CircleCheck : Ban;
+          return <li key={index}>
+            <Icon className={`plot-constraint-icon ${item.kind}`} size={17}
+              role="img" aria-label={PLOT_DIRECTION_CONSTRAINT_KIND_LABELS[item.kind]} />
             <p>{item.text}</p>
-          </li>,
-        )}</ul>
+          </li>;
+        })}</ul>
       ) : <p className="profile-note">未设置约束</p>}
     </ProfileSection>
   </>;
