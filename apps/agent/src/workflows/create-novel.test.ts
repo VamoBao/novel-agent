@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentMessageSchema, type Stage, type View } from "@novel/shared";
 // store 不依赖 'ai'，可静态导入（被测模块仍须在 mock 注册后动态导入）
 import { ForeshadowStore } from "../state/foreshadow-store";
 
@@ -83,6 +84,20 @@ const { NovelStore } = await import("../state/novel-store");
 const { OutlineStore } = await import("../state/outline-store");
 const { memoryNovelStateStore } = await import("../state/memory-store");
 const { FakeChannel } = await import("../ui/fake-channel");
+const { ProtocolChannel } = await import("../ui/protocol-channel");
+
+class ResumePreviewChannel extends FakeChannel {
+  readonly saved = new Map<Stage, View[]>();
+  readonly #protocol = new ProtocolChannel((frame) => {
+    const message = agentMessageSchema.parse(frame);
+    if (message.type === "stage" && message.savedViews) this.saved.set(message.stage, message.savedViews);
+  });
+
+  override stage(stage: Stage, savedViews?: View[]): void {
+    super.stage(stage);
+    this.#protocol.stage(stage, savedViews);
+  }
+}
 
 const worldviewFixture = {
   background: { geography: "九州大陆" },
@@ -575,8 +590,16 @@ test("大纲确认后建卡失败：outlined 内存态仍可补完，完成后�
     ]) })).rejects.toThrow("模拟中断");
     const nodeIds = options.outlineStore.listOutlineNodes(options.id).map((n) => n.id);
     textScript = [[[{ tool: "save_character", args: autoCard }]]];
-    const channel = new FakeChannel([]);
+    const channel = new ResumePreviewChannel([]);
     const state = await createNovel({ ...options, resumeRunId: runId, channel });
+    expect(channel.saved.get("conflict")).toEqual([{ kind: "conflict", conflict: {
+      origin: "垄断", impact: "压迫", idealResolution: "自由",
+    } }]);
+    expect(channel.saved.get("plot-direction")).toEqual([{ kind: "plot-direction", direction: plotDirectionFixture }]);
+    expect(channel.saved.get("outline")?.[0]).toMatchObject({ kind: "outline", detail: "full", outline: {
+      title: outlineFixture.title, parts: outlineFixture.parts,
+    } });
+    expect(channel.views.some(view => view.kind === "outline")).toBe(false);
     expect(textScript).toHaveLength(0);
     expect(options.characterStore.listCharacters(options.id)).toHaveLength(2);
     expect(options.foreshadowStore.listForeshadows(options.id)).toHaveLength(1);
@@ -768,8 +791,9 @@ describe("交互角色同名保护", () => {
     await expect(createNovel({ ...options, channel })).rejects.toThrow("模拟确认后中断");
     expect(options.characterStore.listCharacters(options.id)).toHaveLength(0);
     textScript.push(outline);
-    const resumed = new FakeChannel(finish);
+    const resumed = new ResumePreviewChannel(finish);
     await createNovel({ ...options, channel: resumed });
+    expect(resumed.saved.has("character")).toBe(false);
     expect(resumed.calls[0]?.prompt).toContain("下一个角色");
     expect(options.characterStore.listCharacters(options.id).map(c => c.character.basicInfo.name)).toEqual(["林恒"]);
   });
@@ -789,8 +813,12 @@ describe("交互角色同名保护", () => {
     expect(original).toHaveLength(1);
     instances.complete = complete;
     textScript.push(outline);
-    const resumed = new FakeChannel(finish);
+    const resumed = new ResumePreviewChannel(finish);
     const state = await createNovel({ ...options, channel: resumed });
+    expect(resumed.saved.get("type")?.[0]?.kind).toBe("novel-basics");
+    expect(resumed.saved.get("worldview")).toEqual([{ kind: "worldview", worldview: worldviewFixture }]);
+    expect(resumed.saved.get("character")).toEqual([{ kind: "character-card", character: original[0]!.character }]);
+    expect(resumed.saved.has("conflict")).toBe(false);
     expect(resumed.calls[0]?.prompt).toContain("下一个角色");
     expect(options.characterStore.listCharacters(options.id)).toEqual(original);
     expect(state.params?.characters).toEqual([original[0]!.character]);

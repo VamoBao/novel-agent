@@ -1,6 +1,69 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
+test("恢复时在原步骤展开已保存的世界观，当前问题继续接收回答", async () => {
+  const script = `
+    import { Window } from 'happy-dom';
+    const dom = new Window();
+    Object.assign(globalThis, {window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true});
+    const { act, createElement } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const { CreationFlow } = await import('./src/components/CreationFlow');
+    const box = dom.document.createElement('div');
+    dom.document.body.append(box);
+    let message, started;
+    const sent = [];
+    let scrolls = 0;
+    dom.HTMLElement.prototype.scrollIntoView = () => { scrolls++; };
+    dom.agent = {
+      onMessage: cb => { message = cb; return () => {}; }, onExit: () => () => {},
+      start: async options => { started = options; }, stop: async () => {},
+      respond: async (id, answer) => { sent.push({id, answer}); },
+    };
+    const root = createRoot(box);
+    await act(async () => root.render(createElement(CreationFlow, {
+      resumeRunId: 'existing-run', onFinished: () => {}, onClose: () => {},
+    })));
+    await act(async () => {
+      message({type: 'stage', stage: 'worldview', savedViews: [{
+        kind: 'worldview', worldview: {background: {geography: '海港城'}, taboos: ['不得离岸']},
+      }]});
+      message({type: 'stage', stage: 'character'});
+      message({type: 'request', id: 40, ask: {type: 'int', prompt: '人数', min: 1, max: 5, default: 2}});
+    });
+    const details = box.querySelector('[data-stage-anchor="worldview"] details');
+    const collapsed = !details.open;
+    const summary = details.querySelector('summary');
+    await act(async () => {
+      details.open = true;
+      details.dispatchEvent(new dom.Event('toggle', {bubbles: true}));
+    });
+    const before = scrolls;
+    await act(async () => message({type: 'notify', text: '继续角色设定'}));
+    const preserved = details.open && scrolls === before;
+    const preview = details.querySelector('.viewcard').textContent;
+    await act(async () => summary.click());
+    const closed = !details.open;
+    await act(async () => box.querySelector('.is-current .primary').click());
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    console.log(JSON.stringify({started, collapsed, preserved, preview, closed, sent}));
+  `;
+  const proc = Bun.spawn([process.execPath, "--eval", script], {
+    cwd: fileURLToPath(new URL("../..", import.meta.url)), stdout: "pipe", stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  expect(err).toBe("");
+  expect(code).toBe(0);
+  const result = JSON.parse(out);
+  expect(result).toMatchObject({
+    started: { mode: "resume", runId: "existing-run" }, collapsed: true, preserved: true,
+    closed: true, sent: [{ id: 40, answer: 2 }],
+  });
+  expect(result.preview).toContain("海港城");
+  expect(result.preview).toContain("不得离岸");
+});
+
 // 真 React/DOM，仅替换 Electron IPC。删掉历史卡、错误关联调用或输入法误提交应失败。
 test("卡片工作台保留回答，等待状态关联正确工具，输入法不误提交", async () => {
   const script = `

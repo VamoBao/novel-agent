@@ -4,8 +4,8 @@ import { generateObject } from "ai";
 import { model } from "../providers/agent-model";
 import type { UiChannel } from "../ui/channel";
 import {
-  NARRATIVE_POVS, NOVEL_GENRES, audienceSuggestionSchema, coreConflictSchema, samePlot,
-  type AudienceSuggestion, type Character, type PlotDirection, type View,
+  NARRATIVE_POVS, NOVEL_GENRES, audienceSuggestionSchema, coreConflictSchema, samePlot, viewSchema,
+  type AudienceSuggestion, type Character, type PlotDirection, type Stage, type View,
 } from "@novel/shared";
 import type { NovelParams, NovelState, NovelStateStore } from "../state/types";
 import { generateNovelId } from "../state/id";
@@ -23,7 +23,7 @@ import { runAgentActivity } from "../agents/activity";
 import { currentAbortSignal } from "../agents/cancellation";
 import { confirmReplacementName, createCharacter } from "./agents/character-agent";
 import { LOOP_CALL_KEY } from "./agents/loop-runner";
-import { createOutline } from "./agents/outline-agent";
+import { createOutline, type OutlineSubmission } from "./agents/outline-agent";
 import { runPlotDirectionChild } from "./agents/plot-direction-agent";
 import { autoCreateCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
@@ -123,6 +123,7 @@ export async function createNovel(options: CreateNovelOptions): Promise<NovelSta
     (context) => runCreate(context, {
       id, channel, stateStore, characterStore, worldviewStore, novelStore,
       outlineStore, foreshadowStore, locationStore, plotDirectionStore, existing,
+      resuming: resumeRunId !== undefined,
     }),
   );
   return run.result;
@@ -140,6 +141,64 @@ interface CreateStageOptions {
   locationStore: LocationStore;
   plotDirectionStore: PlotDirectionStore;
   existing: NovelState | undefined;
+  resuming: boolean;
+}
+
+/** 只读本次运行的已提交结果，子实例尚未交付时也能读到已提交的入库阶段。 */
+function savedCreationViews(context: WorkflowContext, options: CreateStageOptions): Map<Stage, View[]> {
+  const views = new Map<Stage, View[]>();
+  const add = (stage: Stage, candidate: unknown): void => {
+    const parsed = viewSchema.safeParse(candidate);
+    if (parsed.success) views.set(stage, [...(views.get(stage) ?? []), parsed.data]);
+  };
+  const draft = context.stageResult<NovelBasicsDraft | string[]>("audience");
+  if (draft && !Array.isArray(draft) && context.stageResult("confirm_basics") === true) {
+    const { genre, narrativePov, audience, supplement } = draft;
+    add("type", { kind: "novel-basics", genre, narrativePov, audience, supplement });
+  } else if (Array.isArray(draft)) {
+    const novel = options.novelStore.getNovel(options.id);
+    if (novel?.genre && novel.narrativePov) {
+      add("type", { kind: "novel-basics", genre: novel.genre, narrativePov: novel.narrativePov, audience: novel.audience ?? [], supplement: "" });
+    } else if (novel?.genre) {
+      add("type", { kind: "field-summary", label: "小说类型", summary: novel.genre });
+      if (novel.audience?.length) {
+        add("type", { kind: "field-summary", label: "目标受众", summary: novel.audience.join("、") });
+      }
+    }
+  }
+
+  const children = context.store.listChildren(context.id)
+    .map(child => ({ ...child, result: child.result as Record<string, unknown> | undefined }));
+  const worldview = context.stageResult("worldview") ?? children.find(child => child.kind === "worldview")?.result?.persist;
+  add("worldview", { kind: "worldview", worldview });
+
+  const characters = context.stageResult<Character[]>("character");
+  if (characters) {
+    for (const character of characters) add("character", { kind: "character-card", character });
+  } else {
+    const slots = children.filter(child => child.kind === "character" && child.parentStage === "character")
+      .sort((a, b) => (a.callKey ?? "").localeCompare(b.callKey ?? "", undefined, { numeric: true }));
+    for (const slot of slots) {
+      const saved = (slot.result?.persist ?? slot.result?.delivery) as { character: Character } | Character | undefined;
+      if (saved) add("character", { kind: "character-card", character: "character" in saved ? saved.character : saved });
+    }
+  }
+
+  add("conflict", { kind: "conflict", conflict: context.stageResult("conflict") });
+  const plot = children.find(child => child.kind === "plot-direction");
+  if (plot?.result?.persist || context.stageResult("plot_direction")) {
+    add("plot-direction", { kind: "plot-direction", direction: options.plotDirectionStore.get(options.id, 1)?.direction });
+  }
+  const outline = children.find(child => child.kind === "outline");
+  const tree = outline?.result?.save_tree as { id: string }[] | undefined;
+  const proposal = outline?.result?.propose as OutlineSubmission | undefined;
+  if (proposal && tree?.length && tree.every(({ id }) => {
+    const row = options.outlineStore.getOutlineNode(id);
+    return row?.novelId === options.id && row.node.isCurrentVersion;
+  })) {
+    add("outline", { kind: "outline", detail: "full", outline: planningRevision(proposal, options.characterStore, context.id).current.outline });
+  }
+  return views;
 }
 
 /** 主流程推进；每段都能从自身入口重跑。 */
@@ -148,6 +207,8 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
     id, channel, stateStore, characterStore, worldviewStore, novelStore,
     outlineStore, foreshadowStore, locationStore, plotDirectionStore, existing,
   } = options;
+  const savedViews = options.resuming ? savedCreationViews(context, options) : undefined;
+  const stage = (name: Stage) => channel.stage(name, savedViews?.get(name));
 
   // 内存 state 进程重启后必然缺失：进入任何阶段前先按运行行重建
   // （status 由后续阶段推进；命名结果以 novels 行为准）
@@ -175,11 +236,11 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   const novelName = named.novelName ?? undefined;
 
   // 类型、视角与受众连续收集，统一确认后写入 novels。
-  channel.stage("type");
+  stage("type");
   await collectNovelBasics(context, { id, channel, novelStore });
 
   // 5. 世界观（独立 ReAct 子实例）
-  channel.stage("worldview");
+  stage("worldview");
   channel.notify("\n【2/5】世界观设定");
   // 初始描述、多轮收集、确认与入库都在 worldview 子实例内：描述作为 description 阶段产物提交，
   // 恢复时复用已提交的描述（不重复重问）；submit_worldview 携带视图请作者确认，拒绝时经
@@ -202,7 +263,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   channel.notify("🌍 世界观已入库");
 
   // 6. 角色设定（每位角色一个子实例，逐字段确认，至少一名主角）
-  channel.stage("character");
+  stage("character");
   channel.notify("\n【3/5】角色设定");
   // 先进入 character 阶段：角色子节点按「父当前阶段」定位调用位置，
   // 阶段指针不推进会让所有角色挂到上一阶段下（恢复时找不到）。
@@ -212,7 +273,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
     () => runCharacterStage(context, { id, channel, characterStore }));
 
   // 7. 核心冲突（自由文本 → schema 归一化）
-  channel.stage("conflict");
+  stage("conflict");
   channel.notify("\n【4/5】核心冲突");
   await context.runStage("conflict", {}, async () => {
     let prompt = "请描述核心冲突（由来 / 对角色的影响 / 理想的解决结果，写个大概即可）> ";
@@ -236,7 +297,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
   // 8. 剧情走向（核心冲突之后、大纲之前；独立可恢复子实例）。
   // 旧会话分流：已有大纲子实例或大纲阶段结果的根沿原路径继续，不强制补录；
   // 其余未完成根按新规则进入剧情步骤（不能只看根当前 stage，缓存重放会移动指针）。
-  channel.stage("plot-direction");
+  stage("plot-direction");
   const plotDirection = await ensurePlotDirection(context, {
     id, channel, novelStore, worldviewStore, plotDirectionStore,
   });
@@ -244,7 +305,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
 
   // 9. 大纲：根在 outline 阶段内挂大纲子实例（阶段指针与实际执行位置一致，
   // 恢复列表展示的阶段即真实位置）
-  channel.stage("outline");
+  stage("outline");
   // 恢复时可能已在书库编辑过小说信息，以库内现值为准。
   const saved = novelStore.getNovel(id);
   if (!saved) throw new Error(`小说不存在：${id}`);
@@ -261,6 +322,7 @@ async function runCreate(context: WorkflowContext, options: CreateStageOptions):
     finishOutlineStage(context, {
       id, channel, stateStore, characterStore, worldviewStore, novelStore,
       outlineStore, foreshadowStore, locationStore, params, novelName, plotDirectionStore,
+      hasSavedOutlinePreview: savedViews?.has("outline") ?? false,
     }));
 }
 
@@ -483,9 +545,10 @@ async function ensurePlotDirection(
 /** 大纲阶段：数量 → 大纲子实例（提案、建树、地点、角色、伏笔）→ 收尾 state。 */
 async function finishOutlineStage(
   context: WorkflowContext,
-  options: Omit<CreateStageOptions, "existing"> & {
+  options: Omit<CreateStageOptions, "existing" | "resuming"> & {
     params: NovelParams;
     novelName: string | undefined;
+    hasSavedOutlinePreview: boolean;
   },
 ): Promise<NovelState> {
   const {
@@ -538,7 +601,7 @@ async function finishOutlineStage(
       checkProposal(accepted, characterStore, id);
       const revision = planningRevision(accepted, characterStore, context.id);
       const proposal = revision.current;
-      channel.present({ kind: "outline", detail: "full", outline: proposal.outline });
+      if (!options.hasSavedOutlinePreview) channel.present({ kind: "outline", detail: "full", outline: proposal.outline });
 
       // 首次建树、novels 回填与「记录节点 ID」同一事务：先核对当前树为空，再一次提交——
       // 任一步失败整棵树回滚，恢复不会撞上「已有大纲」

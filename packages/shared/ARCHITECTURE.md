@@ -30,6 +30,7 @@ packages/shared/src/     # @novel/shared：双端共享纯 zod 层——领域 s
 - **消息与视图**：`protocol`（stdio NDJSON 消息，当前 v10；`plot-direction` 阶段与表单应答为动作联合，`saveDraft` 必传 `form` 和 `description`（允许空串），`polish` 可附当前描述，基础四类应答保持原义）、`views`（CLI / 协议展示视图；世界观确认视图带可选的本轮改动 `changes`、未采纳反馈 `ignored` 与兜底确认卡的仍未处理 `unaddressed`，用于「确认前展示、拒绝后按字段修订」的确认门；剧情走向提交后另有只读成果视图）、`query`（库查询结果契约，小说详情顶层 `plotDirection` 缺省归一为 null）。
 - **依赖方向**：shared 不导入 `apps/*`；agent 与 client 经 `workspace:*` 引用。新增跨端字段先改 shared，再改两端消费方。
 - **兼容规则**：协议消息和查询结果只增不改语义；新增字段优先可选以兼容旧载荷；破坏性变更升 `PROTOCOL_VERSION`，并同步两端与测试。
+- **恢复成果**：新建小说的 `stage` 消息可选带 `savedViews`，逐项按已有 `viewSchema` 校验。客户端在对应步骤内展示，缺省时沿用普通步骤卡。
 - **校验位置**：schema 是结构与边界的唯一来源，业务规则（如章节顺序、迁移链）留在 agent 编排或纯函数中，不写进展示层。
 
 ## 剧情版本契约

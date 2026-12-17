@@ -123,6 +123,8 @@ apps/client/             # @novel/client：Electron 客户端（electron-vite �
 
 ### 新建小说卡片工作台（2026-11-09）
 
+- 继续创作时，阶段消息可携带已保存成果。时间流将成果附在原步骤卡，以默认收起的只读区复用 `ViewCard`。已保存的角色可以在角色阶段尚未结束时回看。展开历史会暂停自动跟随，当前问题仍由会话队列处理。
+
 - shared `activity.ts` 定义调用快照，stdio 协议升级 v3，新增 activity 消息与 request.activityId；Electron 继续使用 shared schema 校验后原样转发。
 - `agents/activity.ts` 观察 Agent/工具边界：SDK 的 onToolExecutionStart/End 分别在真实执行前后报告，工具 execute 经 `ui/activity-scope.ts` 的 AsyncLocalStorage 关联内部提问；协议通道在 request 建立时捕获作用域，重问保留关联。输入输出摘要限 12000 字符并过滤标识、路径和连接凭据，不发送 system/隐藏推理。
 - 世界观、角色、大纲、角色补全四个业务 Agent，以及主流程的受众分析和核心冲突整理接入活动；CLI 仍保持原有文本交互与确认门语义。

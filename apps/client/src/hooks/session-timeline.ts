@@ -6,7 +6,7 @@ interface EntryBase { key: number; stage: Stage | null }
 export type TimelineEntry = EntryBase & (
   | { kind: "notify"; text: string; tone?: "error" }
   | { kind: "view"; view: View }
-  | { kind: "stage" }
+  | { kind: "stage"; savedViews?: View[] }
   | { kind: "activity"; activity: Activity }
   | { kind: "request"; request: SessionRequest; answer?: SessionAnswer; interrupted?: boolean; deliveryError?: string }
 );
@@ -46,7 +46,7 @@ export function timelineReducer(state: TimelineState, action: TimelineAction): T
   switch (message.type) {
     case "stage":
       if (message.stage === state.stage) return state;
-      entry = { ...base, kind: "stage", stage: message.stage };
+      entry = { ...base, kind: "stage", stage: message.stage, savedViews: message.savedViews };
       return { entries: [...state.entries, entry], stage: message.stage, nextKey: state.nextKey + 1 };
     case "notify": entry = { ...base, kind: "notify", text: message.text }; break;
     case "error":

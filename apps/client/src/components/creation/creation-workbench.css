@@ -36,10 +36,15 @@
 .creation-welcome h1 { margin: 6px 0 8px; font-size: 24px; line-height: 1.5; letter-spacing: -.04em; font-weight: 650; }
 .creation-welcome p { color: var(--fg-muted); line-height: 1.8; margin: 0; font-size: var(--font-sm); }
 .creation-welcome-badge { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; white-space: nowrap; color: var(--fg-muted); font-size: var(--font-xs); padding: 7px 10px; background: var(--bg-sidebar); border: 1px solid var(--border-default); border-radius: 999px; }
-.creation-stage-card { padding: 22px 26px; display: flex; align-items: center; justify-content: space-between; background: var(--bg-sidebar); box-shadow: none; margin-top: 24px; }
+.creation-stage-card { padding: 22px 26px; background: var(--bg-sidebar); box-shadow: none; margin-top: 24px; }
+.creation-stage-heading { display: flex; align-items: center; justify-content: space-between; }
 .creation-stage-card h2 { margin: 5px 0; font-size: var(--font-xl); font-weight: 600; }
-.creation-stage-card p { margin: 0; color: var(--fg-muted); line-height: 1.8; font-size: var(--font-sm); }
-.creation-stage-card > svg { color: var(--fg-subtle); margin-left: 20px; flex: none; }
+.creation-stage-heading p { margin: 0; color: var(--fg-muted); line-height: 1.8; font-size: var(--font-sm); }
+.creation-stage-heading > svg { color: var(--fg-subtle); margin-left: 20px; flex: none; }
+.creation-stage-preview { margin-top: 12px; overflow-wrap: anywhere; }
+.creation-stage-preview > summary { width: fit-content; padding: 5px 0; color: var(--fg-default); cursor: pointer; }
+.creation-stage-preview > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.creation-stage-preview > .viewcard { margin: 8px 0 0; box-shadow: none; }
 .creation-card-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
 .creation-card-label { font-size: var(--font-sm); font-weight: 600; }
 .creation-card-meta { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--fg-subtle); font-size: var(--font-xs); font-weight: 400; }

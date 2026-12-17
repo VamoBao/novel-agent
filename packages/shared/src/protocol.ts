@@ -153,7 +153,7 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
     dbPath: z.string(),
     outputDir: z.string(),
   }),
-  z.object({ type: z.literal("stage"), stage: stageSchema }),
+  z.object({ type: z.literal("stage"), stage: stageSchema, savedViews: z.array(viewSchema).optional() }),
   z.object({ type: z.literal("notify"), text: z.string() }),
   z.object({ type: z.literal("activity"), activity: activitySchema }),
   z.object({ type: z.literal("workflow-run"), runId: z.string().min(1), novelId: z.string().min(1) }),

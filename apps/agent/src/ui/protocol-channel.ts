@@ -196,8 +196,8 @@ export class ProtocolChannel implements UiChannel {
     this.send({ type: "notify", text });
   }
 
-  stage(stage: Stage): void {
-    this.send({ type: "stage", stage });
+  stage(stage: Stage, savedViews?: View[]): void {
+    this.send({ type: "stage", stage, ...(savedViews?.length ? { savedViews } : {}) });
   }
 
   present(view: View): void {

@@ -62,7 +62,8 @@ export function CreationFlow({ resumeRunId, onFinished, onClose }: CreationFlowP
               <p>你负责想象，AI 陪你搭建世界、塑造人物、梳理故事脉络。</p></div>
             <span className="creation-welcome-badge"><Sparkles size={14} aria-hidden />AI 协作创作</span>
           </section>
-          <SessionTimeline timeline={timeline} requests={requests} currentRequest={currentRequest} onAnswer={answer} autoFocus={followingRef.current} />
+          <SessionTimeline timeline={timeline} requests={requests} currentRequest={currentRequest} onAnswer={answer}
+            autoFocus={followingRef.current} onPreviewOpen={() => { followingRef.current = false; }} />
           {phase === "running" && !currentRequest ? <section className="creation-card creation-thinking" role="status"><LoaderCircle size={17} aria-hidden />
             <span>{timeline.length ? "正在整理你的故事，下一步即将开始…" : "正在准备创作空间…"}</span><span className="thinking-dots"><i /><i /><i /></span></section> : null}
           {phase === "error" ? <section className="creation-card error-panel creation-error">

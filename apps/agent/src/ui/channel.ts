@@ -55,7 +55,7 @@ export interface UiChannel {
   notify(text: string): void;
 
   /** 阶段切换（type/audience/worldview/character/conflict/outline）；CLI 实现为静默（文本标记已有） */
-  stage(stage: Stage): void;
+  stage(stage: Stage, savedViews?: View[]): void;
 
   /** 单向结构化展示（世界观/冲突等阶段性成果、大纲全量展示） */
   present(view: View): void;

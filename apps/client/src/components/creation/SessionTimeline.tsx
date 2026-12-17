@@ -47,7 +47,7 @@ function AnswerCard({ entry }: { entry: Extract<TimelineEntry, { kind: "request"
 }
 
 /** 两个工作台共用事件卡片；页面只负责资料、导航与会话状态。 */
-export function SessionTimeline({ timeline, requests, currentRequest, onAnswer, autoFocus, showStages = true, resultLabel = "创作成果" }: {
+export function SessionTimeline({ timeline, requests, currentRequest, onAnswer, autoFocus, showStages = true, resultLabel = "创作成果", onPreviewOpen }: {
   timeline: TimelineEntry[];
   requests: SessionRequest[];
   currentRequest?: SessionRequest;
@@ -55,6 +55,7 @@ export function SessionTimeline({ timeline, requests, currentRequest, onAnswer, 
   autoFocus: boolean;
   showStages?: boolean;
   resultLabel?: string;
+  onPreviewOpen?: () => void;
 }) {
   const answer = onAnswer;
   const activities = new Map(timeline.flatMap((entry) => entry.kind === "activity" ? [[entry.activity.id, entry.activity] as const] : []));
@@ -69,8 +70,17 @@ export function SessionTimeline({ timeline, requests, currentRequest, onAnswer, 
         if (!showStages) return null;
         const step = creationStep(entry.stage);
         return <section className="creation-card creation-stage-card" data-stage-anchor={entry.stage}>
-          <div><span className="creation-eyebrow">{entry.stage === "chapter" ? "继续规划" : `步骤 ${String(CREATION_STEPS.findIndex((item) => item.stage === entry.stage) + 1).padStart(2, "0")}`}</span>
-            <h2>{step.label}</h2><p>{step.description}</p></div><BookOpen size={26} aria-hidden /></section>;
+          <div className="creation-stage-heading">
+            <div><span className="creation-eyebrow">{entry.stage === "chapter" ? "继续规划" : `步骤 ${String(CREATION_STEPS.findIndex((item) => item.stage === entry.stage) + 1).padStart(2, "0")}`}</span>
+              <h2>{step.label}</h2><p>{step.description}</p></div><BookOpen size={26} aria-hidden />
+          </div>
+          {entry.savedViews?.length ? <details className="creation-stage-preview" onToggle={(event) => {
+            if (event.currentTarget.open) onPreviewOpen?.();
+          }}>
+            <summary aria-label={`查看已保存的${step.label}`}>已保存内容</summary>
+            {entry.savedViews.map((view, index) => <ViewCard key={index} view={view} />)}
+          </details> : null}
+        </section>;
       }
       case "notify": {
         const text = creationNotice(entry.text);
