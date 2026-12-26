@@ -68,7 +68,9 @@ test("详情只暴露本小说未完成流程摘要，完成或删除后移除�
 });
 
 afterAll(async () => {
-  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  // Windows 下 SQLite 的语句句柄可能直到 GC 才释放。
+  Bun.gc(true);
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
 });
 
 /** 每个用例独立临时库（建表 + 返回 store 与目录句柄） */
@@ -1211,8 +1213,10 @@ describe("query CLI 剧情走向（详情只读契约）", () => {
       try {
         const novel = new NovelStore(db).createNovel({ name: "渡口" });
         expect(buildNovelDetail(db, novel.id).plotDirection).toBeNull();
+        expect(buildNovelDetail(db, novel.id).plotCreation).toEqual({ outlineVersion: null, source: null, blockedReason: null });
         new PlotDirectionStore(db).saveOnce(novel.id, direction);
         expect(buildNovelDetail(db, novel.id).plotDirection).toEqual(direction);
+        expect(buildNovelDetail(db, novel.id).plotCreation).toBeUndefined();
         // 跨书隔离：另一本小说仍为 null
         const other = new NovelStore(db).createNovel({ name: "另一本" });
         expect(buildNovelDetail(db, other.id).plotDirection).toBeNull();
@@ -1221,6 +1225,35 @@ describe("query CLI 剧情走向（详情只读契约）", () => {
       }
     } finally {
       await cleanup(dir);
+    }
+  });
+
+  test("创建未完成或确认凭据缺行时禁止首存，明确跳过后允许补填", () => {
+    const db = openDatabase(":memory:");
+    try {
+      const novelId = new NovelStore(db).createNovel({ name: "渡口" }).id;
+      const plots = new PlotDirectionStore(db);
+      const workflows = new WorkflowInstanceStore(db);
+      const root = workflows.createRoot({ kind: "create", novelId });
+      const request = { novelId, baseVersion: null, expectedOutlineVersion: 1, direction, acknowledged: true as const };
+      new OutlineStore(db).addOutlineNode(novelId, { name: "渡口", type: "part", sort: 1 });
+      const source = { origin: "none", plotVersion: null } as const;
+      plots.bind(novelId, 1, source);
+      const detail = () => buildNovelDetail(db, novelId);
+      expect(detail().plotCreation?.blockedReason).toContain("创建");
+      expect(() => plots.append(request)).toThrow("创建");
+      const finish = (delivery: unknown) => db.run("UPDATE workflow_instances SET status='complete',result=? WHERE id=?",
+        [JSON.stringify({ plot_direction: delivery }), root.id]);
+      finish({ novelId });
+      expect(detail().plotCreation?.blockedReason).toContain("缺少正式记录");
+      expect(() => plots.append(request)).toThrow("缺少正式记录");
+      expect(plots.get(novelId)).toBeNull();
+      finish({ novelId, skipped: true });
+      expect(detail().plotCreation).toEqual({ outlineVersion: 1, source, blockedReason: null });
+      expect(plots.append(request).saved.version).toBe(1);
+      expect(detail().plotDirectionMeta).toMatchObject({ version: 1, state: "outdated", source });
+    } finally {
+      db.close();
     }
   });
 
@@ -1257,7 +1290,9 @@ test("剧情版本 CLI：长文走 stdin，历史隔离，详情按大纲依据�
     const novelId = new NovelStore(db).createNovel({ name: "渡口" }).id;
     const plots = new PlotDirectionStore(db);
     const first = { opening: "雾", trajectory: "寻找", ending: "出航", keyFrames: ["起风"], constraints: [] };
-    plots.saveOnce(novelId, first);
+    const create = { novelId, direction: first, expectedOutlineVersion: null, baseVersion: null, acknowledged: true };
+    expect(run("save-plot-direction", create).saved).toMatchObject({ version: 1, direction: first });
+    expect(() => run("save-plot-direction", create)).toThrow();
     expect(buildNovelDetail(db, novelId).plotDirectionMeta?.state).toBe("noOutline");
     new OutlineStore(db).addOutlineNode(novelId, { name: "渡口", sort: 1, type: "part" });
     plots.bind(novelId, 1, { origin: "generated", plotVersion: 1 });

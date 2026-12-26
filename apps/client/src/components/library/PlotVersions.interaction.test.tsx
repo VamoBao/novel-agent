@@ -16,7 +16,7 @@ test("书库剧情编辑、离开、保存确认、冲突、回执丢失与历�
       opening: "起始", trajectory: "故事走向", ending: "初版结局", keyFrames: ["甲","乙"], constraints: [],
     }};
     const rows = [first];
-    let saves = 0, fail = false, lost = false;
+    let saves = 0, fail = false, lost = false, skipped = false, blockedReason = null;
     window.agent = {
       plotHistory: async () => rows.slice().reverse(),
       plotVersion: async (_, v) => { if (!rows[v-1]) throw Error("missing"); return rows[v-1]; },
@@ -24,7 +24,7 @@ test("书库剧情编辑、离开、保存确认、冲突、回执丢失与历�
         assert.equal(req.acknowledged, true);
         assert.equal(req.expectedOutlineVersion, 5);
         saves++;
-        if (fail || req.baseVersion !== rows.length) throw Error("冲突");
+        if (fail || req.baseVersion !== (rows.length || null)) throw Error("冲突");
         const saved = { ...first, version: rows.length+1, direction: req.direction };
         rows.push(saved);
         if (lost) throw Error("回执丢失");
@@ -33,10 +33,12 @@ test("书库剧情编辑、离开、保存确认、冲突、回执丢失与历�
     };
     function render(){
       const current=rows.at(-1);
-      const meta={version:current.version,createdAt:first.createdAt,state:rows.length===1?"current":"outdated",
+      const meta=current && {version:current.version,createdAt:first.createdAt,state:rows.length===1?"current":"outdated",
         outlineVersion:5,task:null,source:{origin:"generated",plotVersion:1}};
+      if (meta && skipped) Object.assign(meta,{state:"outdated",source:{origin:"none",plotVersion:null}});
       root.render(createElement(PlotVersions,{
-        detail:{novel:{id:"book",name:"渡口"},plotDirection:current.direction},meta,onRegen:()=>{},
+        detail:{novel:{id:"book",name:"渡口"},plotDirection:current?.direction ?? null,
+          plotCreation:current ? undefined : {outlineVersion:5,blockedReason,source:{origin:"none",plotVersion:null}}},meta,onRegen:()=>{},
         onRefresh:async ()=>{render();return true},
       }));
     }
@@ -94,6 +96,30 @@ test("书库剧情编辑、离开、保存确认、冲突、回执丢失与历�
     await click("取消编辑");
     await click("放弃修改");
     assert.equal(rows.length,3);
+    rows.length=0;
+    skipped=true;
+    blockedReason="请先完成小说创建，再添加剧情走向";
+    await act(async()=>render());
+    assert.ok(btn("添加剧情走向").disabled);
+    blockedReason=null;
+    await act(async()=>render());
+    assert.ok(box.textContent.includes("尚未设置剧情走向"));
+    assert.equal(btn("版本历史"),undefined);
+    await click("添加剧情走向");
+    assert.ok(btn("保存第 1 版").disabled);
+    await click("取消编辑");
+    await click("添加剧情走向");
+    for(const field of ["opening","trajectory","ending"]) await fill("#plot-"+field+"-book",first.direction[field]);
+    await fill('[aria-label="关键帧 1"]',"相遇");
+    await click("保存第 1 版");
+    assert.ok(box.textContent.includes("已有大纲和正文"));
+    await act(async()=>{const b=btn("确认保存第 1 版");b.click();b.click()});
+    assert.equal(rows.length,1);
+    assert.equal(saves,4);
+    assert.ok(box.textContent.includes("已核实第 1 版"));
+    assert.ok(box.textContent.includes("当前大纲生成时未使用剧情走向"));
+    assert.ok(!box.textContent.includes("第 null 版"));
+    assert.ok(btn("编辑"));
     await act(async()=>root.unmount());
   `;
   const proc = Bun.spawn([process.execPath, "--eval", script], {

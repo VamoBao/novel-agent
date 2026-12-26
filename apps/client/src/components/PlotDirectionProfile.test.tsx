@@ -32,10 +32,10 @@ function detail(withDirection: boolean, constraints: typeof direction.constraint
 }
 
 describe("剧情走向书库只读展示", () => {
-  test("结构树在未采集时隐藏剧情走向，有正式记录时紧随世界观", () => {
-    const hidden = renderToStaticMarkup(<StructureTreePanel detail={detail(false)} loading={false} error={null}
+  test("结构树始终显示剧情走向，紧随世界观", () => {
+    const empty = renderToStaticMarkup(<StructureTreePanel detail={detail(false)} loading={false} error={null}
       selection={null} onSelect={() => {}} />);
-    expect(hidden).not.toContain("剧情走向");
+    expect(empty).toContain("剧情走向");
 
     const shown = renderToStaticMarkup(<StructureTreePanel detail={detail(true)} loading={false} error={null}
       selection={{ kind: "plot-direction" }} onSelect={() => {}} />);

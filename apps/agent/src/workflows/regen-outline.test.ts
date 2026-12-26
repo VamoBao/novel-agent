@@ -328,6 +328,7 @@ describe("regenerateOutline（FakeChannel + mock LLM 集成）", () => {
 
   test("确认循环：用户拒绝并给反馈 → Agent 修订后再次提交才入库", async () => {
     const world = await seed();
+    agentPrompts = [];
     textScript = [
       [[{ tool: "save_outline", args: newOutlineFixture(1, 3, "灵脉遗孤·初稿") }]],
       [[{ tool: "save_outline", args: newOutlineFixture(1, 3, "灵脉遗孤·修订稿") }]],
@@ -338,6 +339,11 @@ describe("regenerateOutline（FakeChannel + mock LLM 集成）", () => {
 
     // 第二次提交按表单约束（恰好 1 部 3 幕）入库
     expect(result).toMatchObject({ version: 2, partCount: 1, actCount: 3 });
+    expect(agentPrompts).toHaveLength(2);
+    for (const prompt of agentPrompts) {
+      expect(prompt).not.toMatch(/plotDirection|剧情走向|绝对不能出现|已跳过/);
+    }
+    expect(new PlotDirectionStore(world.db).source(NOVEL_ID, 2)).toEqual({ origin: "none", plotVersion: null });
     expect(channel.calls.map((c) => c.method)).toEqual([
       "askInt",
       "askInt",

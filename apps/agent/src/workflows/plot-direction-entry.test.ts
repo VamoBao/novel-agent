@@ -59,8 +59,8 @@ async function tempPath(): Promise<string> {
   return join(dir, "test.db");
 }
 
-/** 建一本已提交到冲突的书，并把 create 根停在剧情表单（方式已选 manual） */
-function seedPlotStage(db: Database, mode: "manual" | "generate" = "manual"): string {
+/** 建一本已提交到冲突的书，按需停在剧情初选或表单。 */
+function seedPlotStage(db: Database, mode: "manual" | "generate" | null = "manual"): string {
   const novelStore = new NovelStore(db);
   novelStore.createNovel({
     id: NOVEL_ID,
@@ -99,7 +99,7 @@ function seedPlotStage(db: Database, mode: "manual" | "generate" = "manual"): st
     callKey: "plot-direction",
     kind: "plot-direction",
   });
-  instances.update({ id: child.id, token: token.token }, { result: { mode } });
+  if (mode) instances.update({ id: child.id, token: token.token }, { result: { mode } });
   instances.releaseRoot(root.id, token.token);
   return root.id;
 }
@@ -168,6 +168,111 @@ function spawnHeadless(dbPath: string, rootId: string, env: Record<string, strin
     },
   );
 }
+
+test("CLI 初选跳过，headless 恢复只询问大纲规模", async () => {
+  const dbPath = await tempPath();
+  const db = openDatabase(dbPath);
+  const rootId = seedPlotStage(db, null);
+  db.close();
+  const cli = Bun.spawn([process.execPath, join(import.meta.dir, "../index.ts"), "resume", rootId], {
+    env: { ...process.env, NOVEL_DB_PATH: dbPath, NOVEL_OUTPUT_DIR: dirname(dbPath), AGENT_MODEL_API_KEY: "test" },
+    stdin: "pipe", stdout: "pipe", stderr: "pipe",
+  });
+  cli.stdin.write("3\n");
+  cli.stdin.end();
+  const out = await new Response(cli.stdout).text();
+  expect(await cli.exited).toBe(0);
+  expect(out).toContain("3. 跳过");
+  expect(out).toContain("剧情走向已跳过");
+  expect(out).toContain("幕数");
+  expect(out).not.toContain("剧情走向已确认");
+
+  const proc = spawnHeadless(dbPath, rootId);
+  const { nextMessage, messages } = messageReader(proc.stdout);
+  try {
+    let frame = await nextMessage();
+    while (frame.type !== "request") frame = await nextMessage();
+    expect(frame.ask).toMatchObject({ type: "int" });
+    expect(messages).toContainEqual({ type: "notify", text: "剧情走向已跳过" });
+    expect(messages.some(message => JSON.stringify(message).includes('"kind":"plot-direction"'))).toBe(false);
+    proc.stdin.end();
+    expect(await proc.exited).toBe(0);
+  } finally { proc.kill(); }
+  const reopened = openDatabase(dbPath);
+  try {
+    expect(new PlotDirectionStore(reopened).get(NOVEL_ID)).toBeNull();
+    expect(new WorkflowInstanceStore(reopened).require(rootId).result).toMatchObject({
+      plot_direction: { novelId: NOVEL_ID, skipped: true },
+    });
+  } finally { reopened.close(); }
+}, 20000);
+
+test("headless 跳过后生成并按反馈修改大纲，两次模型请求均省略剧情走向", async () => {
+  const dbPath = await tempPath();
+  const db = openDatabase(dbPath);
+  const rootId = seedPlotStage(db, null);
+  db.close();
+  const requests: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      requests.push(await request.text());
+      const proposal = {
+        title: "走向入口测试", logline: "女儿调查父亲的下落", theme: "告别",
+        parts: [{ name: "渡口", summary: "调查", acts: [1, 2, 3].map(i => ({
+          name: "雾港" + i, summary: "寻找线索", keyPlotPoints: ["追查"],
+        })) }],
+        newCharacters: [], newForeshadows: [], newLocations: [],
+      };
+      return Response.json({
+        id: "chatcmpl-test", object: "chat.completion", created: 1, model: "plot-test-model",
+        choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{
+          id: "call_" + requests.length, type: "function",
+          function: { name: "save_outline", arguments: JSON.stringify(proposal) },
+        }] }, finish_reason: "tool_calls" }],
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      });
+    },
+  });
+  const proc = spawnHeadless(dbPath, rootId, {
+    AGENT_MODEL_NAME: "plot-test-model", AGENT_MODEL_PROVIDER: "openai",
+    AGENT_MODEL_BASE_URL: `http://127.0.0.1:${server.port}/v1`,
+  });
+  const { nextMessage, messages } = messageReader(proc.stdout);
+  try {
+    const answers = ["跳过", 3, 1, false, "调整调查顺序", true];
+    for (;;) {
+      const frame = await nextMessage();
+      if (frame.type === "run_finished") break;
+      if (frame.type === "error") throw new Error(String(frame.message));
+      if (frame.type !== "request") continue;
+      if (answers[0] === "跳过") {
+        expect(frame.ask).toMatchObject({ type: "select", options: ["手动填写", "根据描述生成", "跳过"] });
+      }
+      expect(answers.length).toBeGreaterThan(0);
+      proc.stdin.write(JSON.stringify({ type: "response", id: frame.id, answer: answers.shift() }) + "\n");
+    }
+    expect(answers).toHaveLength(0);
+    expect(await proc.exited).toBe(0);
+    expect(messages).toContainEqual({ type: "notify", text: "剧情走向已跳过" });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request).not.toMatch(/plotDirection|剧情走向|绝对不能出现|已跳过/);
+      expect(request).toContain(coreConflict.origin);
+      expect(request).toContain("林恒");
+    }
+    expect(requests[1]).toContain("调整调查顺序");
+    const reopened = openDatabase(dbPath);
+    try {
+      const plots = new PlotDirectionStore(reopened);
+      expect(plots.get(NOVEL_ID)).toBeNull();
+      expect(plots.source(NOVEL_ID, 1)).toEqual({ origin: "none", plotVersion: null });
+    } finally { reopened.close(); }
+  } finally {
+    proc.kill();
+    server.stop(true);
+  }
+}, 20000);
 
 test("CLI 手填直接提交：真实进程经管道 stdin 完成剧情走向并入库", async () => {
   const dbPath = await tempPath();

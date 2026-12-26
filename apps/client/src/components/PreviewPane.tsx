@@ -602,13 +602,13 @@ export function PreviewPane({
       <p className="pane-error">该节点内容未能加载（数据缺失）。</p>
     );
   } else if (selection.kind === "plot-direction") {
-    body = detail.plotDirection && detail.plotDirectionMeta && onPlotRefresh ? (
+    body = onPlotRefresh && (detail.plotDirectionMeta || !detail.plotDirection) ? (
       <PlotVersions key={detail.novel.id} detail={detail} meta={detail.plotDirectionMeta}
         onRefresh={onPlotRefresh} onRegen={onRegenOutline} />
     ) : detail.plotDirection ? (
       <PlotDirectionProfile direction={detail.plotDirection} />
     ) : (
-      <p className="pane-error">剧情走向尚未确认（未提交草稿不会显示）。</p>
+      <p>尚未设置剧情走向</p>
     );
   } else if (selection.kind === "character") {
     const entry = detail.characters.find((c) => c.id === selection.characterId);

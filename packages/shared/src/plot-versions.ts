@@ -12,7 +12,7 @@ export type PlotVersion = z.infer<typeof plotVersionSchema>;
 export type PlotSummary = z.infer<typeof plotSummarySchema>;
 
 export const savePlotDirectionSchema = z.strictObject({
-  novelId, baseVersion: version, expectedOutlineVersion: version.nullable(),
+  novelId, baseVersion: version.nullable(), expectedOutlineVersion: version.nullable(),
   direction: plotDirectionSchema, acknowledged: z.literal(true),
 });
 export type SavePlotDirection = z.infer<typeof savePlotDirectionSchema>;
@@ -31,6 +31,13 @@ export const plotSourceSchema = z.discriminatedUnion("origin", [
   z.object({ origin: z.enum(["unknown", "none"]), plotVersion: z.null() }),
 ]);
 export type PlotSource = z.infer<typeof plotSourceSchema>;
+
+export const plotCreationSchema = z.object({
+  outlineVersion: version.nullable(),
+  source: plotSourceSchema.nullable(),
+  blockedReason: z.string().min(1).nullable(),
+});
+export type PlotCreation = z.infer<typeof plotCreationSchema>;
 
 const outlineTaskSchema = z.object({
   id: z.string().min(1), kind: z.enum(["create", "regen-outline"]),
@@ -52,7 +59,7 @@ export type PlotMeta = z.infer<typeof plotMetaSchema>;
 
 export function plotState(current: number, source: PlotSource | null): PlotMeta["state"] {
   if (!source) return "noOutline";
-  if (source.plotVersion === null) return "unknown";
+  if (source.origin === "unknown") return "unknown";
   if (source.plotVersion !== current) return "outdated";
   return source.origin === "baseline" ? "baseline" : "current";
 }

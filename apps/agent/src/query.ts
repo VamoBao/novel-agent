@@ -137,7 +137,7 @@ function readNovelDetail(db: ReturnType<typeof openDatabase>, novelId: string, o
   const instances = new WorkflowInstanceStore(db);
   const pendingRuns = instances.listPendingRoots(novelId);
   const pending = pendingRuns.find(row => row.kind === "regen-outline")
-    ?? (current ? pendingRuns.find(row => row.kind === "create") : undefined);
+    ?? pendingRuns.find(row => row.kind === "create");
   const basis = readOutlineBasis(db, novelId);
   const { outlineVersion } = basis;
   const task = pending ? outlineTask(instances, instances.require(pending.id), current, basis) : null;
@@ -213,6 +213,7 @@ function readNovelDetail(db: ReturnType<typeof openDatabase>, novelId: string, o
     worldview,
     plotDirection: current?.direction ?? null,
     ...(plotDirectionMeta ? { plotDirectionMeta } : {}),
+    ...(!current ? { plotCreation: plots.creation(novelId, outlineVersion) } : {}),
     ...(!current && task ? { outlineRecovery: { outlineVersion, task } } : {}),
     characters,
     migrations,

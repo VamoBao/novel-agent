@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { History, Pencil, TriangleAlert } from "lucide-react";
+import { History, Pencil, Plus, TriangleAlert } from "lucide-react";
 import {
-  plotDirectionSchema, samePlot,
+  emptyPlotDirectionDraft, plotDirectionSchema, samePlot,
   type NovelDetail, type PlotMeta, type PlotSummary, type PlotVersion, type PlotDirectionDraft,
 } from "@novel/shared";
 import { PlotFields, issuePath } from "../creation/PlotFields";
@@ -25,7 +25,9 @@ export function PlotNotice({ meta, onRegen }: { meta: PlotMeta; onRegen?: () => 
   return <section className="plot-notice" role="status">
     <TriangleAlert size={17} aria-hidden />
     <div>
-      {state === "outdated" && <p>{source?.origin === "baseline"
+      {state === "outdated" && <p>{source?.origin === "none"
+        ? "当前大纲生成时未使用剧情走向。"
+        : source?.origin === "baseline"
         ? "剧情走向已在升级后修改。"
         : `当前大纲第 ${outlineVersion} 版依据剧情走向第 ${source?.plotVersion} 版生成。`}
         剧情走向已更新至第 {version} 版，内容可能不匹配。</p>}
@@ -40,7 +42,7 @@ export function PlotNotice({ meta, onRegen }: { meta: PlotMeta; onRegen?: () => 
 
 type Props = {
   detail: NovelDetail;
-  meta: PlotMeta;
+  meta: PlotMeta | undefined;
   onRefresh: (novelId: string, saved?: PlotVersion) => Promise<boolean>;
   onRegen?: () => void;
 };
@@ -82,8 +84,14 @@ function PlotHistory({ novelId, meta }: { novelId: string; meta: PlotMeta }) {
 
 function PlotEditor({ detail, meta, onRefresh, onDone }: Props & { onDone: (note?: string) => void }) {
   const id = detail.novel.id;
-  const [base, setBase] = useState({ meta, direction: detail.plotDirection! });
-  const [form, setForm] = useState<PlotDirectionDraft>(() => structuredClone(base.direction));
+  const current = {
+    version: meta?.version ?? null,
+    outlineVersion: meta ? meta.outlineVersion : detail.plotCreation?.outlineVersion ?? null,
+    direction: detail.plotDirection,
+  };
+  const [base, setBase] = useState(current);
+  const first = base.version === null;
+  const [form, setForm] = useState<PlotDirectionDraft>(() => base.direction ? structuredClone(base.direction) : emptyPlotDirectionDraft());
   const [prompt, setPrompt] = useState<"leave" | "save">();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,10 +99,12 @@ function PlotEditor({ detail, meta, onRefresh, onDone }: Props & { onDone: (note
   const leave = useRef<((ok: boolean) => void) | undefined>(undefined);
   const modal = useRef<HTMLDialogElement>(null);
   const parsed = plotDirectionSchema.safeParse(form);
-  const errors = parsed.success ? [] : parsed.error.issues.map(issue => issuePath(issue.path) + " · " + issue.message);
-  const dirty = !parsed.success || !samePlot(parsed.data, base.direction);
-  const conflict = base.meta.version !== meta.version || base.meta.outlineVersion !== meta.outlineVersion;
-  const canSave = dirty && parsed.success && !conflict && !busy;
+  const dirty = base.direction ? !parsed.success || !samePlot(parsed.data, base.direction)
+    : JSON.stringify(form) !== JSON.stringify(emptyPlotDirectionDraft());
+  const errors = parsed.success || !dirty ? [] : parsed.error.issues.map(issue => issuePath(issue.path) + " · " + issue.message);
+  const conflict = base.version !== current.version || base.outlineVersion !== current.outlineVersion;
+  const blocked = detail.plotCreation?.blockedReason;
+  const canSave = dirty && parsed.success && !conflict && !busy && !blocked;
   const settle = (ok: boolean) => {
     leave.current?.(ok);
     leave.current = undefined;
@@ -120,19 +130,19 @@ function PlotEditor({ detail, meta, onRefresh, onDone }: Props & { onDone: (note
     locked.current = true;
     setBusy(true);
     setError("");
-    const baseVersion = base.meta.version;
+    const baseVersion = base.version;
     try {
       let saved: PlotVersion;
       let recovered = false;
       try {
         const result = await window.agent.savePlotDirection({
-          novelId: id, baseVersion, expectedOutlineVersion: base.meta.outlineVersion,
+          novelId: id, baseVersion, expectedOutlineVersion: base.outlineVersion,
           direction: parsed.data, acknowledged: true,
         });
         saved = result.saved;
       } catch (reason) {
         // 回执有可能在提交后丢失。只读回预期的下一版，绝不自动重发。
-        const next = await window.agent.plotVersion(id, baseVersion + 1).catch(() => null);
+        const next = await window.agent.plotVersion(id, (baseVersion ?? 0) + 1).catch(() => null);
         if (!next || !samePlot(next.direction, parsed.data)) {
           const refreshed = await onRefresh(id);
           setError((refreshed ? "未确认保存成功。" : "保存结果未知，请先刷新核对。") + "输入已保留。" + message(reason));
@@ -152,13 +162,14 @@ function PlotEditor({ detail, meta, onRefresh, onDone }: Props & { onDone: (note
     }
   };
   return <section className="viewcard plot-direction-form plot-editor">
-    <h3>编辑剧情走向 · 基于第 {base.meta.version} 版</h3>
+    <h3>{first ? "添加剧情走向" : `编辑剧情走向 · 基于第 ${base.version} 版`}</h3>
+    {blocked && <p role="alert">{blocked}</p>}
     {conflict && <div className="plot-conflict" role="alert">
       剧情或大纲已变更。请核对最新内容后，再决定是否将手稿保存为新版本。
-      <details><summary>查看最新剧情第 {meta.version} 版</summary>
-        <PlotDirectionProfile direction={detail.plotDirection!} />
-      </details>
-      <button onClick={() => { setBase({ meta, direction: detail.plotDirection! }); setError(""); }}>
+      {meta && detail.plotDirection && <details><summary>查看最新剧情第 {meta.version} 版</summary>
+        <PlotDirectionProfile direction={detail.plotDirection} />
+      </details>}
+      <button onClick={() => { setBase(current); setError(""); }}>
         已核对，保留手稿并基于最新版继续
       </button>
     </div>}
@@ -166,22 +177,24 @@ function PlotEditor({ detail, meta, onRefresh, onDone }: Props & { onDone: (note
     {error && <p role="alert">{error} <button onClick={() => void onRefresh(id)}>刷新版本</button></p>}
     <div className="plot-actions">
       <button onClick={() => dirty ? setPrompt("leave") : onDone()}>取消编辑</button>
-      <button className="primary" disabled={!canSave} onClick={() => setPrompt("save")}>保存新版本</button>
+      <button className="primary" disabled={!canSave} onClick={() => setPrompt("save")}>{first ? "保存第 1 版" : "保存新版本"}</button>
     </div>
     {prompt && <dialog ref={modal} className="dialog plot-modal" aria-labelledby="plot-dialog-title"
       onCancel={event => { event.preventDefault(); if (!busy) settle(false); }}>
       <h3 id="plot-dialog-title">{prompt === "leave" ? "有尚未保存的剧情修改" : "保存剧情走向新版本"}</h3>
       {prompt === "save" ? <>
-        <p>《{detail.novel.name || "未命名小说"}》的剧情将从第 {base.meta.version} 版更新为第 {base.meta.version + 1} 版。</p>
-        <p>{meta.outlineVersion === null ? "尚无当前大纲。若首次生成已采用先前版本，大纲可能与本次修改不匹配。"
-          : `当前大纲第 ${meta.outlineVersion} 版可能与新剧情不匹配。现有大纲、章节和正文将保持原样，你可以稍后按新剧情重新生成大纲。`}</p>
-        {meta.task?.kind === "regen-outline" && meta.task.action !== "finish" && <p>上次任务的旧剧情提案不能再用于换版。</p>}
+        {base.version === null ? <p>保存为剧情走向第 1 版？已有大纲和正文会保持原样。重新生成大纲时将采用这版剧情走向。</p> : <>
+          <p>《{detail.novel.name || "未命名小说"}》的剧情将从第 {base.version} 版更新为第 {base.version + 1} 版。</p>
+          <p>{base.outlineVersion === null ? "尚无当前大纲。若首次生成已采用先前版本，大纲可能与本次修改不匹配。"
+            : `当前大纲第 ${base.outlineVersion} 版可能与新剧情不匹配。现有大纲、章节和正文将保持原样，你可以稍后按新剧情重新生成大纲。`}</p>
+        </>}
+        {(meta?.task ?? detail.outlineRecovery?.task)?.action === "resume" && <p>上次任务的旧剧情提案不能再用于换版。</p>}
       </> : <p>离开前可以保存新版本，放弃修改将丢失本次未保存的内容。</p>}
       <div className="dialog-actions">
         <button disabled={busy} onClick={() => settle(false)}>继续编辑</button>
         {prompt === "leave" && <button onClick={() => { settle(true); onDone(); }}>放弃修改</button>}
         <button className="primary" disabled={!canSave} onClick={() => prompt === "save" ? void save() : setPrompt("save")}>
-          {busy ? "正在保存…" : prompt === "leave" ? "保存新版本" : "我已了解，保存新版本"}
+          {busy ? "正在保存…" : prompt === "leave" ? "保存新版本" : first ? "确认保存第 1 版" : "我已了解，保存新版本"}
         </button>
       </div>
     </dialog>}
@@ -193,6 +206,18 @@ export function PlotVersions(props: Props) {
   const [mode, setMode] = useState<"read" | "history" | "edit">("read");
   const [note, setNote] = useState("");
   if (mode === "edit") return <PlotEditor {...props} onDone={text => { setMode("read"); setNote(text ?? ""); }} />;
+  if (!meta || !detail.plotDirection) {
+    const blocked = detail.plotCreation?.blockedReason;
+    return <section className="viewcard" aria-label="剧情走向">
+      <h3>尚未设置剧情走向</h3>
+      <p>{blocked ?? "AI 会根据已有设定自行构思剧情。你可以随时添加剧情走向，供下次生成大纲时使用。"}</p>
+      <div className="plot-actions">
+        <button className="primary" disabled={!!blocked} onClick={() => setMode("edit")}>
+          <Plus size={15} aria-hidden />添加剧情走向
+        </button>
+      </div>
+    </section>;
+  }
   return <>
     <PlotHeader direction={detail.plotDirection!} meta={<>当前第 {meta.version} 版 · {new Date(meta.createdAt).toLocaleString("zh-CN", { hour12: false })}
       {meta.state === "current" && ` · 大纲第 ${meta.outlineVersion} 版采用此版本`}

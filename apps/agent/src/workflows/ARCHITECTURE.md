@@ -147,7 +147,7 @@ apps/agent/src/workflows/
 5. **【2/5】世界观**。收集自由描述并多轮确认；`submit_worldview` 携带视图请作者确认，拒绝时经 `revise_worldview` 按反馈逐字段修订（短句序号核对、禁忌序号加原文校验），确认后入库。
 6. **【3/5】角色**。逐卡确认后增量入库，至少一名角色的叙事定位含「主角」。姓名字段和整卡确认前都读取本书角色库查重，重名时由作者为新卡另取姓名，详见[同名角色与恢复](#同名角色与恢复)。
 7. **【4/5】核心冲突**。模型整理作者输入，展示由来、影响与理想解决结果。作者可重新输入，确认后入库。
-8. **【5/5】剧情走向**。根在 `plot_direction` 阶段挂 `plot-direction` 子实例（`mode → compose → persist`，固定 callKey `plot-direction`）：初选手动填写 / 根据描述生成；compose 是可重入表单循环，支持逐字段与关键帧/约束增删改序、暂存、AI 生成或受限润色、撤回 AI 前原稿，确认提交才把完整终稿写入阶段结果；persist 用 `runStageTx` 首次写 `plot_directions` 并展示只读成果。检查点区分 editing / requesting / review：请求前存完整快照，恢复时显式重试才重发模型、候选已存则零调用回填。旧 create 根若已有大纲子实例或大纲结果且从未创建剧情子实例，沿原路径继续不强制补录；已有剧情阶段交付却缺正式行时报数据不一致。
+8. **【5/5】剧情走向**。根在 `plot_direction` 阶段挂 `plot-direction` 子实例（`mode → compose → persist`，固定 callKey `plot-direction`）：初选手动填写、根据描述生成或跳过。跳过直接交付 `{ novelId, skipped: true }`，不进入表单或写正式行。恢复时复用选择，首次大纲显式存空快照并绑定 none。compose 是可重入表单循环，支持逐字段与关键帧/约束增删改序、暂存、AI 生成或受限润色、撤回 AI 前原稿，确认提交才把完整终稿写入阶段结果；persist 用 `runStageTx` 首次写 `plot_directions` 并展示只读成果。检查点区分 editing / requesting / review：请求前存完整快照，恢复时显式重试才重发模型、候选已存则零调用回填。旧 create 根若已有大纲子实例或大纲结果且从未创建剧情子实例，沿原路径继续不强制补录；已有非跳过的剧情阶段交付却缺正式行时报数据不一致。
 9. **state 落 params**。读取库内创作条件、当前角色卡与正式剧情走向，与大纲工具 `list_characters` 同源，更新状态为 gathering。
 10. **幕数与部数**：`askInt` 幕数（3-20，回车默认 5）→ `askInt` 部数（1~幕数，回车默认 1）
 11. **大纲**　`createOutline` 从当前库读取角色目录、创作条件与剧情走向（`OutlineContext.plotDirection`，未采集省略字段与专属指令），按幕数、部数校验结构，连带确认新增角色、伏笔和地点。确认后首次建树、记录实际节点 ID、回填标题与梗概主题，再入地点、按声明补角色卡、按确认引用入伏笔。
@@ -189,7 +189,7 @@ apps/agent/src/workflows/
 
 生成、重试与撤回以作者点击生成时提交的表单为准，暂存时同步保存描述。润色将约束作为只读资料，原帧数量和序号在活动结束前校验，不符时活动失败并保留请求快照。仅当正式记录及 persist 结果提交成功后才发送只读成果，恢复已提交阶段不重复发送。
 
-`agents/plot-direction-agent/` 负责 create 的 `plot_direction` 阶段：`prompts.ts` 组装生成/润色系统规则与同书四类设定快照（类型、受众、核心冲突、完整世界观），`index.ts` 执行 `mode → compose → persist`。每次 AI 操作是一次 `generateObject` 单轮请求（不启动 ReAct、不自行改设定或调用大纲工具），经 `runAgentActivity` 展示真实活动；生成输出完整五字段，润色输出按原序号的关键帧并由 `applyPlotDirectionPolish` 校验数量/序号后合回原稿，约束由程序从原稿原样保留。compose 的检查点整体替换：editing 保存方式/描述/草稿，requesting 保存模型请求前快照（恢复时只提供重试或返回编辑，不自动重发），review 保存合法候选与操作前原稿（恢复零模型调用）；operation 单调递增拒绝迟到结果，检查点写入前 `assertOwned` 校验根执行权。persist 与阶段推进同事务写 `plot_directions`，相同终稿幂等复用、冲突拒绝覆盖。
+`agents/plot-direction-agent/` 负责 create 的 `plot_direction` 阶段：`prompts.ts` 组装生成/润色系统规则与同书四类设定快照（类型、受众、核心冲突、完整世界观），`index.ts` 在选择跳过时止于 mode，其他方式执行 `mode → compose → persist`。每次 AI 操作是一次 `generateObject` 单轮请求（不启动 ReAct、不自行改设定或调用大纲工具），经 `runAgentActivity` 展示真实活动；生成输出完整五字段，润色输出按原序号的关键帧并由 `applyPlotDirectionPolish` 校验数量/序号后合回原稿，约束由程序从原稿原样保留。compose 的检查点整体替换：editing 保存方式/描述/草稿，requesting 保存模型请求前快照（恢复时只提供重试或返回编辑，不自动重发），review 保存合法候选与操作前原稿（恢复零模型调用）；operation 单调递增拒绝迟到结果，检查点写入前 `assertOwned` 校验根执行权。persist 与阶段推进同事务写 `plot_directions`，相同终稿幂等复用、冲突拒绝覆盖。
 
 ### 大纲生成依据
 

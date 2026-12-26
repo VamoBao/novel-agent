@@ -35,4 +35,4 @@ packages/shared/src/     # @novel/shared：双端共享纯 zod 层——领域 s
 
 ## 剧情版本契约
 
-`plot-versions.ts` 复用 `plotDirectionSchema` 校验和比较规范化内容。`SavePlotDirection` 要求基版、预期大纲版本、五字段内容和明确确认。详情保留可空 `plotDirection`，通过可选 `plotDirectionMeta` 表达版本、来源和待处理任务。旧书未采集剧情时用可选 `outlineRecovery` 表达当前大纲版本及待处理的重生成任务。历史摘要和单版全文按需读取。`RegenExpectation` 通过可选启动参数传递，NDJSON 协议保持 v10。
+`plot-versions.ts` 复用 `plotDirectionSchema` 校验和比较规范化内容。`SavePlotDirection` 要求基版（首存显式传 null）、预期大纲版本、五字段内容和明确确认。无正式剧情时 `plotCreation` 提供大纲版本、来源和首存限制。补填后 none 来源显示 outdated，unknown 保持待核实。详情保留可空 `plotDirection`，通过可选 `plotDirectionMeta` 表达版本、来源和待处理任务。旧书未采集剧情时用可选 `outlineRecovery` 表达当前大纲版本及待处理的重生成任务。历史摘要和单版全文按需读取。`RegenExpectation` 通过可选启动参数传递，NDJSON 协议保持 v10。

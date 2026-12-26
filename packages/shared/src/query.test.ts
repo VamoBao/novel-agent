@@ -54,6 +54,8 @@ describe("小说详情的创作条件契约", () => {
 
   test("剧情走向：旧载荷缺省为 null，携带时按五字段透传，草稿形态拒绝", () => {
     expect(novelDetailSchema.parse(emptyDetail).plotDirection).toBeNull();
+    const plotCreation = { outlineVersion: 1, blockedReason: null, source: { origin: "none" as const, plotVersion: null } };
+    expect(novelDetailSchema.parse({ ...emptyDetail, plotCreation }).plotCreation).toEqual(plotCreation);
     const plotDirection = {
       opening: "停航通知贴出的早晨",
       trajectory: "沿票根追查最后一趟航程",

@@ -82,24 +82,30 @@ export interface PlotDirectionAgentOptions {
   plotDirectionStore: PlotDirectionStore;
 }
 
-/**
- * 剧情走向子实例（create 的 plot-direction 子节点）：
- * mode（初选方式）→ compose（可重入表单循环，AI 生成/润色可编辑）→ persist（首次入库）。
- * 返回子实例交付值 `{ novelId }`；完整终稿保存在 compose 阶段结果，供父级/大纲读取。
- */
+export interface PlotDirectionDelivery {
+  novelId: string;
+  skipped?: true;
+}
+
+/** 跳过时直接交付初选结果。填写或生成时继续 compose、persist。 */
 export async function runPlotDirectionChild(
   child: WorkflowContext,
   options: PlotDirectionAgentOptions,
-): Promise<{ novelId: string }> {
-  const initialMode = await child.runStage<PlotDirectionMode>("mode", {}, async () => {
+): Promise<PlotDirectionDelivery> {
+  const initialMode = await child.runStage<PlotDirectionMode | "skip">("mode", {}, async () => {
+    options.channel.notify("跳过后，AI 将根据已有设定自行构思剧情。你可以稍后在书库中添加剧情走向。");
     const picked = await options.channel.askSelect("如何确定剧情走向？", [
       PLOT_DIRECTION_MODE_LABELS.manual,
       PLOT_DIRECTION_MODE_LABELS.generate,
+      "跳过",
     ]);
+    if (picked === "跳过") return "skip";
     const mode = plotDirectionModeFromLabel(picked);
     if (!mode) throw new Error(`无法识别的剧情走向方式：${picked}`);
     return mode;
   });
+
+  if (initialMode === "skip") return { novelId: options.novelId, skipped: true };
 
   const direction = await child.runStage<PlotDirection>("compose", {}, () => composePlotDirection(child, options, initialMode));
   const alreadySaved = child.stageResult("persist") !== undefined;

@@ -24,12 +24,14 @@ type GenerateObjectArgs = {
 let generateObjectCalls: GenerateObjectArgs[] = [];
 let generateObjectScript: Array<unknown | Error> = [];
 let textError: Error | null = null;
+let outlineRequest = "";
 
 const sdkModelMessageSchema = modelMessageSchema;
 mock.module("ai", () => ({
   modelMessageSchema: sdkModelMessageSchema,
   tool: (spec: unknown) => spec,
-  generateText: async () => {
+  generateText: async (request: { system: string; messages: unknown[] }) => {
+    outlineRequest = JSON.stringify([request.system, request.messages]);
     if (textError) throw textError;
     throw new Error("generateText 脚本未配置——出现计划外的大纲模型调用");
   },
@@ -265,6 +267,7 @@ function createOptions(stores: Stores, channel: InstanceType<typeof FakeChannel>
 }
 
 function resetLlm(): void {
+  outlineRequest = "";
   generateObjectCalls = [];
   generateObjectScript = [];
   textError = null;
@@ -314,6 +317,78 @@ function seedDeliveredRoot(stores: Stores, character: Character, options: {
   });
   return rootId;
 }
+
+describe("跳过剧情走向", () => {
+  test("跳过后保存空快照，大纲模型中断后按原来源恢复建树", async () => {
+    const path = await tempPath();
+    let stores = buildStores(openDatabase(path));
+    const rootId = seedRoot(stores, seedNovel(stores));
+    resetLlm();
+    textError = new Error("大纲模型中断");
+    const channel = new FakeChannel(["跳过", 3, 1]);
+    await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: rootId }))
+      .rejects.toThrow("大纲模型中断");
+    expect(channel.calls.map(call => call.method)).toEqual(["askSelect", "askInt", "askInt"]);
+    expect(channel.notifies).toContain("剧情走向已跳过");
+    expect(channel.views.some(view => view.kind === "plot-direction")).toBe(false);
+    expect(generateObjectCalls).toHaveLength(0);
+    expect(formal(stores)).toBeNull();
+    expect(stores.instances.require(rootId).result).toMatchObject({
+      plot_direction: { novelId: NOVEL_ID, skipped: true },
+    });
+    const plot = plotChildren(stores, rootId)[0]!;
+    expect(plot.result).toEqual({ mode: "skip", delivery: { novelId: NOVEL_ID, skipped: true } });
+    const outline = stores.instances.listChildren(rootId).find(child => child.kind === "outline")!;
+    expect(outline.result).toMatchObject({ size: { actCount: 3, partCount: 1, plot: null } });
+    expect(outlineRequest).toContain(coreConflict.origin);
+    expect(outlineRequest).toContain(worldview.background.geography);
+    expect(outlineRequest).toContain("林恒");
+    expect(outlineRequest).toContain("共 3 幕");
+    expect(outlineRequest).not.toMatch(/plotDirection|剧情走向|绝对不能出现|已跳过/);
+    stores.db.close();
+
+    stores = buildStores(openDatabase(path));
+    resetLlm();
+    stores.instances.retryRoot(rootId);
+    // 模拟另一个入口写入首版，检验空快照与旧快照缺字段的区别。
+    stores.plotDirectionStore.saveOnce(NOVEL_ID, direction);
+    seedOutlineChild(stores, rootId, { ...outline.result as object, propose: acceptanceProposal });
+    const resumed = new FakeChannel([]);
+    const state = await createNovel({ ...createOptions(stores, resumed), resumeRunId: rootId });
+    expect(resumed.calls).toEqual([]);
+    expect(resumed.notifies).toContain("剧情走向已跳过");
+    expect(state.params).not.toHaveProperty("plotDirection");
+    expect(stores.plotDirectionStore.source(NOVEL_ID, 1)).toEqual({ origin: "none", plotVersion: null });
+    expect(formal(stores)?.direction).toEqual(direction);
+    stores.db.close();
+  });
+
+  test.each(["初选落盘", "子实例交付", "父级接收"])("%s 后恢复时直接询问幕数", async (point) => {
+    const path = await tempPath();
+    let stores = buildStores(openDatabase(path));
+    const character = seedNovel(stores);
+    const delivery = { novelId: NOVEL_ID, skipped: true };
+    const rootId = seedRoot(stores, character, {
+      result: point === "父级接收" ? { ...priorResult(character), plot_direction: delivery } : priorResult(character),
+    });
+    seedPlotChild(stores, rootId, point === "初选落盘"
+      ? { result: { mode: "skip" } }
+      : { complete: { mode: "skip", delivery } });
+    stores.db.close();
+
+    resetLlm();
+    stores = buildStores(openDatabase(path));
+    const channel = new FakeChannel([null]);
+    await expect(createNovel({ ...createOptions(stores, channel), resumeRunId: rootId }))
+      .rejects.toBeInstanceOf(UserAbortedError);
+    expect(channel.calls.map(call => call.method)).toEqual(["askInt"]);
+    expect(channel.notifies.filter(text => text === "剧情走向已跳过")).toHaveLength(1);
+    expect(generateObjectCalls).toHaveLength(0);
+    expect(formal(stores)).toBeNull();
+    expect(stores.instances.require(rootId).result).toMatchObject({ plot_direction: delivery });
+    stores.db.close();
+  });
+});
 
 describe("R1–R2：冲突与剧情子实例边界", () => {
   test("R1 进入剧情阶段前后中断：冲突不重问，只建一个子实例，恢复从方式继续", async () => {

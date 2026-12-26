@@ -130,7 +130,7 @@ const autoCard = {
   endingDirection: "被主角击败，宗门垄断瓦解",
 };
 
-/** 剧情走向：核心冲突确认后、大纲规模前的必填步骤（手动提交路径，零模型调用） */
+/** 剧情走向：核心冲突确认后、大纲规模前的手动提交路径（零模型调用） */
 const PLOT_MODE = "手动填写";
 const plotDirectionFixture = {
   opening: "停航通知贴出的早晨，女儿在旧船票上认出父亲的笔迹。",

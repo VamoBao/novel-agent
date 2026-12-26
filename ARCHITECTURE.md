@@ -12,7 +12,7 @@ novel-agent 是 Bun workspace monorepo：Electron 客户端（`apps/client`）�
 
 [共享契约](packages/shared/ARCHITECTURE.md#剧情版本契约) · [SQLite 数据层](apps/agent/ARCHITECTURE.md#剧情版本存储) · [大纲生成依据](apps/agent/src/workflows/ARCHITECTURE.md#大纲生成依据) · [书库编辑](apps/client/ARCHITECTURE.md#剧情走向与大纲提示)
 
-新建小说时确认剧情第 1 版，书库上的修改追加独立版本。每版大纲关联其生成时采用的剧情，旧大纲及章节正文随换版归档。[设计规格](docs/superpowers/specs/2026-12-13-plot-direction-versions-design.md) · [实施与验收](docs/superpowers/plans/2026-12-13-plot-direction-versions.md)
+新建时可填写、生成或[跳过剧情走向](docs/superpowers/specs/2026-12-26-skip-plot-direction-design.md)。跳过后大纲不注入剧情，书库保留入口可补填第 1 版，后续编辑追加独立版本。每版大纲关联其生成时采用的剧情，旧大纲及章节正文随换版归档。[设计规格](docs/superpowers/specs/2026-12-13-plot-direction-versions-design.md) · [实施与验收](docs/superpowers/plans/2026-12-13-plot-direction-versions.md)
 
 ## 文档目录
 

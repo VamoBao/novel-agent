@@ -24,7 +24,7 @@ import { currentAbortSignal } from "../agents/cancellation";
 import { confirmReplacementName, createCharacter } from "./agents/character-agent";
 import { LOOP_CALL_KEY } from "./agents/loop-runner";
 import { createOutline, type OutlineSubmission } from "./agents/outline-agent";
-import { runPlotDirectionChild } from "./agents/plot-direction-agent";
+import { runPlotDirectionChild, type PlotDirectionDelivery } from "./agents/plot-direction-agent";
 import { autoCreateCharacters } from "./agents/auto-character-agent";
 import { plantOutlineForeshadows } from "./foreshadow-intake";
 import { filterNewLocations, plantNewLocations } from "./location-intake";
@@ -186,7 +186,8 @@ function savedCreationViews(context: WorkflowContext, options: CreateStageOption
 
   add("conflict", { kind: "conflict", conflict: context.stageResult("conflict") });
   const plot = children.find(child => child.kind === "plot-direction");
-  if (plot?.result?.persist || context.stageResult("plot_direction")) {
+  const delivery = context.stageResult<PlotDirectionDelivery>("plot_direction");
+  if (plot?.result?.persist || (delivery && !delivery.skipped)) {
     add("plot-direction", { kind: "plot-direction", direction: options.plotDirectionStore.get(options.id, 1)?.direction });
   }
   const outline = children.find(child => child.kind === "outline");
@@ -494,7 +495,7 @@ async function runCharacterStage(
 /**
  * 剧情走向阶段：新根进入独立子实例；旧根（已有大纲子实例或大纲结果且从未
  * 创建剧情子实例）沿原路径继续，不强制补录。阶段结果与正式记录必须一致：
- * 有交付凭据却缺正式行时报数据不一致，不拿检查点冒充。
+ * 明确跳过时使用空来源。已确认的交付凭据必须对应正式记录。
  */
 async function ensurePlotDirection(
   context: WorkflowContext,
@@ -506,38 +507,35 @@ async function ensurePlotDirection(
     plotDirectionStore: PlotDirectionStore;
   },
 ): Promise<PlotDirection | undefined> {
-  const delivered = context.stageResult<{ novelId: string }>("plot_direction");
-  const formal = options.plotDirectionStore.get(options.id);
-  if (delivered && !formal) {
-    throw new Error("数据不一致：已有剧情走向阶段交付凭据，但缺少正式记录");
-  }
-  if (delivered && formal) return formal.direction;
+  let delivery = context.stageResult<PlotDirectionDelivery>("plot_direction");
+  if (!delivery) {
+    const children = context.store.listChildren(context.id);
+    const hasPlotChild = children.some((child) => child.kind === "plot-direction");
+    const legacy = !hasPlotChild
+      && (children.some((child) => child.kind === "outline")
+        || context.stageResult("outline") !== undefined);
+    if (legacy) return options.plotDirectionStore.get(options.id)?.direction;
 
-  const children = context.store.listChildren(context.id);
-  const hasPlotChild = children.some((child) => child.kind === "plot-direction");
-  const legacy = !hasPlotChild
-    && (children.some((child) => child.kind === "outline")
-      || context.stageResult("outline") !== undefined);
-  if (legacy) {
-    // 旧会话：剧情走向未采集（可能为 null），大纲按原逻辑继续
-    return formal?.direction;
+    options.channel.notify("\n【5/5】剧情走向");
+    delivery = await context.runStage("plot_direction", {}, () =>
+      context.runChild(
+        { callKey: "plot-direction", kind: "plot-direction" },
+        (child) => runPlotDirectionChild(child, {
+          channel: options.channel,
+          novelId: options.id,
+          novelStore: options.novelStore,
+          worldviewStore: options.worldviewStore,
+          plotDirectionStore: options.plotDirectionStore,
+        }),
+      ));
   }
-
-  options.channel.notify("\n【5/5】剧情走向");
-  await context.runStage("plot_direction", {}, () =>
-    context.runChild(
-      { callKey: "plot-direction", kind: "plot-direction" },
-      (child) => runPlotDirectionChild(child, {
-        channel: options.channel,
-        novelId: options.id,
-        novelStore: options.novelStore,
-        worldviewStore: options.worldviewStore,
-        plotDirectionStore: options.plotDirectionStore,
-      }),
-    ));
+  if (delivery.skipped === true) {
+    options.channel.notify("剧情走向已跳过");
+    return undefined;
+  }
   const stored = options.plotDirectionStore.get(options.id);
   if (!stored) {
-    throw new Error("剧情走向已确认但缺少正式记录，无法继续大纲");
+    throw new Error("数据不一致：已有剧情走向阶段交付凭据，但缺少正式记录");
   }
   return stored.direction;
 }
@@ -570,7 +568,7 @@ async function finishOutlineStage(
           const partCount = await channel.askInt(`这 ${actCount} 幕拆分为几部`, {
             min: 1, max: actCount, default: 1,
           });
-          const plot = plots.get(id);
+          const plot = params.plotDirection ? plots.get(id) : null;
           if (params.plotDirection && !plot) throw new Error("剧情走向正式记录缺失");
           return { actCount, partCount, plot };
         });

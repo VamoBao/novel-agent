@@ -114,10 +114,10 @@ export function StructureTreePanel({ detail, loading, error, selection, onSelect
         <TreeNode label={detail.worldview ? "世界观" : "世界观（未确认）"} icon={<Globe className="ic" aria-hidden />} depth={0}
           muted={!detail.worldview} active={selection?.kind === "worldview"} onClick={detail.worldview ? () => onSelect({ kind: "worldview" }) : undefined} />
       </section>
-      {detail.plotDirection ? <section className="structure-group structure-plot-direction" aria-label="剧情走向">
+      <section className="structure-group structure-plot-direction" aria-label="剧情走向">
         <TreeNode label="剧情走向" icon={<Compass className="ic" aria-hidden />} depth={0}
           active={selection?.kind === "plot-direction"} onClick={() => onSelect({ kind: "plot-direction" })} />
-      </section> : null}
+      </section>
       <StructureGroup {...groupProps("地点")} icon={<MapPin className="ic" aria-hidden />} count={detail.locations.length}>
         {detail.locations.length ? detail.locations.map((entry) => <TreeNode key={entry.id} label={entry.name} icon={<MapPin className="ic" aria-hidden />} depth={1}
           active={selection?.kind === "location" && selection.locationId === entry.id} onClick={() => onSelect({ kind: "location", locationId: entry.id })} />)

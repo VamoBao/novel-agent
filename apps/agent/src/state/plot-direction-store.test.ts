@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { NovelStore } from "./novel-store";
 import { PlotDirectionStore } from "./plot-direction-store";
 import { WorkflowInstanceStore } from "./workflow-instance-store";
+import { OutlineStore } from "./outline-store";
+import { outlineTask, readOutlineBasis } from "./plot-task";
 
 let tempDir: string;
 
@@ -141,6 +143,50 @@ describe("PlotDirectionStore", () => {
   });
 });
 
+test("跨连接补填首版：核对大纲，保留原来源，旧请求不能覆盖或追加", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "plot-first-"));
+  const path = join(dir, "test.db");
+  const store = setup(path);
+  const other = PlotDirectionStore.open(path);
+  try {
+    const request = { novelId: NOVEL_A, baseVersion: null, expectedOutlineVersion: null, acknowledged: true as const, direction };
+    const outlines = new OutlineStore(store.database);
+    outlines.addOutlineNode(NOVEL_A, { name: "第一部", type: "part", sort: 1 });
+    const source = { origin: "none", plotVersion: null } as const;
+    store.bind(NOVEL_A, 1, source);
+    expect(() => other.append(request)).toThrow("版本已变更");
+    expect(other.get(NOVEL_A)).toBeNull();
+    const basis = readOutlineBasis(store.database, NOVEL_A);
+    const workflows = new WorkflowInstanceStore(store.database);
+    const root = workflows.createRoot({ kind: "regen-outline", novelId: NOVEL_A });
+    const result = { load_context: { ...basis, plotDirection: null, plotVersion: null } };
+    store.database.run("UPDATE workflow_instances SET result=? WHERE id=?", [JSON.stringify(result), root.id]);
+    const task = () => outlineTask(workflows, workflows.require(root.id), store.get(NOVEL_A), basis);
+    expect(task().action).toBe("resume");
+    const firstRequest = { ...request, expectedOutlineVersion: 1 };
+    const first = store.append(firstRequest).saved;
+    expect(first.version).toBe(1);
+    expect(other.get(NOVEL_A, 1)).toEqual(first);
+    expect(() => other.append(firstRequest)).toThrow("版本已变更");
+    expect(() => other.append({ ...firstRequest, direction: { ...direction, ending: "新结局" } })).toThrow("版本已变更");
+    expect(other.history(NOVEL_A)).toHaveLength(1);
+    expect(other.source(NOVEL_A, 1)).toEqual(source);
+    expect(readOutlineBasis(store.database, NOVEL_A)).toEqual(basis);
+    expect(task().action).toBe("replace");
+    const child = workflows.findOrCreateChild({ parent: root, parentStage: "outline", callKey: "outline", kind: "outline" });
+    store.database.run("UPDATE workflow_instances SET result=? WHERE id=?", [JSON.stringify({ save_tree: { nodes: [] } }), child.id]);
+    expect(task().action).toBe("finish");
+    outlines.addOutlineNode(NOVEL_B, { name: "历史大纲", type: "part", sort: 1 });
+    expect(other.append({ ...firstRequest, novelId: NOVEL_B }).saved.version).toBe(1);
+    expect(other.source(NOVEL_B, 1)).toEqual({ origin: "unknown", plotVersion: null });
+    expect(() => other.append({ ...request, novelId: "missing" })).toThrow("小说不存在");
+  } finally {
+    other.close();
+    store.close();
+    await removeDir(dir);
+  }
+});
+
 test("跨连接追加与回执丢失：版本唯一，旧基版不能重提，首版恢复不受影响", async () => {
   const path = join(await mkdtemp(join(tmpdir(), "plot-versions-")), "test.db");
   const store = setup(path);
@@ -174,7 +220,6 @@ test("跨连接追加与回执丢失：版本唯一，旧基版不能重提，�
 test("v33 迁移保留历史大纲与原始时间，损坏回滚后可重开", async () => {
   const path = join(await mkdtemp(join(tmpdir(), "plot-v33-")), "test.db");
   const store = setup(path);
-  const { OutlineStore } = await import("./outline-store");
   const outlines = new OutlineStore(store.database);
   const firstPart = outlines.addOutlineNode(NOVEL_A, { name: "部", type: "part", sort: 1, isCurrentVersion: false });
   outlines.addOutlineNode(NOVEL_A, { name: "部", type: "part", sort: 1, version: 2 });

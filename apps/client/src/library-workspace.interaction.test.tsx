@@ -234,17 +234,17 @@ test("结构侧栏可整栏收起与展开，切换钮在顶栏且侧栏内容�
   expect(result.idleReopened).toMatchObject({...open,hint:true});
   expect(result.sameToggle).toBe(true);
   // 选中小说：小说信息 / 世界观 / 旧灯塔三个节点 + 一条恢复入口
-  expect(result.picked).toMatchObject({...open,nodes:3,resume:1,groupToggle:"true",hint:false});
+  expect(result.picked).toMatchObject({...open,nodes:4,resume:1,groupToggle:"true",hint:false});
   expect(result.picked.preview).toContain("主角藏身的废弃灯塔");
   // 收起、展开：节点、恢复入口与预览内容全程不变，选中节点在收起时与展开后都是同一个元素
-  expect(result.collapsed).toMatchObject({...hidden,nodes:3,resume:1,groupToggle:"true"});
+  expect(result.collapsed).toMatchObject({...hidden,nodes:4,resume:1,groupToggle:"true"});
   expect(result.collapsed.preview).toBe(result.picked.preview);
   expect(result.reopened).toMatchObject(result.picked);
   expect(result.sameNodeHidden).toBe(true);
   expect(result.sameNode).toBe(true);
   // 收起地点分组后再收放侧栏：分组折叠状态保持（旧灯塔仍被分组收起）
-  expect(result.selected).toMatchObject({...open,nodes:2,resume:1,groupToggle:"false"});
-  expect(result.groupCollapsedHidden).toMatchObject({...hidden,nodes:2,resume:1,groupToggle:"false"});
+  expect(result.selected).toMatchObject({...open,nodes:3,resume:1,groupToggle:"false"});
+  expect(result.groupCollapsedHidden).toMatchObject({...hidden,nodes:3,resume:1,groupToggle:"false"});
   expect(result.groupCollapsedBack).toMatchObject(result.selected);
   // 详情读取失败：错误卡在收起 / 展开前后都留在 DOM，切换钮照常可用
   expect(result.failed).toMatchObject({...open,alert:true,nodes:0,resume:0});

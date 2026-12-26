@@ -477,12 +477,15 @@ export function App() {
     if (selectedIdRef.current !== id || current?.novel.id !== id) return false;
     const request = ++detailRequests.current;
     appliedDetailRequest.current = request;
-    const meta = current.plotDirectionMeta;
-    if (saved && meta && saved.version > meta.version) {
-      const next: NovelDetail = { ...current, plotDirection: saved.direction, plotDirectionMeta: {
-        ...meta, version: saved.version, createdAt: saved.createdAt, state: plotState(saved.version, meta.source),
-        task: meta.task?.kind === "regen-outline" && meta.task.action === "resume"
-          ? { ...meta.task, action: "replace" } : meta.task,
+    const meta = current.plotDirectionMeta ?? current.plotCreation;
+    if (saved && meta && saved.version > (current.plotDirectionMeta?.version ?? 0)) {
+      const task = current.plotDirectionMeta?.task ?? current.outlineRecovery?.task ?? null;
+      const next: NovelDetail = { ...current, plotCreation: undefined, outlineRecovery: undefined,
+        plotDirection: saved.direction, plotDirectionMeta: {
+        source: meta.source, outlineVersion: meta.outlineVersion,
+        version: saved.version, createdAt: saved.createdAt, state: plotState(saved.version, meta.source),
+        task: task?.kind === "regen-outline" && task.action === "resume"
+          ? { ...task, action: "replace" } : task,
       } };
       detailRef.current = next;
       setDetail(next);
@@ -513,9 +516,9 @@ export function App() {
     setRegenConfirm({
       novelId: current.novel.id, novelName: current.novel.name ?? "未命名小说",
       action: task?.action,
-      expected: recovery && {
+      expected: (recovery || current.plotCreation) && {
         plotVersion: meta?.version ?? null,
-        outlineVersion: recovery.outlineVersion,
+        outlineVersion: recovery?.outlineVersion ?? current.plotCreation?.outlineVersion ?? null,
         ...(task?.action === "replace" ? { replaceRunId: task.id } : {}),
       },
     });
